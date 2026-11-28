@@ -63,4 +63,16 @@ DEMO 평가와 CONFIRMED 평가를 구분하고, 더미 점수는 해당 더미 
 - 서버 설정 `CAREER_LV_STAT=on`(스테이징 웹만, `deploy/web/deploy.sh`)이면 `GET /api/jobs/my-levels`는 그 회원의 분석 결과 파일(`<CAREER_DATA_DIR>/lv-stat/profiles/`, 형식은 `lv-stat/service/CONTRACT.md`)을 먼저 읽는다. 있으면 저장된 LV(RDS)를 읽지 않고 공고 문장마다 그 자리에서 점수를 계산해 같은 모양으로 준다. DB에는 쓰지 않는다.
 - 결과 파일이 없으면, 그리고 스위치가 꺼진 운영과 데모 계정은 지금처럼 RDS를 읽는다(`source: "RDS"`).
 - 분석 결과로 계산한 답은 `source: "LV_STAT"`이다. 행마다 `usedCodes`(점수를 낸 카테고리, 레이더는 이 축에만 값을 놓음)가 있고 `referenceScore`·`referenceKind`는 null(파란 선 없음), `evaluationKind`는 `CONFIRMED`, `evaluatedAt`은 분석 시각이다. 답에는 `labels`(화면의 라벨 한 줄: 2단계 규칙 · LLM 보충 끔 · 제안 기준 · 본인 확인 안 됨), `identityVerified: false`, `methodVersion`(결과 파일의 method)이 더 있고, `sources`는 분석한 GitHub 계정 하나다.
-- 공고 화면: LV_STAT 답은 맞는 행이 없어도 자료 1개로 세서 빈 차트와 라벨을 보인다('분석 자료 미등록'이 아님). RDS 답은 지금처럼 맞는 행이 있을 때만 쓴다. 분류 버전이 없는 공고는 분석 결과(`GET /api/lv-stat/analysis`의 profile)가 있으면 자료 1개로 센다.
+- 공고 화면: LV_STAT 답은 맞는 행이 없어도 자료 1개로 세서 빈 차트와 라벨을 보인다('분석 자료 미등록'이 아님). RDS 답은 지금처럼 맞는 행이 있을 때만 쓴다. 분류 버전이 없는 공고는 분석 결과(`GET /api/lv-stat/analysis`의 profile)가 있으면 자료 1개로 센다. 2판에서 바뀜(아래).
+
+## 2026-11-28 스테이징 LV 서비스 2판(공고 줄 매핑)
+
+- `CAREER_LV_STAT=on`이고 그 회원의 분석 결과(프로필 1판·2판)가 있으면 `GET /api/jobs/my-levels?jobId=…[&version=…]`는 공고 문장이 아니라 우리 줄 기록(`<CAREER_DATA_DIR>/lv-stat/lines/`, 형식은 `lv-stat/service/CONTRACT.md`)으로 답한다(`source: "LV_STAT"`). 위 절의 '공고 문장마다 계산'을 대신한다. 백엔드(공고 문장)는 부르지 않고 DB에는 쓰지 않는다.
+- `version`은 저장된 LV(RDS) 길에서만 쓴다. 없어도 되지만 있으면 비지 않고 160자 이하다(`jobId`는 200자 이하). 분석 결과 답은 물은 값을 `taxonomyVersion`으로 돌려준다(없으면 `""`). 분석 결과가 없거나 스위치가 꺼진 운영·데모 계정이면 RDS를 읽고, 그때 `version`이 없으면 400 `공고와 분류 버전을 확인해 주세요.`다.
+- 확인 순서: 401(비로그인·게스트) → 400(입력) → 분석 결과 답 → RDS. 오류는 502이고 서버 기록에는 오류 이름만 남긴다(파일 경로·DB 주소 없음).
+- 행(`levels`): 그 공고 줄 중 값이 하나라도 있는 줄마다 하나다. `keywordId`는 줄 키, `text`는 `""`, `categoryCodes`는 그 줄에서 재는 카테고리, `usedCodes`·`unknownCodes`는 그중 값이 있는 것·모름인 것, `categoryValues`는 카테고리마다 값 × 20(0~100 정수, 모름은 null), `score`는 값이 있는 카테고리의 평균 × 20이다. 줄 점수 규칙은 CONTRACT.md '공고 줄 점수'에 있다.
+- 축(`axes`): 그 공고 줄에서 재는 카테고리마다 값을 아는 줄의 평균 × 20(`score`, 0~100 정수), 아는 줄 수(`lines`), 모름인 줄 수(`unknownLines`)다. 줄의 값이 모두 모름인 카테고리는 `unknownAxes`(모름인 줄 수)에만 둔다. 그 공고의 축은 두 칸의 키를 합친 것이다.
+- `mapping`: 그 공고가 줄 색인(`lines/postings.json`)에 있으면 `mapped`이고 `lines`는 그 공고의 서로 다른 줄 키 수(뺀 줄 포함)다. 없으면 `not_mapped_yet`·0이고 행·축이 없다.
+- `profileVersion`: 점수를 낸 프로필 판(1·2). 1판은 카테고리 LV로만 내고, 이름·갈래·종류·AI 도구가 적힌 줄은 모름이다(다시 분석하면 2판 값이 나온다). `phase2`: 2판 프로필의 기술별 계산 상태(`done`·`running`·`cut`·`skipped`), 1판은 null.
+- 경쟁자 평균(`reference`): 그 공고를 ★한(웹 SQLite `saved_jobs`) 다른 회원으로 낸다. 나·게스트·데모 계정·나와 같은 GitHub 계정(대소문자 무시)은 빼고, 프로필 2판만, 계정마다 가장 늦은 분석 하나만 센다. 그 공고의 모든 축에 값이 있는 사람이 3명 이상이면 `{kind: "SAVED_MEMBERS", count, axes}`(축마다 정수 평균)이고, 아니면 null이다. 공고에 축이 없으면(매핑 전, 뺀 줄뿐) ★한 회원을 읽지 않고 null이다. 공고마다 그 목록을 60초(「Claude 임시값」) 동안 다시 쓴다.
+- 답에는 다른 회원의 id·계정·사람마다의 값이 없다.

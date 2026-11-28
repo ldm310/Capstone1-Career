@@ -1,11 +1,10 @@
-import type { LvCategoryCode } from "@/types/lv-stat";
+import type { LvCategoryCode, LvPhase2 } from "@/types/lv-stat";
 
 export interface SavedPostingLevel {
   keywordId: string;
   text: string;
   categoryCodes: string[];
-  // LV_STAT만 준다: 점수를 낸 카테고리(scoreKeyword의 used). 재지 않는 코드(Q·S·H)와 LV가 없는(판정 불가)
-  // 카테고리는 빠진다. categoryCodes는 화면이 문장과 맞추는 키라 문장 그대로 둔다.
+  // LV_STAT만 준다: categoryCodes 중 값을 낸 카테고리(레이더는 이 축에만 값을 놓는다).
   usedCodes?: string[];
   score: number;
   referenceScore: number | null;
@@ -13,7 +12,7 @@ export interface SavedPostingLevel {
     "SYNTHETIC_APPLICANTS" | "VERIFIED_APPLICANTS" | "REQUIREMENT" | null;
   evaluationKind: "DEMO" | "CONFIRMED";
   evaluatedAt: string;
-  // 아래 둘은 LV_STAT 2판 행만 준다(공고 줄 점수, lib/lv-stat/lines.ts의 lineRow). 2판 행의 keywordId는 줄 키,
+  // 아래 둘은 LV_STAT 행만 준다(공고 줄 점수, lib/lv-stat/lines.ts의 lineRow). LV_STAT 행의 keywordId는 줄 키,
   // text는 빈 글, categoryCodes는 그 줄에서 재는 카테고리, usedCodes는 그중 값을 낸 카테고리다.
   // categoryValues: 카테고리마다 그 줄의 값 × 20(0~100 정수, 모름이면 null). unknownCodes: 값이 모름인 카테고리.
   categoryValues?: Partial<Record<string, number | null>>;
@@ -34,8 +33,9 @@ export interface LvReference {
 }
 export interface PostingLevels {
   jobId: string;
+  // RDS: 물은 분류 버전. LV_STAT: 물은 분류 버전을 그대로 돌려준다(없으면 빈 글). 계산에는 쓰지 않는다.
   taxonomyVersion: string;
-  // RDS: 저장된 LV(career_lv_* 표). LV_STAT: 스테이징 LV 서비스의 분석 결과로 그 자리에서 계산한 LV.
+  // RDS: 저장된 LV(career_lv_* 표). LV_STAT: 스테이징 LV 서비스의 분석 결과와 우리 줄 기록으로 그 자리에서 계산한 LV.
   source: "RDS" | "LV_STAT";
   levels: SavedPostingLevel[];
   sources: {
@@ -49,4 +49,15 @@ export interface PostingLevels {
   labels?: string[];
   identityVerified?: boolean;
   methodVersion?: string;
+  // axes: 그 공고 줄에서 재는 카테고리 중 값을 아는 줄이 있는 것의 축(lib/lv-stat/lines.ts의 postingAxes).
+  // unknownAxes: 그 공고 줄의 값이 모두 모름인 카테고리의 모름인 줄 수. 그 공고의 축은 두 칸의 키를 합친 것이다.
+  axes?: Partial<Record<LvCategoryCode, LvAxis>>;
+  unknownAxes?: Partial<Record<LvCategoryCode, number>>;
+  // 경쟁자 평균. 모든 축에 값이 있는 ★한 다른 회원이 3명 미만이거나 공고에 축이 없으면 null이다.
+  reference?: LvReference | null;
+  // 공고 줄 매핑: 줄 색인에 있으면 mapped(lines = 그 공고의 서로 다른 줄 키 수, 뺀 줄 포함), 없으면 not_mapped_yet(0).
+  mapping?: { status: "mapped" | "not_mapped_yet"; lines: number };
+  // 점수를 낸 프로필의 판과, 2판 프로필의 기술별 계산 상태(1판은 null).
+  profileVersion?: 1 | 2;
+  phase2?: LvPhase2 | null;
 }

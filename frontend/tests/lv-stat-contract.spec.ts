@@ -28,6 +28,7 @@ import type * as ProfileLevels from "@/lib/server/profile-levels";
 import type * as Store from "@/lib/server/store";
 import examples from "@/mock/reviewed-keyword-examples.json";
 import type {
+  LvAnyProfile,
   LvCategory,
   LvCategoryCode,
   LvJob,
@@ -37,7 +38,14 @@ import {
   captureErrors,
   registerServerOnlyHook,
 } from "./fixtures/contract-hooks";
-import { v1Profile, v2Profile } from "./fixtures/lv-stat-v2";
+import {
+  key,
+  line,
+  name,
+  v1Profile,
+  v2Profile,
+  writeLines,
+} from "./fixtures/lv-stat-v2";
 
 // lib/server 모듈의 `import "server-only"`를 Node에서 빈 모듈로 잇고, 이 파일의 시험이 끝나면 되돌린다
 // (fixtures/contract-hooks.ts). 그런 모듈은 시험 안에서 동적 import로 읽는다.
@@ -1389,8 +1397,8 @@ test.describe("job keywords", () => {
 
 test.describe("profile levels", () => {
   let profilePostingLevels: typeof ProfileLevels.profilePostingLevels;
-  let jobKeywords: typeof JobKeywords.jobKeywords;
   let GET: typeof MyLevelsRoute.GET;
+  let realStore: typeof Store;
   let demoAccount: typeof DemoAccount.demoAccount;
   let server: Server;
   let backend: string;
@@ -1422,13 +1430,17 @@ test.describe("profile levels", () => {
   const pools = globalThis as unknown as {
     careerLevelPool?: { end(): Promise<void> };
   };
+  // store.ts db()가 globalThis에 둔 SQLite 연결(경쟁자 평균이 ★한 회원을 읽는다)을 닫고 지운다. 다음 db()는 그때의
+  // CAREER_DATA_DIR에 새로 연다. 그래서 시험마다 빈 SQLite다.
+  function closeDb() {
+    const shared = globalThis as unknown as { careerDb?: { close(): void } };
+    shared.careerDb?.close();
+    delete shared.careerDb;
+  }
 
-  // Spring /api/postings/{id}/skill-categories 모양의 합성 문장(분류됨, 카운트에 들어감, 검토 끝).
-  const item = (
-    itemId: number,
-    text: string | null | undefined,
-    categoryCodes: string[],
-  ) => ({
+  // 가짜 백엔드: 공고 9101의 팀 문장(Spring /api/postings/{id}/skill-categories 모양, 합성 글)을 준다. 분석 결과
+  // 답(LV_STAT)은 줄 기록으로 계산하므로 백엔드를 부르지 않는다. 받은 요청은 requests에 쌓인다.
+  const item = (itemId: number, text: string, categoryCodes: string[]) => ({
     itemId,
     sourceCategory: "필수",
     text,
@@ -1440,62 +1452,35 @@ test.describe("profile levels", () => {
       relatedGroups: [],
     },
   });
-  const posting = (
-    items: ReturnType<typeof item>[],
-    fields: Record<string, unknown> = { version },
-  ) =>
-    JSON.stringify({
-      postingId: 1,
-      ...fields,
-      analysisStatus: "ANALYZED",
-      recruitUnits: [{ unitId: 1, name: "합성 단위", items }],
-    });
-  // 작업 명세의 문장 3개: [B], [L, Java 문장], [Q]
-  const briefItems = [
-    item(1, "합성 서버 개발 경험", ["B"]),
-    item(2, "Java 기반 합성 서비스 개발", ["L"]),
-    item(3, "합성 코드 리뷰 경험", ["Q"]),
-  ];
   // 경로 → [상태, 본문]. 없는 경로는 404(없는 공고)다.
   const answers: Record<string, [number, string]> = {
-    "/api/postings/9101/skill-categories": [200, posting(briefItems)],
-    "/api/postings/9102/skill-categories": [
+    "/api/postings/9101/skill-categories": [
       200,
-      posting([
-        item(11, "합성 데이터 모델링과 품질 관리", ["D", "Q", "D"]),
-        item(12, "합성 보안 점검과 배포 운영", ["S", "O"]),
-        item(13, "합성 데이터 파이프라인 운영", ["E"]),
-        item(14, "합성 화면 개발", ["F"]),
-        item(15, "합성 장비 연동", ["H"]),
-      ]),
-    ],
-    "/api/postings/9103/skill-categories": [
-      200,
-      posting(briefItems, { version: null }),
-    ],
-    "/api/postings/9104/skill-categories": [200, posting(briefItems, {})],
-    "/api/postings/9105/skill-categories": [
-      200,
-      posting([
-        item(21, undefined, ["B"]),
-        item(22, null, ["B"]),
-        item(23, "합성 서버 운영", ["B"]),
-      ]),
-    ],
-    "/api/postings/9106/skill-categories": [500, posting(briefItems)],
-    "/api/postings/9107/skill-categories": [
-      200,
-      posting([item(31, "Java 기반 합성 서버 개발", ["B", "L"])]),
+      JSON.stringify({
+        postingId: 1,
+        version,
+        analysisStatus: "ANALYZED",
+        recruitUnits: [
+          {
+            unitId: 1,
+            name: "합성 단위",
+            items: [
+              item(1, "합성 서버 개발 경험", ["B"]),
+              item(2, "Java 기반 합성 서비스 개발", ["L"]),
+              item(3, "합성 코드 리뷰 경험", ["Q"]),
+            ],
+          },
+        ],
+      }),
     ],
   };
 
-  // 합성 분석 결과(CONTRACT 모양): B 2.0, D 3.0, O 1.5, E 0.0, F 판정 불가(null), A 0.0.
-  // L은 Java 2.5·Python 3.5(가장 높은 언어 Python, L 3.5)라 Java 문장을 Java로 재면 50, L LV로 재면 70이다.
-  function analyzed(subjectId = subject): LvProfile {
+  // 1판 분석 결과(CONTRACT 모양): B 2.0, D 3.0, O 1.5, E 0.0, F 판정 불가(null), A 0.0.
+  // L은 Java 2.5·Python 3.5(가장 높은 언어 Python, L 3.5)다. 분석 시각은 2026-11-28T00:00:00+09:00이다.
+  function analyzed(): LvProfile {
     const p = profile({ B: 2.0, D: 3.0, O: 1.5, F: null });
     return {
       ...p,
-      subjectId,
       categories: {
         ...p.categories,
         L: {
@@ -1508,46 +1493,85 @@ test.describe("profile levels", () => {
     };
   }
 
-  // 작업자처럼 profiles/<profileKey>.json에 결과를 둔다.
-  const profileFile = (p: LvProfile) =>
+  // 작업자처럼 profiles/<profileKey>.json에 결과(1판·2판)를 둔다.
+  const profileFile = (p: LvAnyProfile) =>
     path.join(
       dataDir,
       "lv-stat",
       "profiles",
       `${contractKey(p.namespace, p.subjectId)}.json`,
     );
-  async function store(p: LvProfile) {
+  async function store(p: LvAnyProfile) {
     const file = profileFile(p);
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, JSON.stringify(p));
   }
+  // 줄 기록 색인(lines/postings.json) 자리를 폴더로 바꾼다. 그 뒤로 줄 기록을 읽으면 던진다(EISDIR).
+  async function breakLineStore() {
+    const lines = path.join(dataDir, "lv-stat", "lines");
+    await rm(lines, { recursive: true, force: true });
+    await mkdir(path.join(lines, "postings.json"), { recursive: true });
+  }
 
-  // 화면 행 하나. usedCodes는 점수를 낸 카테고리다. 비교 값 없음, 확정, 분석 시각(profile.analyzedAt)이다.
+  // 2판 행 하나(lineRow): 줄 키, 글 없음, 그 줄에서 재는 카테고리, 값을 낸 카테고리, 모름인 카테고리, 점수,
+  // 카테고리마다 값 × 20. 비교 값 없음, 확정, 분석 시각(v2Profile의 analyzedAt)이다.
   const row = (
-    keywordId: string,
-    text: string,
-    categoryCodes: string[],
-    usedCodes: string[],
+    n: number,
+    codes: string[],
+    used: string[],
+    unknown: string[],
     score: number,
-    evaluatedAt = "2026-11-28T00:00:00+09:00",
+    values: Record<string, number | null>,
   ) => ({
-    keywordId,
-    text,
-    categoryCodes,
-    usedCodes,
+    keywordId: key(n),
+    text: "",
+    categoryCodes: codes,
+    usedCodes: used,
     score,
     referenceScore: null,
     referenceKind: null,
     evaluationKind: "CONFIRMED",
-    evaluatedAt,
+    evaluatedAt: "2026-11-28T01:00:00.000Z",
+    categoryValues: values,
+    unknownCodes: unknown,
   });
-  const briefRows = [
-    row("1", "합성 서버 개발 경험", ["B"], ["B"], 40),
-    row("2", "Java 기반 합성 서비스 개발", ["L"], ["L"], 50),
-  ];
+  // 공고 9101(beforeEach의 줄 기록)을 v2Profile로 잰 답.
+  // - 줄 1 [B] 이름 없음: B의 가장 높은 값(Spring 등 2.4) × 20 = 48
+  // - 줄 2 [L, B] Java·Spring: L은 Java 2.5 → 50, B는 Java(byLanguage 2.2)·Spring(byTech 2.4) 중 2.4 → 48, 행 49
+  // - 줄 3 [D] Aurora: 작업자가 잴 수 없는 이름이라 모름(행 없음, unknownAxes의 D 1)
+  // - 줄 4: Q·S·H로 뺀 줄(점수 없음). mapping.lines는 뺀 줄도 센다(4).
+  const v2Body = (taxonomyVersion = version) => ({
+    jobId: "be:9101",
+    taxonomyVersion,
+    source: "LV_STAT",
+    levels: [
+      row(1, ["B"], ["B"], [], 48, { B: 48 }),
+      row(2, ["L", "B"], ["L", "B"], [], 49, { L: 50, B: 48 }),
+    ],
+    sources: [
+      {
+        id: "lv-stat:synthetic-user",
+        kind: "GITHUB",
+        title: "synthetic-user",
+        simulated: false,
+      },
+    ],
+    labels: contractLabels,
+    identityVerified: false,
+    methodVersion: "lv-stat-s2-20261128",
+    axes: {
+      L: { score: 50, lines: 1, unknownLines: 0 },
+      B: { score: 48, lines: 2, unknownLines: 0 },
+    },
+    unknownAxes: { D: 1 },
+    reference: null,
+    mapping: { status: "mapped", lines: 4 },
+    profileVersion: 2,
+    phase2: "done",
+  });
 
   // my-levels route의 로그인 확인(store.ts의 user·isGuest)은 Next 요청 안에서만 쿠키를 읽는다. 그래서 이 시험에서는
-  // 그 route가 읽는 store만 아래 시험용 로그인으로 바꾼다. 프로필 파일·가짜 백엔드·RDS 읽기는 진짜다.
+  // 그 route가 읽는 store만 아래 시험용 로그인으로 바꾼다. 프로필 파일·줄 기록·★한 회원(SQLite)·RDS 읽기는 진짜다.
   type Login = {
     user: { id: string; email: string; name: string } | null;
     guest?: string;
@@ -1578,6 +1602,11 @@ test.describe("profile levels", () => {
     cacheControl: "private, no-store",
     body: { error: "사용자 LV 저장소 미연결" },
   };
+  const badInput = {
+    status: 400,
+    cacheControl: "private, no-store",
+    body: { error: "공고와 분류 버전을 확인해 주세요." },
+  };
 
   // RDS(저장된 LV)를 켜되 연결이 거부되는 곳을 준다. route가 RDS를 읽으면 오류(502)가 나서, 읽었는지 갈린다.
   // 돌려주는 값은 그 DB 주소(호스트:포트)다. 연결 오류의 글(message)에 들어간다.
@@ -1586,9 +1615,6 @@ test.describe("profile levels", () => {
     process.env.CAREER_PROFILE_DATABASE_URL = url;
     return new URL(url).host;
   }
-  // my-levels route가 남긴 서버 기록. jobKeywords가 남기는 기록은 'job keywords' 시험이 본다.
-  const routeLogs = () =>
-    errors.calls.filter(([message]) => message === "My levels lookup failed");
 
   test.beforeAll(async () => {
     server = createServer((request, response) => {
@@ -1622,9 +1648,10 @@ test.describe("profile levels", () => {
           context,
         ),
     });
-    ({ jobKeywords } = await import("@/lib/server/job-keywords"));
     ({ profilePostingLevels } = await import("@/lib/server/profile-levels"));
     ({ GET } = await import("@/app/api/jobs/my-levels/route"));
+    // route의 store만 가짜다. 경쟁자 평균(lib/server/lv-competitors.ts)과 시험은 진짜 store.ts의 SQLite를 쓴다.
+    realStore = await import("@/lib/server/store");
     ({ demoAccount } = await import("@/lib/server/demo-account"));
   });
 
@@ -1638,7 +1665,8 @@ test.describe("profile levels", () => {
   });
 
   test.beforeEach(async () => {
-    for (const key of envKeys) savedEnv[key] = process.env[key];
+    for (const variable of envKeys) savedEnv[variable] = process.env[variable];
+    closeDb();
     dataDir = await mkdtemp(path.join(tmpdir(), "lv-stat-levels-"));
     process.env.CAREER_DATA_DIR = dataDir;
     process.env.CAREER_PROFILE_NAMESPACE = "staging";
@@ -1650,123 +1678,118 @@ test.describe("profile levels", () => {
     requests = [];
     errors = captureErrors();
     login(undefined);
+    // 공고 9101의 줄 기록과 색인(약속 C2, 지어낸 키): [B] 이름 없음, [L, B] Java·Spring(택1),
+    // [D] Aurora(작업자가 잴 수 없는 이름), Q·S·H로 뺀 줄.
+    await writeLines(dataDir, { "9101": [key(1), key(2), key(3), key(4)] }, [
+      line(1, { categories: ["B"] }),
+      line(2, {
+        categories: ["L", "B"],
+        names: [
+          name("Java", "language", "L"),
+          name("Java", "language", "B"),
+          name("Spring", "backend_framework", "B", "choose"),
+        ],
+      }),
+      line(3, { categories: ["D"], names: [name("Aurora", "rdbms", "D")] }),
+      line(4, { status: "excluded", reason: "qsh" }),
+    ]);
   });
 
   test.afterEach(async () => {
     errors.restore();
     login(undefined);
+    closeDb();
     await pools.careerLevelPool?.end();
     delete pools.careerLevelPool;
-    for (const key of envKeys) {
-      const value = savedEnv[key];
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+    for (const variable of envKeys) {
+      const value = savedEnv[variable];
+      if (value === undefined) delete process.env[variable];
+      else process.env[variable] = value;
     }
     await rm(dataDir, { recursive: true, force: true });
   });
 
-  test("rows computed from profile", async () => {
-    await store(analyzed());
-    // [B] → B 2.0 × 20 = 40, [L] Java 문장 → Java 2.5 × 20 = 50, [Q] → 점수 없음(행 없음)
-    expect(
-      (await profilePostingLevels(subject, "be:9101", version))?.levels,
-    ).toEqual(briefRows);
-    expect(requests).toEqual(["/api/postings/9101/skill-categories"]);
-  });
-
-  test("rows match page matching rule", async () => {
-    await store(analyzed());
-    const result = await profilePostingLevels(subject, "be:9102", version);
-    // 같은 코드 두 번과 재지 않는 Q·S·H도 문장 그대로 둔다. 점수를 낸 카테고리(usedCodes)는 한 번씩이고 재는 것만이다.
-    // 0점도 점수다. F(판정 불가)·H만 있는 문장은 행이 없다.
-    expect(result?.levels).toEqual([
-      row("11", "합성 데이터 모델링과 품질 관리", ["D", "Q", "D"], ["D"], 60),
-      row("12", "합성 보안 점검과 배포 운영", ["S", "O"], ["O"], 30),
-      row("13", "합성 데이터 파이프라인 운영", ["E"], ["E"], 0),
-    ]);
-    // 공고 화면(components/jobs/personal-job-comparison.tsx)은 /api/jobs/keywords로 받은 문장에
-    // keywordId·text·정렬한 categoryCodes가 모두 같은 행만 쓴다. 행마다 맞는 문장이 하나다.
-    const { body } = await jobKeywords("be:9102");
-    const keywords = "keywords" in body ? body.keywords : [];
-    for (const level of result!.levels)
-      expect(
-        keywords.filter(
-          (keyword) =>
-            keyword.id === level.keywordId &&
-            keyword.text === level.text &&
-            [...keyword.categoryCodes].sort().join() ===
-              [...level.categoryCodes].sort().join(),
-        ),
-        level.keywordId,
-      ).toHaveLength(1);
-  });
-
-  test("version mismatch returns no rows", async () => {
-    await store(analyzed());
-    // 화면이 물은 분류 버전과 공고 문장의 버전이 다르면 행이 없다. 문장 쪽 버전이 null이거나 없어도 같다.
-    const rows: [string, string][] = [
-      ["be:9101", "other-version"],
-      ["be:9103", version],
-      ["be:9104", version],
-    ];
-    for (const [jobId, asked] of rows)
-      expect(
-        await profilePostingLevels(subject, jobId, asked),
-        jobId,
-      ).toMatchObject({
-        jobId,
-        taxonomyVersion: asked,
-        source: "LV_STAT",
-        levels: [],
-      });
-  });
-
-  test("no profile returns null", async () => {
-    expect(await profilePostingLevels(subject, "be:9101", version)).toBeNull();
-    // 다른 사람의 결과, 다른 namespace의 결과는 이 사람 것이 아니다.
-    await store(analyzed("synthetic-other"));
-    await store({ ...analyzed(), namespace: "other-namespace" });
-    expect(await profilePostingLevels(subject, "be:9101", version)).toBeNull();
-    // 결과가 없으면 공고 문장도 받지 않는다(그래서 백엔드가 실패해도 저장된 LV로 넘어갈 수 있다).
+  test("rows, axes and mapping come from the line records, not the posting sentences", async () => {
+    await store(v2Profile());
+    expect(await profilePostingLevels(subject, "be:9101", version)).toEqual(
+      v2Body(),
+    );
+    // 가짜 백엔드에는 공고 9101의 팀 문장이 있지만 받으러 가지 않는다.
     expect(requests).toEqual([]);
-    // namespace는 로그인 저장소와 같은 CAREER_PROFILE_NAMESPACE다.
-    process.env.CAREER_PROFILE_NAMESPACE = "other-namespace";
-    expect(
-      await profilePostingLevels(subject, "be:9101", version),
-    ).not.toBeNull();
+    // mapping.lines는 색인에 있는 그 공고의 서로 다른 줄 키 수다(기록이 아직 없는 줄도 센다). 행·축은 그대로다.
+    await writeLines(
+      dataDir,
+      { "9101": [key(1), key(2), key(3), key(4), key(5)] },
+      [],
+    );
+    expect(await profilePostingLevels(subject, "be:9101", version)).toEqual({
+      ...v2Body(),
+      mapping: { status: "mapped", lines: 5 },
+    });
   });
 
-  test("labels and sources present", async () => {
-    // 라벨·방식·아이디·분석 시각은 결과 파일 값을 그대로 쓴다(CONTRACT 값과 다른 합성 값으로 확인).
-    await store({
-      ...analyzed(),
-      login: "synthetic-login",
-      method: "synthetic-method-v9",
-      labels: ["합성 라벨 1", "합성 라벨 2"],
-      analyzedAt: "2026-11-27T12:34:56.000Z",
-    });
+  test("a v1 profile scores only plain lines and says it is v1 (Review Focus 1)", async () => {
+    // 1판 B 2.0: 이름 없는 줄 1만 B LV로 낸다(× 20 = 40). 이름이 적힌 줄 2(L·B)와 줄 3(D)은 1판에 그 기술 값이
+    // 없어 모름이다(다시 분석하면 나온다). 방식·분석 시각은 1판 결과 파일 값이다.
+    await store(analyzed());
     expect(await profilePostingLevels(subject, "be:9101", version)).toEqual({
-      jobId: "be:9101",
-      taxonomyVersion: version,
-      source: "LV_STAT",
+      ...v2Body(),
       levels: [
-        row(
-          "1",
-          "합성 서버 개발 경험",
-          ["B"],
-          ["B"],
-          40,
-          "2026-11-27T12:34:56.000Z",
-        ),
-        row(
-          "2",
-          "Java 기반 합성 서비스 개발",
-          ["L"],
-          ["L"],
-          50,
-          "2026-11-27T12:34:56.000Z",
-        ),
+        {
+          ...row(1, ["B"], ["B"], [], 40, { B: 40 }),
+          evaluatedAt: "2026-11-28T00:00:00+09:00",
+        },
       ],
+      methodVersion: "lv-stat-s2-20261127",
+      axes: { B: { score: 40, lines: 1, unknownLines: 1 } },
+      unknownAxes: { L: 1, D: 1 },
+      profileVersion: 1,
+      phase2: null,
+    });
+  });
+
+  test("an unmapped posting answers not_mapped_yet with no rows", async () => {
+    // 줄 색인에 없는 공고(매핑 전)는 행도 축도 경쟁자 평균도 없다.
+    await store(v2Profile());
+    expect(await profilePostingLevels(subject, "be:9999", version)).toEqual({
+      ...v2Body(),
+      jobId: "be:9999",
+      levels: [],
+      axes: {},
+      unknownAxes: {},
+      reference: null,
+      mapping: { status: "not_mapped_yet", lines: 0 },
+    });
+  });
+
+  test("the version is not used and is echoed as taxonomyVersion", async () => {
+    await store(v2Profile());
+    expect(await profilePostingLevels(subject, "be:9101", null)).toEqual(
+      v2Body(""),
+    );
+    expect(
+      await profilePostingLevels(subject, "be:9101", "other-version"),
+    ).toEqual(v2Body("other-version"));
+  });
+
+  test("labels, method, account, analysis time and phase2 are the profile file's", async () => {
+    // fixture와 다른 합성 값으로 확인한다. 기술별 계산 중(running)이어도 점수는 같다.
+    await store(
+      v2Profile(subject, (p) => {
+        p.login = "synthetic-login";
+        p.method = "synthetic-method-v9";
+        p.labels = ["합성 라벨 1", "합성 라벨 2"];
+        p.analyzedAt = "2026-11-27T12:34:56.000Z";
+        p.phase2 = "running";
+      }),
+    );
+    const body = v2Body();
+    expect(await profilePostingLevels(subject, "be:9101", version)).toEqual({
+      ...body,
+      levels: body.levels.map((level) => ({
+        ...level,
+        evaluatedAt: "2026-11-27T12:34:56.000Z",
+      })),
       sources: [
         {
           id: "lv-stat:synthetic-login",
@@ -1776,81 +1799,116 @@ test.describe("profile levels", () => {
         },
       ],
       labels: ["합성 라벨 1", "합성 라벨 2"],
-      identityVerified: false,
       methodVersion: "synthetic-method-v9",
+      phase2: "running",
     });
   });
 
-  test("posting that cannot be read throws", async () => {
-    await store(analyzed());
-    // 없는 공고(백엔드 404), 백엔드 오류(500), 문장 서버 연결 설정 없음(503)
-    for (const jobId of ["be:9999", "be:9106"])
-      await expect(
-        profilePostingLevels(subject, jobId, version),
-        jobId,
-      ).rejects.toThrow();
-    delete process.env.BACKEND_URL;
+  test("no profile returns null without reading the line store", async () => {
+    // 줄 기록을 읽으면 던진다. 결과 파일이 없으면 줄 기록을 읽지 않고 null이다.
+    await breakLineStore();
+    expect(await profilePostingLevels(subject, "be:9101", version)).toBeNull();
+    // 다른 사람의 결과, 다른 namespace의 결과는 이 사람 것이 아니다.
+    await store(v2Profile("synthetic-other"));
+    await store({ ...v2Profile(), namespace: "other-namespace" });
+    expect(await profilePostingLevels(subject, "be:9101", version)).toBeNull();
+    // namespace는 로그인 저장소와 같은 CAREER_PROFILE_NAMESPACE다. 그 namespace에서는 이 사람의 결과라 줄 기록을
+    // 읽는다(그래서 던진다).
+    process.env.CAREER_PROFILE_NAMESPACE = "other-namespace";
     await expect(
       profilePostingLevels(subject, "be:9101", version),
     ).rejects.toThrow();
   });
 
-  test("keywords without text give no row", async () => {
-    await store(analyzed());
-    // 문장 글이 없거나(null) 빠진 문장은 화면이 행을 맞출 수 없다.
-    expect(
-      (await profilePostingLevels(subject, "be:9105", version))?.levels,
-    ).toEqual([row("23", "합성 서버 운영", ["B"], ["B"], 40)]);
-  });
-
-  test("row names the categories that gave its score", async () => {
-    // [B, L] Java 문장. B가 판정 불가(null)면 점수는 L(Java 2.5 × 20 = 50)에서만 나온다. categoryCodes는 화면이
-    // 문장과 맞추는 키라 문장 그대로이고, 점수를 낸 카테고리는 usedCodes에 따로 있다(레이더가 그 축에만 값을 둔다).
-    const p = analyzed();
-    await store({
-      ...p,
-      categories: { ...p.categories, B: { ...p.categories.B, lv: null } },
-    });
-    expect(
-      (await profilePostingLevels(subject, "be:9107", version))?.levels,
-    ).toEqual([row("31", "Java 기반 합성 서버 개발", ["B", "L"], ["L"], 50)]);
-    // B 2.0이 있으면 두 카테고리가 다 점수를 낸다: (2.0 + 2.5) ÷ 2 × 20 = 45
-    await store(p);
-    expect(
-      (await profilePostingLevels(subject, "be:9107", version))?.levels,
-    ).toEqual([
-      row("31", "Java 기반 합성 서버 개발", ["B", "L"], ["B", "L"], 45),
-    ]);
+  test("an unreadable line store throws", async () => {
+    await store(v2Profile());
+    await breakLineStore();
+    await expect(
+      profilePostingLevels(subject, "be:9101", version),
+    ).rejects.toThrow();
   });
 
   test("route reads the profile before saved levels", async () => {
     member(subject);
-    await store(analyzed());
+    await store(v2Profile());
     // RDS가 켜져 있어도(연결 거부) 결과 파일이 있으면 RDS를 읽지 않는다.
     await savedLevelsDown();
     expect(await myLevels(`jobId=be:9101&version=${version}`)).toEqual({
       status: 200,
       cacheControl: "private, no-store",
-      body: {
-        jobId: "be:9101",
-        taxonomyVersion: version,
-        source: "LV_STAT",
-        levels: briefRows,
-        sources: [
-          {
-            id: "lv-stat:synthetic-user",
-            kind: "GITHUB",
-            title: "synthetic-user",
-            simulated: false,
-          },
-        ],
-        labels: contractLabels,
-        identityVerified: false,
-        methodVersion: "lv-stat-s2-20261127",
-      },
+      body: v2Body(),
     });
-    // 성공하면 서버 기록이 없다.
+    // 성공하면 서버 기록이 없다. 백엔드(공고 문장)도 부르지 않는다.
     expect(errors.calls).toEqual([]);
+    expect(requests).toEqual([]);
+  });
+
+  test("route answers with the competitor average and nothing about the competitors (Review Focus 5)", async () => {
+    member(subject);
+    await store(v2Profile());
+    // 공고 9108: 이름 없는 [B] 줄 하나. 나는 B 2.4(× 20 = 48)이고, ★한 c1·c2·c3은 B 2.0·3.0·2.5(40·60·50)다.
+    await writeLines(dataDir, { "9108": [key(81)] }, [
+      line(81, { categories: ["B"] }),
+    ]);
+    for (const [id, b] of [
+      ["c1", 2.0],
+      ["c2", 3.0],
+      ["c3", 2.5],
+    ] as const) {
+      await store(
+        v2Profile(id, (p) => {
+          p.login = `synthetic-${id}`;
+          p.categories.B = {
+            ...p.categories.B,
+            lv: b,
+            byTech: {},
+            byKind: {},
+            byBranch: {},
+            byLanguage: {},
+          };
+        }),
+      );
+      realStore
+        .db()
+        .prepare("INSERT INTO saved_jobs VALUES(?,?,?,?)")
+        .run(id, "be:9108", "{}", 1);
+    }
+    // c4는 나와 같은 GitHub 계정(synthetic-user)이라 경쟁자가 아니다(B 5.0이 섞이면 평균이 바뀐다).
+    await store(
+      v2Profile("c4", (p) => {
+        p.categories.B = {
+          ...p.categories.B,
+          lv: 5.0,
+          byTech: {},
+          byKind: {},
+          byBranch: {},
+          byLanguage: {},
+        };
+      }),
+    );
+    realStore
+      .db()
+      .prepare("INSERT INTO saved_jobs VALUES(?,?,?,?)")
+      .run("c4", "be:9108", "{}", 1);
+    const { status, body } = await myLevels("jobId=be:9108");
+    expect(status).toBe(200);
+    expect(body.reference).toEqual({
+      kind: "SAVED_MEMBERS",
+      count: 3,
+      axes: { B: 50 },
+    });
+    expect(body.axes).toEqual({ B: { score: 48, lines: 1, unknownLines: 0 } });
+    // 다른 회원의 id·계정은 답 어디에도 없다.
+    for (const leak of [
+      "c1",
+      "c2",
+      "c3",
+      "c4",
+      "synthetic-c1",
+      "synthetic-c2",
+      "synthetic-c3",
+    ])
+      expect(JSON.stringify(body), leak).not.toContain(`"${leak}"`);
   });
 
   test("route falls back to saved levels without a profile", async () => {
@@ -1867,30 +1925,32 @@ test.describe("profile levels", () => {
   test("route takes the saved-levels path when the staging switch is off, even with a profile", async () => {
     // 스위치가 꺼진 웹(운영)은 결과 파일을 읽지 않고 지금처럼 저장된 LV(RDS)만 읽는다. 정확히 'on'일 때만 켜진다.
     member(subject);
-    await store(analyzed());
+    await store(v2Profile());
     const asked = `jobId=be:9101&version=${version}`;
     for (const value of [undefined, "", "off", "ON", "true"]) {
       if (value === undefined) delete process.env.CAREER_LV_STAT;
       else process.env.CAREER_LV_STAT = value;
-      // RDS 설정이 없으면 503이다(결과 파일로 계산했다면 200이다).
+      // RDS 설정이 없으면 503이다(결과 파일로 계산했다면 200이다). RDS 길은 분류 버전이 있어야 해서
+      // 버전 없는 물음은 400이다.
       expect(await myLevels(asked), String(value)).toEqual(noSavedLevels);
+      expect(await myLevels("jobId=be:9101"), String(value)).toEqual(badInput);
     }
     // RDS를 읽다 실패하면 502다: 결과 파일 대신 RDS를 읽었다.
     await savedLevelsDown();
     expect(await myLevels(asked)).toEqual(levelsFailure);
-    // 결과 파일로 계산하지 않으니 공고 문장도 받지 않는다.
-    expect(requests).toEqual([]);
     // 켜면 같은 회원·같은 결과 파일로 계산한다(RDS가 연결 거부여도 읽지 않는다).
     process.env.CAREER_LV_STAT = "on";
-    expect(await myLevels(asked)).toMatchObject({
+    expect(await myLevels(asked)).toEqual({
       status: 200,
-      body: { source: "LV_STAT", levels: briefRows },
+      cacheControl: "private, no-store",
+      body: v2Body(),
     });
+    expect(requests).toEqual([]);
   });
 
   test("route reads only the session user's profile", async () => {
     member(subject);
-    await store(analyzed("synthetic-other"));
+    await store(v2Profile("synthetic-other"));
     // 주소에 다른 사람 id를 넣어도 로그인한 사람의 결과만 읽는다(이 사람은 결과가 없어 RDS로 간다).
     expect(
       await myLevels(
@@ -1900,49 +1960,35 @@ test.describe("profile levels", () => {
     expect(requests).toEqual([]);
   });
 
-  test("route answers 502 when the posting cannot be read", async () => {
+  test("route answers 502 when the line store cannot be read, and logs the error name only", async () => {
     member(subject);
-    await store(analyzed());
-    // 없는 공고(백엔드 404), 백엔드 오류(500), 문장 서버 연결 설정 없음(503)
-    for (const jobId of ["be:9999", "be:9106"])
-      expect(
-        await myLevels(`jobId=${jobId}&version=${version}`),
-        jobId,
-      ).toEqual(levelsFailure);
-    delete process.env.BACKEND_URL;
+    await store(v2Profile());
+    // 줄 기록 색인 자리가 폴더다(EISDIR). 이 오류의 글(message)에는 색인 경로가 있다.
+    await breakLineStore();
     expect(await myLevels(`jobId=be:9101&version=${version}`)).toEqual(
       levelsFailure,
     );
-    // route는 공고 문장 응답의 상태를 남긴다. 백엔드가 실패한 이유는 jobKeywords가 따로 남긴다.
-    expect(routeLogs()).toEqual([
-      [
-        "My levels lookup failed",
-        { jobId: "be:9999", error: "Error: 공고 문장 응답 502" },
-      ],
-      [
-        "My levels lookup failed",
-        { jobId: "be:9106", error: "Error: 공고 문장 응답 502" },
-      ],
-      [
-        "My levels lookup failed",
-        { jobId: "be:9101", error: "Error: 공고 문장 응답 503" },
-      ],
+    expect(errors.calls).toEqual([
+      ["My levels lookup failed", { jobId: "be:9101", error: "Error" }],
     ]);
+    const logged = JSON.stringify(errors.calls);
+    for (const leak of [dataDir, "postings.json", "EISDIR"])
+      expect(logged, leak).not.toContain(leak);
   });
 
   test("route logs a profile it cannot read without the file path", async () => {
     member(subject);
     const asked = `jobId=be:9101&version=${version}`;
-    const file = profileFile(analyzed());
+    const file = profileFile(v2Profile());
     // 결과 파일 자리가 폴더다(EISDIR).
     await mkdir(file, { recursive: true });
     expect(await myLevels(asked)).toEqual(levelsFailure);
     // 결과 파일을 읽을 권한이 없다(EACCES). 이 오류의 글(message)에는 결과 파일 경로가 있다.
     await rm(file, { recursive: true });
-    await store(analyzed());
+    await store(v2Profile());
     await chmod(file, 0o000);
     expect(await myLevels(asked)).toEqual(levelsFailure);
-    // 기록은 오류 이름만 남긴다. 공고 문장은 받지 않았다.
+    // 기록은 오류 이름만 남긴다. 백엔드는 부르지 않았다.
     expect(errors.calls).toEqual([
       ["My levels lookup failed", { jobId: "be:9101", error: "Error" }],
       ["My levels lookup failed", { jobId: "be:9101", error: "Error" }],
@@ -1976,7 +2022,7 @@ test.describe("profile levels", () => {
   test("route gives the demo account saved levels even with a profile", async () => {
     // 데모 계정은 로그인 화면의 '데모 계정으로 로그인'으로 누구나 같이 쓴다. 그 계정의 결과 파일이 있어도 읽지 않고
     // 지금처럼 저장된 LV(RDS의 DEMO 행)를 읽는다. 분석 결과는 요청한 사람에게만 보인다.
-    await store(analyzed("demo-user"));
+    await store(v2Profile("demo-user"));
     login({
       user: {
         id: "demo-user",
@@ -1985,22 +2031,24 @@ test.describe("profile levels", () => {
       },
     });
     const asked = `jobId=be:9101&version=${version}`;
-    // RDS 설정이 없으면 503, RDS를 읽다 실패하면 502다. 결과 파일로 계산하지 않으니 공고 문장도 받지 않는다.
+    // RDS 설정이 없으면 503, RDS를 읽다 실패하면 502다. RDS 길이라 분류 버전이 없으면 400이다.
     expect(await myLevels(asked)).toEqual(noSavedLevels);
+    expect(await myLevels("jobId=be:9101")).toEqual(badInput);
     await savedLevelsDown();
     expect(await myLevels(asked)).toEqual(levelsFailure);
-    expect(requests).toEqual([]);
     // 같은 id라도 데모 이메일이 아닌 회원은 그 결과 파일로 계산한다(읽을 수 있는 결과 파일이다).
     member("demo-user");
-    expect(await myLevels(asked)).toMatchObject({
+    expect(await myLevels(asked)).toEqual({
       status: 200,
-      body: { source: "LV_STAT", levels: briefRows },
+      cacheControl: "private, no-store",
+      body: v2Body(),
     });
+    expect(requests).toEqual([]);
   });
 
   test("route checks login and input before reading a profile", async () => {
-    await store(analyzed());
-    await store(analyzed("synthetic-guest"));
+    await store(v2Profile());
+    await store(v2Profile("synthetic-guest"));
     const asked = `jobId=be:9101&version=${version}`;
     const unauthorized = {
       status: 401,
@@ -2018,13 +2066,29 @@ test.describe("profile levels", () => {
       guest: "synthetic-guest",
     });
     expect(await myLevels(asked)).toEqual(unauthorized);
-    // 분류 버전이 없는 요청
+    // 공고가 없거나 200자를 넘는 요청, 분류 버전이 빈 값이거나 160자를 넘는 요청은 결과 파일이 있어도 400이다.
     member(subject);
+    for (const query of [
+      `version=${version}`,
+      `jobId=${"x".repeat(201)}`,
+      "jobId=be:9101&version=",
+      `jobId=be:9101&version=${"v".repeat(161)}`,
+    ])
+      expect(await myLevels(query), query.slice(0, 40)).toEqual(badInput);
+    // 분류 버전은 없어도 된다. 결과 파일이 있으면 줄 기록으로 답한다(taxonomyVersion은 빈 글).
     expect(await myLevels("jobId=be:9101")).toEqual({
-      status: 400,
+      status: 200,
       cacheControl: "private, no-store",
-      body: { error: "공고와 분류 버전을 확인해 주세요." },
+      body: v2Body(""),
     });
+    // 공고 200자·분류 버전 160자까지는 받는다(이 공고는 백엔드 공고 꼴이 아니라 매핑 전이다).
+    expect(
+      (await myLevels(`jobId=${"x".repeat(200)}&version=${"v".repeat(160)}`))
+        .status,
+    ).toBe(200);
+    // 결과 파일이 없으면 저장된 LV(RDS) 길이라 분류 버전이 있어야 한다.
+    await rm(profileFile(v2Profile()));
+    expect(await myLevels("jobId=be:9101")).toEqual(badInput);
     expect(requests).toEqual([]);
   });
 });
