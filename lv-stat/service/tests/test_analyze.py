@@ -584,6 +584,68 @@ class AnalyzeTest(unittest.TestCase):
                 _, repos = analyze.discover("tester", [])
                 self.assertEqual([r["full_name"] for r in repos], ["tester/flaky", "tester/good"])
 
+    def test_owned_commit_check_stops_after_the_first_error(self):
+        # 「제안」 내 커밋 확인이 GitHub 오류면 이 실행에서는 더 묻지 않고 그 레포와 뒤의 본인 소유 레포를 모두 넣는다. ghapi의 다시
+        # 시도는 한 번만 쓴다(5xx는 첫 시도 + 3번, 2차 한도 403은 한 번). 레포마다 다시 시도하면 레포 찾기가 시간 상한을 넘을 수
+        # 있다. 실행마다 새로 묻는다(두 번째 subTest도 첫 레포는 묻는다).
+        secondary = (403, {"message": "You have exceeded a secondary rate limit."}, {"Retry-After": "60", "X-RateLimit-Remaining": "25"})
+        for name, broken, sent, waits in (("5xx", (502, {"message": "Bad Gateway"}, {}), 4, [1, 2, 4]),
+                                          ("secondary limit", secondary, 1, [])):
+            with self.subTest(name):
+                self.api.routes.clear()
+                self.api.seen.clear()
+                self.user()
+                repos = [repo_obj("tester/r%d" % n, "2026-03-%02dT00:00:00Z" % n) for n in (3, 2, 1)]   # 앞일수록 최근
+                self.owned(repos)
+                for r in repos:
+                    self.api.routes[commit_check(r)] = broken
+                sleeps = []
+                # 묻는 수는 assertLogs 안에서 본다(틀리면 경고가 없다는 실패보다 이 실패가 먼저 보인다)
+                with mock.patch.object(analyze.G, "_sleep", sleeps.append), self.assertLogs("analyze", "WARNING"):
+                    _, got = analyze.discover("tester", [])
+                    self.assertEqual([t for t in self.api.seen if t.startswith("/repos/")], [commit_check(repos[0])] * sent)
+                    self.assertEqual(sleeps, waits)
+                self.assertEqual([r["full_name"] for r in got], ["tester/r3", "tester/r2", "tester/r1"])
+
+    def test_owned_commit_check_stop_is_one_warning_with_the_count(self):
+        # 확인을 멈추면 작업자 로그(journal)에만 경고 한 줄을 남긴다(사용자 메모 없음, 레포 이름 없음). 수는 확인 없이 넣은 본인 소유
+        # 레포(오류가 난 레포와 그 뒤)다. 오류 전에 확인한 레포(넣음·뺌), 남의 레포, 40개(「Claude 임시값」 MAX_REPOS)로 자른 레포는 세지 않는다.
+        bad = (502, {"message": "Bad Gateway"}, {})
+        warning = "내 커밋 확인을 GitHub 오류로 멈춤(HTTP 502, 3번 다시 시도 뒤 실패): 본인 소유 레포 %d개는 확인 없이 넣음"
+        with self.subTest("checked, dropped, other people's"), mock.patch.object(analyze.G, "_sleep", lambda s: None):
+            self.user()
+            a, b, c, d, e = (repo_obj("tester/" + n, "2026-03-%02dT00:00:00Z" % day)
+                             for n, day in (("a", 6), ("b", 5), ("c", 4), ("d", 2), ("e", 1)))
+            self.owned([a, b, c, d, e], without_mine={"tester/b"})
+            self.api.routes[commit_check(b)] = (200, [], {})    # 확인함: 기본 브랜치에 내 커밋 없음(뺌)
+            self.api.routes[commit_check(c)] = bad
+            self.search([repo_obj("someone/lib", "2026-03-03T00:00:00Z")])
+            notes = []
+            with self.assertLogs("analyze", "WARNING") as logs:
+                _, got = analyze.discover("tester", notes)
+            self.assertEqual([r["full_name"] for r in got], ["tester/a", "tester/c", "someone/lib", "tester/d", "tester/e"])
+            self.assertEqual([t for t in self.api.seen if "/commits?author=" in t],
+                             [commit_check(a), commit_check(b)] + [commit_check(c)] * 4)
+            self.assertEqual(notes, [])
+            self.assertEqual([r.getMessage() for r in logs.records], [warning % 3])
+        with self.subTest("cut at 40"), mock.patch.object(analyze.G, "_sleep", lambda s: None):
+            self.api.routes.clear()
+            self.api.seen.clear()
+            self.user()
+            start = datetime.datetime(2026, 1, 1)
+            repos = [repo_obj("tester/r%02d" % i, (start + datetime.timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                     for i in range(45)]
+            self.owned(repos)
+            newest = sorted(repos, key=lambda r: r["pushed_at"], reverse=True)
+            self.api.routes[commit_check(newest[0])] = bad
+            notes = []
+            with self.assertLogs("analyze", "WARNING") as logs:
+                _, got = analyze.discover("tester", notes)
+            self.assertEqual([r["full_name"] for r in got], [r["full_name"] for r in newest[:40]])
+            self.assertEqual([t for t in self.api.seen if t.startswith("/repos/")], [commit_check(newest[0])] * 4)
+            self.assertEqual(notes, ["레포가 많아 최근 40개만 봄"])
+            self.assertEqual([r.getMessage() for r in logs.records], [warning % 40])
+
     def test_discover_rate_limit_is_raised(self):
         # 계정·본인 소유 목록·내 커밋 확인의 호출 한도는 그대로 올린다(작업자가 그 글로 요청을 닫음). 커밋 검색만 best-effort.
         app = repo_obj("tester/app", "2026-03-01T00:00:00Z")

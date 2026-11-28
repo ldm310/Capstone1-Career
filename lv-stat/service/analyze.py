@@ -5,7 +5,8 @@ analyze(job, work_root, deadline, progress)가 CONTRACT.md의 profile을 돌려�
   (python3 -I -B, LV_S2_HOME = 요청 작업 폴더의 절대 경로)로 돌린다. 계산(calc)도 자식 프로세스에서 한다(요청끼리 섞이지 않게).
   -B: -I는 PYTHONDONTWRITEBYTECODE를 읽지 않으므로, 코드 폴더에 컴파일 파일을 쓰지 않게 따로 준다.
 - 레포 찾기(GitHub API, GET만): 본인 소유 공개·포크 아닌 레포 중 기본 브랜치에 내 커밋이 있는 것(「제안」 확인이 GitHub 오류면
-  넣음) + 커밋 검색으로 찾은 남의 공개·포크 아닌 레포(옛 이름으로 찾은 레포는 정식 이름으로 한 번만). 최근 push 순으로 자른다.
+  그 레포와 뒤의 본인 소유 레포는 더 묻지 않고 넣음) + 커밋 검색으로 찾은 남의 공개·포크 아닌 레포(옛 이름으로 찾은 레포는 정식
+  이름으로 한 번만). 최근 push 순으로 자른다.
   커밋 검색은 best-effort(한도·오류면 notes에 남기고 계속).
 - 받기: git clone --no-checkout. 1MB 넘는 파일 내용은 받지 않고, 큰 레포는 내용 없이 받은 뒤 .git/lv-partial을 만든다(s2_index가
   내 경로만 받는다). 토큰 없이 받는다(s2lib.GENV). 토큰은 GitHub API(이 프로세스의 ghapi, 색인 단계)에만 쓴다.
@@ -152,7 +153,9 @@ def discover(login, notes):
     """계정의 분석할 레포 -> (정식 login, [{full_name, default_branch, size(KB), pushed_at, owned}]).
     pushed_at 최근 순으로 MAX_REPOS개까지. 본인 소유 레포는 기본 브랜치에 내 커밋이 있는 것만(차례대로 물어 자른 뒤로는 묻지 않음).
     계정이 없거나 조직이면 UserError. 호출 한도(RateLimited)는 그대로 올린다(커밋 검색만 best-effort). 「제안」 본인 소유 레포의
-    내 커밋 확인이 그 밖의 GitHub 오류(GitHubError)면 그 레포를 넣는다(색인이 내 커밋을 다시 묻는다)."""
+    내 커밋 확인이 그 밖의 GitHub 오류(GitHubError)면 그 레포를 넣고, 이 실행에서는 더 묻지 않고 뒤의 본인 소유 레포도 넣는다(색인이
+    내 커밋을 다시 묻는다). ghapi의 다시 시도(5xx·연결 오류면 첫 시도 + 3번, 1·2·4초 쉼)는 한 번만 쓴다: 레포마다 다시 시도하면
+    레포 찾기가 시간 상한을 넘을 수 있다. 그렇게 멈추면 작업자 로그에 경고 한 줄(오류, 확인 없이 넣은 본인 소유 레포 수)."""
     user = G.get(f'users/{G.q(login)}')
     if not isinstance(user, dict) or not user.get('login'):
         raise UserError(MSG_NO_USER)
@@ -171,19 +174,24 @@ def discover(login, notes):
         notes.append(f'포크 레포 {forks}개는 뺌')
     found = owned + _searched(login, {r['full_name'].lower() for r in owned}, notes)
     found.sort(key=lambda r: r['pushed_at'] or '', reverse=True)
-    repos = []
+    repos, error, unchecked = [], None, 0
     for r in found:
         if len(repos) == MAX_REPOS:
             notes.append(f'레포가 많아 최근 {MAX_REPOS}개만 봄')
             break
         if r['owned']:
-            try:
-                if not G.get(f"repos/{_repo_path(r['full_name'])}/commits?author={G.q(login)}&per_page=1"
-                             f"&sha={G.q(r['default_branch'])}"):
-                    continue                 # 기본 브랜치에 내 커밋이 없음(빈 레포는 409 → 없음)
-            except G.GitHubError:            # 「제안」 확인하지 못함(5xx를 다시 해도 실패, 2차 한도 403 등): 넣는다. 색인이 다시
-                pass                         # 묻고, 실패하면 repos.failed. 호출 한도(RateLimited)는 GitHubError가 아니라 그대로 올라간다
+            if error is None:
+                try:
+                    if not G.get(f"repos/{_repo_path(r['full_name'])}/commits?author={G.q(login)}&per_page=1"
+                                 f"&sha={G.q(r['default_branch'])}"):
+                        continue             # 기본 브랜치에 내 커밋이 없음(빈 레포는 409 → 없음)
+                except G.GitHubError as e:   # 「제안」 확인하지 못함(5xx를 다시 해도 실패, 2차 한도 403 등): 넣는다. 이 실행에서는
+                    error = e                # 더 묻지 않는다(ghapi의 다시 시도는 한 번만). 호출 한도(RateLimited)는 그대로 올라간다
+            if error is not None:
+                unchecked += 1               # 확인 없이 넣는 본인 소유 레포(오류가 난 레포와 그 뒤). 색인이 다시 묻는다
         repos.append(r)
+    if error is not None:                    # 작업자 로그(journal)에만 남긴다(사용자 메모 없음, 레포 이름 없음)
+        log.warning('내 커밋 확인을 GitHub 오류로 멈춤(%s): 본인 소유 레포 %d개는 확인 없이 넣음', error, unchecked)
     return login, repos
 
 
