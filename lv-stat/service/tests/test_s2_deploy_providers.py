@@ -1,7 +1,8 @@
 """배포 근거의 대상 이름(providers, 2판 고침 1: 클라우드 나누기) 시험.
 
 - deploy_providers(규칙, 줄 글) -> 원어 이름(정렬·고유): 규칙이 PaaS·클라우드 설정 파일 규칙(RULE_PROVIDERS)이면 그 이름,
-  아니면 줄 글에 맞는 PROVIDERS 이름 모두(합집합, 대소문자 무시). 대상이 적히지 않은 근거(ssh·scp·rsync 등)는 []다.
+  아니면 줄 글에 맞는 PROVIDERS 이름 모두(합집합, 대소문자 무시). 다만 ssh·scp·rsync·셀프 호스트·배포 스크립트 이름만인 근거는
+  대상을 모르므로 줄 글(호스트·경로·스크립트 이름)에 이름 낱말이 있어도 []다(부록 A 23번).
   줄 글의 주석(따옴표 밖 맨 앞 # 또는 공백 뒤 #부터)은 근거가 아니라서 보지 않는다. 분류기(YAML 읽개·classify_cmd)도 주석을 떼고 본다.
   탐침은 새 하위 프로세스에서 cat_prog_deploy를 불러 부른다(s2fixture.probe).
 - 배포 항목(stats.repos[k].items)의 providers: 합성 사람(s2fixture.build_person)으로 cat_prog_deploy.py를 돌려 본다.
@@ -37,6 +38,23 @@ COMMENT_CASES = [("deploy.wf.uses.ssh-deploy-action@spike1", "      - uses: appl
                  ("deploy.wf.cmd.ssh-scp-rsync@spike1", "          rsync -avz dist/ u@h:/srv  # was: netlify deploy", []),
                  ("deploy.wf.cmd.cloud-deploy@spike1", "      - run: aws s3 sync dist s3://b  # replaces netlify", ["AWS", "S3"]),
                  ("deploy.wf.cmd.paas-cli@spike1", "        run: echo 'build #2' && npx netlify deploy --prod", ["Netlify"])]
+# 대상을 모르는 근거: ssh·scp·rsync(명령·액션), 셀프 호스트 실행, 배포 스크립트 부름, 이름만 deploy인 스크립트의 실행 줄(부록 A 23번).
+# 줄 글의 호스트·경로·스크립트 이름에 PaaS 낱말이 있어도(주석이 아님) 이름을 내지 않는다. ssh dokku@…도 ssh 근거라서 []다(git push dokku는 Dokku).
+# 대상이 적힌 근거는 ssh 줄에 함께 있어도 제 항목으로 이름을 받는다(gcloud compute ssh의 클라우드 항목, ssh 안 kubectl의 k8s 항목).
+UNKNOWN_TARGET_CASES = [("deploy.wf.cmd.ssh-scp-rsync@spike1", "        run: rsync -avz dist/ deploy@host:/srv/vercel-clone", []),
+                        ("deploy.wf.cmd.ssh-scp-rsync@spike1", "        run: ssh dokku@host ps:rebuild app", []),
+                        ("deploy.wf.uses.ssh-deploy-action@spike1", "      - {name: deploy to heroku box, uses: appleboy/ssh-action@v1}", []),
+                        ("deploy.wf.cmd.deploy-script-call@spike1", "        run: ./deploy-heroku.sh", []),
+                        ("deploy.wf.wf.selfhosted-run@spike1", "        run: pm2 restart heroku-clone", []),
+                        ("deploy.script.deploy-name+run@spike1", "cd /srv/railway-mirror && docker compose up -d", []),
+                        ("deploy.script.name+cmd.ssh-scp-rsync@spike1", "scp -r dist u@netlify-box:/srv", []),
+                        ("deploy.npm-script.cmd.ssh-scp-rsync@spike1", '    "deploy": "rsync -avz dist/ u@koyeb-box:/srv"', []),
+                        ("deploy.other-ci.cmd.deploy-script-call@spike1", "    - ./deploy-netlify.sh", []),
+                        ("deploy.wf.cmd.cloud-deploy@spike1", "        run: gcloud compute ssh vm --zone z", ["GCP"]),
+                        ("deploy.script.name+cmd.k8s-apply@spike1", "ssh deploy@host 'kubectl apply -f k8s/'", ["Kubernetes"]),
+                        ("deploy.script.name+cmd.cloud-deploy@spike1", "aws s3 sync dist s3://b", ["AWS", "S3"]),
+                        ("deploy.wf.cmd.paas-cli@spike1", "        run: git push dokku main", ["Dokku"]),
+                        ("deploy.wf.uses.paas-deploy-action@spike1", "      - uses: akhileshns/heroku-deploy@v3.13.15", ["Heroku"])]
 
 # 한 레포에 내보내는 근거와 아닌 것을 섞는다. 워크플로: 꺼진 배포 단계(if: false, 7번 줄)와 레지스트리 push만 하는 단계(9번 줄).
 # GitLab CI: 한 줄에 Terraform 적용과 kubectl 배포(4번 줄). README: 배포 주소(3번 줄, 흔적).
@@ -53,6 +71,22 @@ COMMENT_WF = ("name: ship\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\
               "      - uses: appleboy/ssh-action@v1  # moved off heroku\n"
               "      - run: |\n          rsync -avz dist/ u@h:/srv  # was: netlify deploy\n"
               "      - run: aws s3 sync dist s3://b  # replaces netlify\n")
+# 대상을 모르는 근거의 줄 글에 호스트·경로·스크립트 이름으로 PaaS 낱말이 있는 레포. 워크플로: rsync(7번 줄), 배포 스크립트 부름(8),
+# gcloud compute ssh(9: 서버 항목과 클라우드 항목), 꺼진 rsync 단계(10), 셀프 호스트 잡의 pm2 재시작(15)과 git push dokku(16).
+# 이름이 deploy인 스크립트 둘(서버에서 띄우는 줄, ssh 안의 kubectl), npm 배포 스크립트의 rsync, GitLab CI의 배포 스크립트 부름.
+SERVER_WF = ("name: ship\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n"
+             "      - run: rsync -avz dist/ deploy@host:/srv/vercel-clone\n"
+             "      - run: ./scripts/deploy-heroku.sh\n"
+             "      - run: gcloud compute ssh vm --zone z\n"
+             "      - run: rsync -avz dist/ u@h:/srv/heroku-old\n        if: false\n"
+             "  box:\n    runs-on: self-hosted\n    steps:\n"
+             "      - run: pm2 restart heroku-clone\n"
+             "      - run: git push dokku main\n")
+SERVER_FILES = {".github/workflows/ship.yml": SERVER_WF,
+                "scripts/deploy-railway.sh": "#!/bin/sh\ncd /srv/railway-mirror && docker compose up -d\n",
+                "scripts/deploy.sh": "#!/bin/sh\nssh deploy@host 'kubectl apply -f k8s/'\n",
+                "package.json": '{\n  "name": "box",\n  "scripts": {\n    "deploy": "rsync -avz dist/ u@koyeb-box:/srv"\n  }\n}\n',
+                ".gitlab-ci.yml": "ship:\n  stage: deploy\n  script:\n    - ./deploy-netlify.sh\n"}
 
 
 class DeployProvidersTest(unittest.TestCase):
@@ -84,6 +118,35 @@ class DeployProvidersTest(unittest.TestCase):
                          [(7, "deploy", "deploy.wf.uses.ssh-deploy-action@spike1", []),
                           (9, "deploy", "deploy.wf.cmd.ssh-scp-rsync@spike1", []),
                           (10, "deploy", "deploy.wf.cmd.cloud-deploy@spike1", ["AWS", "S3"])])
+        self.assertEqual(dep["variables"]["deploy.repos"]["value"], 1)
+
+    def test_unknown_target_evidence_has_no_names(self):
+        # ssh·scp·rsync·셀프 호스트·배포 스크립트 이름만인 근거는 대상을 모른다 → [](부록 A 23번 「꼬리표」 EC2·NCP).
+        # 대상이 적힌 근거(클라우드·k8s·PaaS 명령과 액션)는 이름이 비슷한 규칙이나 ssh 줄 위에서도 이름을 그대로 낸다.
+        self.assertEqual(probe(self.home, PROBE, json.dumps([(r, t) for r, t, _ in UNKNOWN_TARGET_CASES])),
+                         [w for _, _, w in UNKNOWN_TARGET_CASES])
+
+    def test_items_of_unknown_target_kinds_have_no_names(self):
+        # 배포 항목도 같다: 대상을 모르는 근거(배포·꺼진 배포·다른 CI)는 줄 글의 PaaS 낱말과 관계없이 []이고,
+        # 같은 줄·같은 잡의 클라우드·k8s·PaaS 근거는 제 이름을 받는다. 근거 분류·센 값은 그대로다.
+        home = build_person(self.tmp, [("box", [(OWN, "box all", SERVER_FILES, "2026-01-08")])])
+        run_s2(home, "cat_prog_deploy.py")
+        dep = out_json(home, "vars-deploy.json")
+        items = dep["stats"]["repos"]["01-box"]["items"]
+        wf = ".github/workflows/ship.yml"
+        self.assertEqual(sorted((i["path"], i["line"], i["cls"], i["rule"], i["providers"]) for i in items),
+                         [(wf, 7, "deploy", "deploy.wf.cmd.ssh-scp-rsync@spike1", []),
+                          (wf, 8, "deploy", "deploy.wf.cmd.deploy-script-call@spike1", []),
+                          (wf, 9, "deploy", "deploy.wf.cmd.cloud-deploy@spike1", ["GCP"]),
+                          (wf, 9, "deploy", "deploy.wf.cmd.ssh-scp-rsync@spike1", []),
+                          (wf, 10, "disabled", "deploy.wf.cmd.ssh-scp-rsync@spike1", []),
+                          (wf, 15, "deploy", "deploy.wf.wf.selfhosted-run@spike1", []),
+                          (wf, 16, "deploy", "deploy.wf.cmd.paas-cli@spike1", ["Dokku"]),
+                          (".gitlab-ci.yml", 4, "other-ci", "deploy.other-ci.cmd.deploy-script-call@spike1", []),
+                          ("package.json", 4, "deploy", "deploy.npm-script.cmd.ssh-scp-rsync@spike1", []),
+                          ("scripts/deploy-railway.sh", 2, "deploy", "deploy.script.deploy-name+run@spike1", []),
+                          ("scripts/deploy.sh", 2, "deploy", "deploy.script.name+cmd.k8s-apply@spike1", ["Kubernetes"]),
+                          ("scripts/deploy.sh", 2, "deploy", "deploy.script.name+cmd.ssh-scp-rsync@spike1", [])])
         self.assertEqual(dep["variables"]["deploy.repos"]["value"], 1)
 
     def test_items_carry_providers_and_counts_unchanged(self):

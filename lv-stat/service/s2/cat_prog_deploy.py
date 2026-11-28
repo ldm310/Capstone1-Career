@@ -763,14 +763,21 @@ RULE_PROVIDERS = {'paas.vercel': ['Vercel'], 'paas.netlify': ['Netlify'], 'paas.
 # deploy_providers: 'deploy.<규칙>@…'의 <규칙>이 RULE_PROVIDERS에 있으면 그 이름, 아니면 줄 글에 맞는 PROVIDERS 이름 모두(합집합).
 # ssh·scp·rsync·셀프 호스트·배포 스크립트 이름만은 대상을 모름 → [](부록 A 23번 「꼬리표」 EC2·NCP).
 # paas.firebase(firebase.json의 hosting·functions)와 'firebase deploy'는 'Firebase Hosting'(O)을 낸다(부록 A 26번, R30). 'Firebase'(F·D)는 내지 않는다.
+# 위 둘째 줄의 근거를 규칙 이름의 끝 마디로 적은 것: ssh·scp·rsync 명령과 ssh 배포 액션, 셀프 호스트 실행, 배포 스크립트 부름,
+# 이름만 deploy인 스크립트의 실행 줄. 그 줄 글의 호스트·경로·스크립트 이름 낱말(vercel-clone·deploy-heroku.sh 등)은 대상이 아니다.
+# 같은 줄의 k8s·클라우드·PaaS 명령은 제 규칙의 항목으로 따로 잡혀 이름을 받는다.
+UNKNOWN_TARGET = frozenset({'ssh-scp-rsync', 'ssh-deploy-action', 'selfhosted-run', 'deploy-script-call', 'deploy-name+run'})
 
 
 def deploy_providers(rule, line):
     """배포 근거 하나(규칙 이름 'deploy.<규칙>@…', 근거 줄 글) -> 대상 원어 이름 목록(정렬·고유). 대상을 모르면 []
+    규칙 이름의 끝 마디가 UNKNOWN_TARGET(ssh·scp·rsync·셀프 호스트·배포 스크립트 이름만)이면 줄 글과 관계없이 []다.
     줄 글의 주석(따옴표 밖 맨 앞 # 또는 공백 뒤 #부터, mask_sh)은 근거가 아니라서 보지 않는다. 분류기(YAML 읽개·classify_cmd)도 주석을 떼고 본다."""
     key = rule.split('@', 1)[0].removeprefix('deploy.')
     if key in RULE_PROVIDERS:
         return sorted(set(RULE_PROVIDERS[key]))
+    if key.rsplit('.', 1)[-1] in UNKNOWN_TARGET:
+        return []
     t = mask_sh(line)
     return sorted({n for rx, names in PROVIDERS if re.search(rx, t, re.I) for n in names})
 
