@@ -3,11 +3,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
+  LvAnyProfile,
   LvCategoryCode,
   LvJob,
   LvJobStage,
   LvJobStatus,
-  LvProfile,
+  LvPhase2,
 } from "@/types/lv-stat";
 
 // 스테이징 LV 서비스에서 웹 쪽 파일 저장소. 웹과 분석 작업자(lv-stat/service)는 <CAREER_DATA_DIR>/lv-stat
@@ -155,12 +156,12 @@ export async function latestJob(
   return latest;
 }
 
-// 그 사람의 마지막 분석 결과. 파일 이름은 profileKey뿐이고, 파일이 없거나 깨졌거나, 안의 사람이 다르거나,
-// CONTRACT 모양이 아니면 null이다(scoreKeyword와 화면이 모양을 믿고 읽는다).
+// 그 사람의 마지막 분석 결과(프로필 1판 또는 2판). 파일 이름은 profileKey뿐이고, 파일이 없거나 깨졌거나,
+// 안의 사람이 다르거나, CONTRACT 모양이 아니면 null이다(점수 계산과 화면이 모양을 믿고 읽는다).
 export async function readProfile(
   namespace: string,
   subjectId: string,
-): Promise<LvProfile | null> {
+): Promise<LvAnyProfile | null> {
   const value = await readJson(
     path.join(
       lvDataDir(),
@@ -241,14 +242,18 @@ const categoryCodes: readonly LvCategoryCode[] = [
   "A",
 ];
 
+const phases: readonly LvPhase2[] = ["done", "running", "cut", "skipped"];
+
+// 1판과 2판 모두 1판 칸을 보고, 2판이면 웹이 읽는 칸을 더 본다.
 function isProfileOf(
   value: unknown,
   namespace: string,
   subjectId: string,
-): value is LvProfile {
+): value is LvAnyProfile {
   if (
     !isRecord(value) ||
-    value.schema !== "lv-stat-profile/1" ||
+    (value.schema !== "lv-stat-profile/1" &&
+      value.schema !== "lv-stat-profile/2") ||
     value.namespace !== namespace ||
     value.subjectId !== subjectId
   )
@@ -267,7 +272,49 @@ function isProfileOf(
     isStrings(repos.notes) &&
     isRecord(categories) &&
     categoryCodes.every((code) => isCategory(categories[code])) &&
-    isProgramming(categories.L)
+    isProgramming(categories.L) &&
+    (value.schema === "lv-stat-profile/1" || hasV2Fields(value, categories))
+  );
+}
+
+// 2판 칸 중 웹이 읽는 것만 본다(약속 C3·C4). variables와 항목마다의 unknown·repos는 웹이 읽지 않아 보지 않는다.
+function hasV2Fields(
+  value: Record<string, unknown>,
+  categories: Record<string, unknown>,
+) {
+  const { detectable, aiTool } = value;
+  return (
+    typeof value.dictVersion === "string" &&
+    isOneOf(phases, value.phase2) &&
+    isStrings(value.usedTechs) &&
+    isRecord(detectable) &&
+    Object.values(detectable).every(isStrings) &&
+    isRecord(aiTool) &&
+    isLevel(aiTool.prStage) &&
+    Number.isInteger(aiTool.prStage) &&
+    typeof aiTool.trace === "boolean" &&
+    categoryCodes.every((code) => hasBreakdown(categories[code], code))
+  );
+}
+
+// 카테고리 하나의 byTech·byKind·byBranch와, L이 아니면 byLanguage(L의 언어 값은 1판 칸 languages에 있다).
+function hasBreakdown(value: unknown, code: LvCategoryCode) {
+  return (
+    isRecord(value) &&
+    isSubLevels(value.byTech) &&
+    isSubLevels(value.byKind) &&
+    isSubLevels(value.byBranch) &&
+    (code === "L" || isSubLevels(value.byLanguage))
+  );
+}
+
+// 이름 → {lv: 0.0~5.0 또는 null(판정 불가), …}
+function isSubLevels(value: unknown) {
+  return (
+    isRecord(value) &&
+    Object.values(value).every(
+      (item) => isRecord(item) && (item.lv === null || isLevel(item.lv)),
+    )
   );
 }
 
@@ -295,31 +342,31 @@ function isProgress(value: unknown): value is { done: number; total: number } {
   return isRecord(value) && isCount(value.done) && isCount(value.total);
 }
 
-const isLevel = (value: unknown) =>
+export const isLevel = (value: unknown) =>
   typeof value === "number" && value >= 0 && value <= 5;
-const isCount = (value: unknown) =>
+export const isCount = (value: unknown) =>
   typeof value === "number" && Number.isInteger(value) && value >= 0;
-const isTime = (value: unknown): value is string =>
+export const isTime = (value: unknown): value is string =>
   typeof value === "string" && !Number.isNaN(Date.parse(value));
-const isStrings = (value: unknown) =>
+export const isStrings = (value: unknown) =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
 
-function isOneOf<T extends string>(
+export function isOneOf<T extends string>(
   list: readonly T[],
   value: unknown,
 ): value is T {
   return (list as readonly unknown[]).includes(value);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const isMissing = (error: unknown) =>
+export const isMissing = (error: unknown) =>
   error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT";
 
 // 파일이 없거나 JSON이 깨졌으면 null. 그 밖의 읽기 오류(권한 등)는 그대로 던진다.
-async function readJson(file: string): Promise<unknown> {
+export async function readJson(file: string): Promise<unknown> {
   let text: string;
   try {
     text = await readFile(file, "utf8");

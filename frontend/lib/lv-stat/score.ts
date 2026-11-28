@@ -61,7 +61,7 @@ export function detectLanguages(text: string): string[] {
 // 공고 문장 하나의 점수(CONTRACT.md '공고 문장 점수'). 문장 카테고리 중 이 서비스가 재고 LV가 있는 것만
 // 쓰고(used), 남는 것이 없으면 점수 없음(null). 점수는 값들의 평균 × 20을 반올림한 0~100 정수다.
 export function scoreKeyword(
-  profile: LvProfile,
+  profile: Pick<LvProfile, "categories">,
   keyword: { text: string; categoryCodes: string[] },
 ): { score: number | null; used: LvCategoryCode[] } {
   const used: LvCategoryCode[] = [];
@@ -103,7 +103,11 @@ function ownLanguagePattern(name: string): RegExp {
 }
 
 // L: 문장에 적힌 언어가 있으면 그 언어 LV 중 가장 높은 것(안 쓴 언어는 0), 없으면 L LV.
-function programmingValue(profile: LvProfile, text: string, lv: number) {
+function programmingValue(
+  profile: Pick<LvProfile, "categories">,
+  text: string,
+  lv: number,
+) {
   const values = profile.categories.L.languages;
   const named = new Set(detectLanguages(text));
   for (const name of Object.keys(values))

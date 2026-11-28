@@ -34,6 +34,59 @@ export interface LvProfile {
   };
 }
 
+// 기술별 계산 2단계(작업자 phase2)의 상태.
+export type LvPhase2 = "done" | "running" | "cut" | "skipped";
+
+// 기술·종류·갈래·언어 하나의 LV(판정 불가면 null), 모름 수, 그 값을 낸 레포 수.
+export interface LvSubLevel {
+  lv: number | null;
+  unknown: number;
+  repos: number;
+}
+
+// 변수 하나: 잰 값, 단계(0~5), 모름인지.
+export interface LvVariable {
+  value: number | null;
+  stage: number | null;
+  unknown: boolean;
+}
+
+// 2판 카테고리에 더한 칸: 변수와, 기술·종류·갈래마다 그것만으로 다시 센 LV.
+export interface LvBreakdown {
+  // 웹은 읽지 않아 모양도 보지 않는다(readProfile).
+  variables?: Record<string, LvVariable>;
+  byTech: Record<string, LvSubLevel>;
+  byKind: Record<string, LvSubLevel>; // 키는 정의 파일의 종류 이름(backend_framework·rdbms·cloud …)
+  byBranch: Record<string, LvSubLevel>;
+}
+
+// L이 아닌 카테고리는 언어마다 값(byLanguage)이 더 있다. L은 1판의 languages를 쓴다.
+export interface LvCategoryV2 extends LvCategory, LvBreakdown {
+  byLanguage: Record<string, LvSubLevel>;
+}
+
+export interface LvProgrammingCategoryV2
+  extends LvProgrammingCategory, LvBreakdown {}
+
+// profiles/<profileKey>.json 2판(약속 C3). 1판 칸은 그대로이고 아래 칸이 더 있다.
+export interface LvProfileV2 extends Omit<LvProfile, "schema" | "categories"> {
+  schema: "lv-stat-profile/2";
+  dictVersion: string;
+  phase2: LvPhase2;
+  categories: Record<Exclude<LvCategoryCode, "L">, LvCategoryV2> & {
+    L: LvProgrammingCategoryV2;
+  };
+  // 내 줄에서 쓴 기술(정의 파일의 이름). 값을 냈는지와 상관없다.
+  usedTechs: string[];
+  // 카테고리마다 작업자가 잴 수 있는 기술 이름.
+  detectable: Partial<Record<LvCategoryCode, string[]>>;
+  // prStage: 검증된 AI PR 수의 단계(0~5 정수), trace: AI 도구 흔적이 있는지.
+  aiTool: { prStage: number; trace: boolean };
+}
+
+// 웹은 1판과 2판을 모두 읽는다(readProfile).
+export type LvAnyProfile = LvProfile | LvProfileV2;
+
 export type LvJobStatus = "queued" | "running" | "done" | "failed";
 export type LvJobStage =
   | "대기"

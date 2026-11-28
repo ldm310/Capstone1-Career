@@ -33,6 +33,7 @@ import type {
   LvJob,
   LvProfile,
 } from "@/types/lv-stat";
+import { v2Profile } from "./fixtures/lv-stat-v2";
 
 // lib/server 모듈은 `import "server-only"`로 시작한다. Next 서버 빌드는 이것을 빈 모듈로 바꾸는데
 // (next/dist/build/create-compiler-aliases.js), 이 시험은 Next 밖(Node)에서 돌아 같은 빈 모듈로 잇는다.
@@ -863,8 +864,8 @@ test.describe("store", () => {
     expect(await store.readProfile("staging", "subject-b")).toBeNull();
     await writeJson(profileFile("other-namespace", "subject-a"), mine);
     expect(await store.readProfile("other-namespace", "subject-a")).toBeNull();
-    // schema가 lv-stat-profile/1이 아니면 null
-    for (const schema of ["lv-stat-profile/2", undefined]) {
+    // schema가 lv-stat-profile/1이나 /2가 아니면 null(1판 모양에 2판 schema만 붙인 파일은 2판 시험이 본다)
+    for (const schema of ["lv-stat-profile/3", undefined]) {
       await writeJson(
         profileFile("staging", "subject-a"),
         withField(mine, "schema", schema),
@@ -934,6 +935,64 @@ test.describe("store", () => {
     empty = withField(empty, "categories.L.best", null);
     await writeJson(profileFile("staging", "subject-a"), empty);
     expect(await store.readProfile("staging", "subject-a")).toEqual(empty);
+  });
+
+  test("readProfile reads v1 and v2 profiles", async () => {
+    const v2 = v2Profile("subject-a");
+    await writeJson(profileFile("staging", "subject-a"), v2);
+    expect(await store.readProfile("staging", "subject-a")).toEqual(v2);
+    await writeJson(
+      profileFile("staging", "subject-a"),
+      storedProfile("subject-a"),
+    );
+    expect(await store.readProfile("staging", "subject-a")).toEqual(
+      storedProfile("subject-a"),
+    );
+    // 웹이 읽지 않는 칸(variables)과 모르는 칸은 모양을 보지 않는다. L에는 byLanguage가 없다.
+    const loose = withField(
+      withField(v2, "categories.B.variables", "아무 값"),
+      "extra",
+      1,
+    );
+    await writeJson(profileFile("staging", "subject-a"), loose);
+    expect(await store.readProfile("staging", "subject-a")).toEqual(loose);
+    expect(errors.calls).toEqual([]);
+  });
+
+  test("readProfile rejects v2 shapes the line score cannot read", async () => {
+    const broken: [string, unknown][] = [
+      ["dictVersion", undefined],
+      ["phase2", "later"],
+      ["usedTechs", "Java"],
+      ["usedTechs", [1]],
+      ["detectable", []],
+      ["detectable.B", "Spring"],
+      ["aiTool", undefined],
+      ["aiTool.prStage", 6],
+      ["aiTool.prStage", 1.5],
+      ["aiTool.trace", "yes"],
+      ["categories.B.byTech", undefined],
+      ["categories.B.byTech.Spring", 2.4],
+      ["categories.B.byTech.Spring.lv", 5.1],
+      ["categories.D.byKind", undefined],
+      ["categories.A.byBranch.llm.lv", "1.0"],
+      ["categories.O.byLanguage", undefined],
+      ["categories.L.byTech", undefined],
+      ["categories.L.languages", undefined],
+    ];
+    for (const [field, value] of broken) {
+      await writeJson(
+        profileFile("staging", "subject-a"),
+        withField(v2Profile("subject-a"), field, value),
+      );
+      expect(
+        await store.readProfile("staging", "subject-a"),
+        `${field} = ${JSON.stringify(value)}`,
+      ).toBeNull();
+    }
+    expect(new Set(errors.calls.map(([message]) => message))).toEqual(
+      new Set(["LV profile ignored"]),
+    );
   });
 
   test("readProfile logs one line without path or content when it drops an existing file for its shape", async () => {
