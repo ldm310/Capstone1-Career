@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """lv-stat 2단계 카테고리 추출기: 프로그래밍 활용(prog) + 운영 배포(deploy). 버림용 스파이크(2026-11-26, 제품 코드 아님).
+2판 고침 1: 배포 근거마다 대상 이름(providers)을 남긴다(2026-11-28, 클라우드 나누기). 근거 분류·센 값은 그대로.
 2판 고침 2(2026-11-28): 기간 변수에 레포별 날짜(dates_by_repo)를 남긴다. 값은 그대로.
 
 usage: python3 -I cat_prog_deploy.py P01 [P02 ...]  → out/<pid>/vars-prog.json, vars-deploy.json
@@ -735,6 +736,43 @@ PAAS_FILES = [  # (규칙 이름, 경로 정규식, 내용 조건(없으면 None
     ('cloud.eb-ebextensions', re.compile(r'(^|/)\.ebextensions/[^/]+\.config$'), None, 'cloud'),
     ('cloud.codedeploy-appspec', re.compile(r'(^|/)appspec\.ya?ml$'), re.compile(r'^\s*(hooks|files)\s*:', re.M), 'cloud'),
 ]
+# 2판 고침 1: 배포 근거의 대상 이름(「Claude 정의」, 2026-11-28). 이름은 정의 파일의 이름·별칭이다(techtags가 정규 이름으로 바꿈).
+PROVIDERS = [  # (정규식(대소문자 무시), 원어 이름). 근거 줄 글에 맞는 줄의 이름을 모두 합친다
+    (r'aws-actions/amazon-ecs-deploy|\baws\s+ecs\s|\bcopilot\s+(svc|app|job)\s+deploy', ['AWS', 'ECS']),
+    (r'aws-lambda-deploy|appleboy/lambda-action|\baws\s+lambda\s|\bsam\s+deploy', ['AWS', 'Lambda']),
+    (r'\baws\s+s3\s+(sync|cp)\b', ['AWS', 'S3']),
+    (r'beanstalk|\beb\s+deploy|\baws\s+elasticbeanstalk', ['AWS', 'Elastic Beanstalk']),
+    (r'aws-cloudformation-github-deploy|\baws\s+cloudformation\s', ['AWS', 'CloudFormation']),
+    (r'\bcdk\s+deploy', ['AWS', 'AWS CDK']), (r'\baws\s+amplify\s', ['AWS', 'Amplify']),
+    (r'aws-actions/|\baws\s+(deploy|ssm|lightsail)\s', ['AWS']),
+    (r'google-github-actions/|\bgcloud\s', ['GCP']),
+    (r'\bazure/|\baz\s+(webapp|containerapp|functionapp|staticwebapp)\b', ['Azure']),
+    (r'vercel', ['Vercel']), (r'netlify', ['Netlify']), (r'superfly/|\bfly(ctl)?\s+deploy', ['Fly.io']),
+    (r'railway', ['Railway']), (r'render-deploy|api\.render\.com', ['Render']), (r'heroku', ['Heroku']),
+    (r'firebase', ['Firebase Hosting']), (r'cloudflare/|\bwrangler\s', ['Cloudflare']),
+    (r'serverless/github-action|\b(serverless|sls)\s+deploy', ['Serverless Framework']),
+    (r'\bhelm\s+(upgrade|install)\b', ['Kubernetes', 'Helm']), (r'\bargocd\s+app\s+sync', ['Kubernetes', 'ArgoCD']),
+    (r'\bkubectl\b|\bskaffold\s|azure/k8s-deploy', ['Kubernetes']),
+    (r'\bterraform\s+apply\b|hashicorp/tfc-workflows', ['Terraform']), (r'\bpulumi\s+up\b|pulumi/actions', ['Pulumi']),
+    (r'\bansible-playbook\b', ['Ansible']), (r'dokku', ['Dokku']), (r'caprover', ['CapRover']), (r'koyeb', ['Koyeb'])]
+RULE_PROVIDERS = {'paas.vercel': ['Vercel'], 'paas.netlify': ['Netlify'], 'paas.fly': ['Fly.io'], 'paas.render': ['Render'], 'paas.railway': ['Railway'],
+                  'paas.heroku-procfile': ['Heroku'], 'paas.heroku-yml': ['Heroku'], 'paas.heroku-appjson': ['Heroku'], 'paas.gae': ['GCP'],
+                  'paas.do-app': ['DigitalOcean'], 'paas.amplify': ['AWS', 'Amplify'], 'paas.firebase': ['Firebase Hosting'], 'paas.apprunner': ['AWS', 'App Runner'],
+                  'paas.cloudflare': ['Cloudflare'], 'cloud.serverless': ['Serverless Framework'], 'cloud.sam': ['AWS', 'Lambda'],
+                  'cloud.eb-dockerrun': ['AWS', 'Elastic Beanstalk'], 'cloud.eb-ebextensions': ['AWS', 'Elastic Beanstalk'], 'cloud.codedeploy-appspec': ['AWS']}
+# deploy_providers: 'deploy.<규칙>@…'의 <규칙>이 RULE_PROVIDERS에 있으면 그 이름, 아니면 줄 글에 맞는 PROVIDERS 이름 모두(합집합).
+# ssh·scp·rsync·셀프 호스트·배포 스크립트 이름만은 대상을 모름 → [](부록 A 23번 「꼬리표」 EC2·NCP).
+# paas.firebase(firebase.json의 hosting·functions)와 'firebase deploy'는 'Firebase Hosting'(O)을 낸다(부록 A 26번, R30). 'Firebase'(F·D)는 내지 않는다.
+
+
+def deploy_providers(rule, line):
+    """배포 근거 하나(규칙 이름 'deploy.<규칙>@…', 근거 줄 글) -> 대상 원어 이름 목록(정렬·고유). 대상을 모르면 []"""
+    key = rule.split('@', 1)[0].removeprefix('deploy.')
+    if key in RULE_PROVIDERS:
+        return sorted(set(RULE_PROVIDERS[key]))
+    return sorted({n for rx, names in PROVIDERS if re.search(rx, line, re.I) for n in names})
+
+
 OTHER_CI = re.compile(r'(^|/)(Jenkinsfile|\.gitlab-ci\.yml|\.travis\.yml|bitbucket-pipelines\.yml|azure-pipelines\.ya?ml|cloudbuild\.ya?ml|buildspec\.ya?ml)$|^\.circleci/config\.ya?ml$')
 DEPLOY_SCRIPT_NAME = re.compile(r'(^|/)deploy[^/]*\.(sh|bash|ps1)$', re.I)
 SCRIPT_EXT = re.compile(r'\.(sh|bash|ps1)$|(^|/)Makefile$', re.I)
@@ -882,6 +920,10 @@ def scan_deploy_repo(repo, cx):
         if ln:
             add('readme', 'readme', 'trace.readme-deploy-mention', p, ln[0], note=f'줄 {len(ln)}개')
     dirs = sorted({m.group(0) for p in files for m in [DEPLOY_DIR.search(p)] if m})
+    for it in items:   # 2판 고침 1: 내보내는 근거(배포·꺼진 배포·다른 CI·Pages)만 근거 줄 글로 대상 이름을 단다. 그 밖과 줄 글이 없으면 []
+        t = texts.get(it['path']) if it['cls'] in ('deploy', 'disabled', 'other-ci', 'pages') else None
+        ls = [] if t is None else t.split('\n')
+        it['providers'] = deploy_providers(it['rule'], ls[it['line'] - 1]) if 0 < it['line'] <= len(ls) else []
     return dict(items=items, wf=wfs, errors=errors, wf_paths=wf_paths, deploy_dirs=dirs[:10], files=files)
 
 
