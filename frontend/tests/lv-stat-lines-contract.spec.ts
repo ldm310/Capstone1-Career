@@ -3,7 +3,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type * as Lines from "@/lib/lv-stat/lines";
+import type * as DemoAccount from "@/lib/server/demo-account";
+import type * as Competitors from "@/lib/server/lv-competitors";
 import type * as LvLines from "@/lib/server/lv-lines";
+import type * as Store from "@/lib/server/store";
 import {
   captureErrors,
   registerServerOnlyHook,
@@ -17,6 +20,7 @@ import {
   v1Profile,
   v2Profile,
   writeLines,
+  writeProfile,
 } from "./fixtures/lv-stat-v2";
 
 // 스테이징 LV 서비스 2판(공고 줄 매핑)의 웹 쪽 계약 시험. 줄 글·공고 글 없이 지어낸 키와 합성 값만 쓴다.
@@ -733,5 +737,334 @@ test.describe("line score", () => {
       score: 45, // (35 + 24 + 30 + 0) × 2 ÷ 4 = 44.5
       categoryValues: { L: 70, B: 48, D: 60, E: 0 },
     });
+  });
+});
+
+// 경쟁자 평균(약속 C5의 경쟁자 규칙). 그 공고를 ★한(웹 SQLite saved_jobs) 다른 회원의 2판 프로필로 공고 축마다
+// 평균을 낸다. 답에는 인원과 축마다의 정수 평균만 있다. 기대값은 fixture 값에서 손으로 셌다.
+test.describe("competitors", () => {
+  let competitors: typeof Competitors;
+  let realStore: typeof Store;
+  let demoAccount: typeof DemoAccount.demoAccount;
+  let dataDir: string;
+  // 읽지 못한 프로필의 서버 기록(시험 출력이 깨끗하게 모은다)
+  let errors: ReturnType<typeof captureErrors>;
+  // 이 describe가 바꾸는 환경 변수. 시험마다 처음 값으로 되돌린다.
+  const envKeys = ["CAREER_DATA_DIR", "CAREER_PROFILE_NAMESPACE"] as const;
+  const savedEnv: Partial<Record<(typeof envKeys)[number], string>> = {};
+
+  // store.ts db()가 globalThis에 둔 SQLite 연결을 닫고 지운다. 다음 db()는 그때의 CAREER_DATA_DIR에 새로 연다.
+  function closeDb() {
+    const shared = globalThis as unknown as { careerDb?: { close(): void } };
+    shared.careerDb?.close();
+    delete shared.careerDb;
+  }
+
+  test.beforeAll(async () => {
+    competitors = await import("@/lib/server/lv-competitors");
+    realStore = await import("@/lib/server/store");
+    ({ demoAccount } = await import("@/lib/server/demo-account"));
+  });
+
+  test.beforeEach(async () => {
+    for (const variable of envKeys) savedEnv[variable] = process.env[variable];
+    closeDb();
+    dataDir = await mkdtemp(path.join(tmpdir(), "lv-stat-competitors-"));
+    process.env.CAREER_DATA_DIR = dataDir;
+    process.env.CAREER_PROFILE_NAMESPACE = "staging";
+    errors = captureErrors();
+  });
+
+  test.afterEach(async () => {
+    errors.restore();
+    closeDb();
+    for (const variable of envKeys) {
+      const value = savedEnv[variable];
+      if (value === undefined) delete process.env[variable];
+      else process.env[variable] = value;
+    }
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  const viewer = { subjectId: "synthetic-subject", login: "synthetic-user" };
+  // 공고 축은 B(이름 없는 줄)와 D('MySQL 등 관계형 DB' 줄)다.
+  const posting = [
+    line(101, { categories: ["B"] }),
+    line(102, {
+      categories: ["D"],
+      names: [name("MySQL", "rdbms", "D", "example")],
+    }),
+  ];
+  // ★한 회원의 2판 프로필. B 줄 값은 B LV다(다른 B 칸이 비어 5번 규칙이 LV만 본다). D 줄 값은 MySQL 칸이다
+  // (rdbms 칸이 없어 '예시' 종류 후보가 없다). mysql이 null이면 칸이 없고, MySQL이 usedTechs에 있어 모름이다.
+  const rival = (
+    id: string,
+    login: string,
+    b: number,
+    mysql: number | null,
+    analyzedAt = "2026-11-28T00:00:00.000Z",
+  ) =>
+    v2Profile(id, (p) => {
+      p.login = login;
+      p.analyzedAt = analyzedAt;
+      p.categories.B = {
+        ...p.categories.B,
+        lv: b,
+        byTech: {},
+        byKind: {},
+        byBranch: {},
+        byLanguage: {},
+      };
+      p.categories.D = {
+        ...p.categories.D,
+        byTech: mysql === null ? {} : { MySQL: sub(mysql) },
+        byKind: {},
+      };
+    });
+  const star = (id: string, jobId = "be:9401") =>
+    realStore
+      .db()
+      .prepare("INSERT INTO saved_jobs VALUES(?,?,?,?)")
+      .run(id, jobId, "{}", 1);
+  // c1·c2·c3: B 2.0·3.0·2.5(× 20 = 40·60·50), MySQL 1.5·2.0·2.6(30·40·52)
+  async function three() {
+    for (const [id, b, m] of [
+      ["c1", 2.0, 1.5],
+      ["c2", 3.0, 2.0],
+      ["c3", 2.5, 2.6],
+    ] as const) {
+      await writeProfile(dataDir, rival(id, `synthetic-${id}`, b, m));
+      star(id);
+    }
+  }
+  const ask = (records = posting, now = 1_000_000) =>
+    competitors.competitorReference("be:9401", viewer, records, now);
+
+  test("three competitors give the integer average and the count only (Review Focus 5)", async () => {
+    await three();
+    const result = await ask();
+    expect(result).toEqual({
+      kind: "SAVED_MEMBERS",
+      count: 3,
+      axes: { B: 50, D: 41 },
+    }); // B 40·60·50, D 30·40·52
+    expect(Object.keys(result!)).toEqual(["kind", "count", "axes"]);
+  });
+  test("fewer than three, or a posting without axes, gives null without a count (Review Focus 5)", async () => {
+    await three();
+    expect(
+      await ask([line(103, { status: "excluded", reason: "qsh" })]),
+    ).toBeNull(); // 축이 없다
+    realStore.db().prepare("DELETE FROM saved_jobs WHERE user_id='c3'").run();
+    expect(await ask()).toBeNull();
+  });
+  test("me, guests, the demo account and my GitHub login are not competitors", async () => {
+    await three();
+    for (const [id, login] of [
+      ["synthetic-subject", "synthetic-user"],
+      ["c-guest", "synthetic-guest"],
+      ["c-demo", "synthetic-demo"],
+      ["c-twin", "Synthetic-User"],
+    ]) {
+      await writeProfile(dataDir, rival(id, login, 5.0, 5.0));
+      star(id);
+    }
+    realStore.db().prepare("INSERT INTO guests VALUES(?)").run("c-guest");
+    realStore
+      .db()
+      .prepare("INSERT INTO users(id,email,name,password) VALUES(?,?,?,?)")
+      .run("c-demo", demoAccount.email, "데모", "x");
+    expect(await ask()).toEqual({
+      kind: "SAVED_MEMBERS",
+      count: 3,
+      axes: { B: 50, D: 41 },
+    });
+  });
+  test("only v2 profiles count (Review Focus 1)", async () => {
+    await three();
+    // 1판 B 2.0 → 40, 들어가면 48. 계정은 나와 달라 '같은 계정' 규칙으로 빠지지 않는다.
+    await writeProfile(dataDir, {
+      ...v1Profile("c-old"),
+      login: "synthetic-old",
+    });
+    star("c-old");
+    expect(await ask([posting[0]])).toEqual({
+      kind: "SAVED_MEMBERS",
+      count: 3,
+      axes: { B: 50 },
+    });
+  });
+  test("one per GitHub login, the latest analysis", async () => {
+    await three();
+    // c1과 같은 계정(대소문자만 다름)의 더 늦은 분석: B 4.0(80), MySQL 3.5(70)
+    await writeProfile(
+      dataDir,
+      rival("c-later", "SYNTHETIC-C1", 4.0, 3.5, "2026-11-28T05:00:00.000Z"),
+    );
+    star("c-later");
+    expect(await ask()).toEqual({
+      kind: "SAVED_MEMBERS",
+      count: 3,
+      axes: { B: 63, D: 54 },
+    }); // B 80·60·50, D 70·40·52
+    await writeProfile(
+      dataDir,
+      rival("c-later", "SYNTHETIC-C1", 4.0, 3.5, "2026-11-27T00:00:00.000Z"),
+    );
+    expect(await ask(posting, 2_000_000)).toEqual({
+      kind: "SAVED_MEMBERS",
+      count: 3,
+      axes: { B: 50, D: 41 },
+    });
+  });
+  test("a competitor without a value on every axis does not count", async () => {
+    await three();
+    realStore.db().prepare("DELETE FROM saved_jobs WHERE user_id='c3'").run();
+    await writeProfile(
+      dataDir,
+      rival("c-partial", "synthetic-partial", 3.0, null),
+    );
+    star("c-partial");
+    expect(await ask()).toBeNull();
+    // c3을 다시 ★하고 60초 뒤에 물으면(목록을 새로 읽음) 셋이 센다. c-partial은 인원에도 평균에도 들지 않는다
+    // (넷으로 나누면 B 150 ÷ 4 = 37.5).
+    star("c3");
+    expect(await ask(posting, 1_060_000)).toEqual({
+      kind: "SAVED_MEMBERS",
+      count: 3,
+      axes: { B: 50, D: 41 },
+    });
+  });
+  test("the average is kept for 60 seconds", async () => {
+    await three();
+    expect(await ask(posting, 1_000_000)).toMatchObject({ count: 3 });
+    await rm(
+      await writeProfile(dataDir, rival("c3", "synthetic-c3", 2.5, 2.6)),
+    );
+    expect(await ask(posting, 1_059_999)).toMatchObject({ count: 3 });
+    expect(await ask(posting, 1_060_000)).toBeNull();
+  });
+  test("a competitor profile that cannot be read is skipped and logged as a count only", async () => {
+    await three();
+    const file = await writeProfile(
+      dataDir,
+      rival("c3", "synthetic-c3", 2.5, 2.6),
+    );
+    await rm(file);
+    await mkdir(file); // 읽으면 던진다
+    expect(await ask()).toBeNull();
+    expect(errors.calls).toEqual([
+      ["LV competitor profiles skipped", { count: 1 }],
+    ]);
+  });
+  test("an average rounds an exact half up", async () => {
+    for (const [id, b] of [
+      ["h1", 2.0],
+      ["h2", 2.0],
+      ["h3", 2.0],
+      ["h4", 2.1],
+    ] as const) {
+      await writeProfile(dataDir, rival(id, `synthetic-${id}`, b, 1.0));
+      star(id);
+    }
+    expect(await ask([posting[0]])).toEqual({
+      kind: "SAVED_MEMBERS",
+      count: 4,
+      axes: { B: 41 },
+    }); // 162 ÷ 4 = 40.5
+  });
+
+  // 아래 셋은 위 시험이 닿지 않는 규칙을 본다: 축이 없으면 회원을 읽지 않고 목록도 두지 않음, 그 공고를 ★한 회원만
+  // (SQL의 job_id), 공고마다 따로인 60초 목록(목록 키의 jobId), 프로필이 없는 회원(세지도 기록하지도 않음),
+  // 데모 계정의 id(SQL의 s.user_id <> 'demo-user'), 계정과 관계없이 빠지는 내 id, 요청마다 빼는 나(보는 사람 계정의
+  // 대소문자도 무시).
+  test("a posting without axes reads no saved member and keeps no list", async () => {
+    await three();
+    const file = await writeProfile(
+      dataDir,
+      rival("c3", "synthetic-c3", 2.5, 2.6),
+    );
+    await rm(file);
+    await mkdir(file); // 읽으면 던진다
+    expect(
+      await ask([line(103, { status: "excluded", reason: "qsh" })]),
+    ).toBeNull();
+    expect(errors.calls).toEqual([]); // 회원 프로필을 읽지 않았다
+    await rm(file, { recursive: true });
+    await writeProfile(dataDir, rival("c3", "synthetic-c3", 2.5, 2.6));
+    // 같은 시각이라도 축이 있는 부름은 목록을 새로 읽는다.
+    expect(await ask()).toEqual({
+      kind: "SAVED_MEMBERS",
+      count: 3,
+      axes: { B: 50, D: 41 },
+    });
+  });
+  test("only members who saved this posting count, and each posting keeps its own list", async () => {
+    await three();
+    // d1·d2·d3은 다른 공고만 ★했다: B 4.0·4.0·5.0(80·80·100), MySQL 1.0(20)
+    for (const [id, b] of [
+      ["d1", 4.0],
+      ["d2", 4.0],
+      ["d3", 5.0],
+    ] as const) {
+      await writeProfile(dataDir, rival(id, `synthetic-${id}`, b, 1.0));
+      star(id, "be:9402");
+    }
+    star("c-none"); // 이 공고를 ★했지만 분석한 적이 없어 프로필이 없다: 세지 않고 서버 기록도 없다
+    expect(await ask()).toEqual({
+      kind: "SAVED_MEMBERS",
+      count: 3,
+      axes: { B: 50, D: 41 },
+    });
+    // 같은 60초 안이라도 다른 공고는 그 공고를 ★한 회원으로 센다: B 260 ÷ 3 = 86.7
+    expect(
+      await competitors.competitorReference(
+        "be:9402",
+        viewer,
+        posting,
+        1_000_000,
+      ),
+    ).toEqual({ kind: "SAVED_MEMBERS", count: 3, axes: { B: 87, D: 20 } });
+    expect(errors.calls).toEqual([]); // 읽지 못한 프로필이 없으면 서버 기록도 없다
+  });
+  test("my id is out under any login, the demo account is out by its id, and each viewer filters the shared list", async () => {
+    await three();
+    // 나와, users 줄이 없는 데모 계정(id demo-user)도 ★했다: 둘 다 B 5.0·MySQL 5.0(100·100)
+    for (const [id, login] of [
+      ["synthetic-subject", "synthetic-user"],
+      ["demo-user", "synthetic-demo-user"],
+    ]) {
+      await writeProfile(dataDir, rival(id, login, 5.0, 5.0));
+      star(id);
+    }
+    // 내 GitHub 계정이 저장된 내 프로필의 계정과 달라도(다시 분석해 계정이 바뀌었는데 60초 목록이 옛 프로필을
+    // 들고 있을 때) 나는 id로 빠진다.
+    expect(
+      await competitors.competitorReference(
+        "be:9401",
+        { subjectId: "synthetic-subject", login: "synthetic-renamed" },
+        posting,
+        1_000_000,
+      ),
+    ).toEqual({ kind: "SAVED_MEMBERS", count: 3, axes: { B: 50, D: 41 } });
+    // 같은 60초 목록을 c1이 읽으면 c1만 빠지고 나는 c1의 경쟁자다: B (60 + 50 + 100) ÷ 3, D (40 + 52 + 100) ÷ 3
+    expect(
+      await competitors.competitorReference(
+        "be:9401",
+        { subjectId: "c1", login: "synthetic-c1" },
+        posting,
+        1_000_001,
+      ),
+    ).toEqual({ kind: "SAVED_MEMBERS", count: 3, axes: { B: 70, D: 64 } });
+    // 보는 사람의 계정에 대문자가 있어도 같은 계정은 빠진다: SYNTHETIC-C2로 보면 c2가 빠진다.
+    // B (40 + 50 + 100) ÷ 3 = 63.3, D (30 + 52 + 100) ÷ 3 = 60.7
+    expect(
+      await competitors.competitorReference(
+        "be:9401",
+        { subjectId: "synthetic-viewer", login: "SYNTHETIC-C2" },
+        posting,
+        1_000_002,
+      ),
+    ).toEqual({ kind: "SAVED_MEMBERS", count: 3, axes: { B: 63, D: 61 } });
   });
 });

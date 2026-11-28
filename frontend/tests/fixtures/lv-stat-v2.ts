@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
+  LvAnyProfile,
   LvCategory,
   LvLineName,
   LvLineRecord,
@@ -153,6 +155,24 @@ export function v1Profile(subjectId = "synthetic-subject"): LvProfile {
       A: v1Category(A),
     },
   };
+}
+
+// 작업자처럼 <dataDir>/lv-stat/profiles/<profileKey>.json에 프로필을 준 그대로 쓰고(폴더 0700, 파일 0600) 그 경로를
+// 돌려준다. profileKey는 sha256(namespace + ":" + subjectId)의 16진수 앞 32자다(CONTRACT.md). 웹의 profileKey를
+// 부르지 않고 여기서 따로 센다.
+export async function writeProfile(
+  dataDir: string,
+  p: LvAnyProfile,
+): Promise<string> {
+  const dir = path.join(dataDir, "lv-stat", "profiles");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const profileKey = createHash("sha256")
+    .update(`${p.namespace}:${p.subjectId}`)
+    .digest("hex")
+    .slice(0, 32);
+  const file = path.join(dir, `${profileKey}.json`);
+  await writeFile(file, JSON.stringify(p), { mode: 0o600 });
+  return file;
 }
 
 // 줄 키: n을 16진수로 써 64자로 채운 글(진짜 sha256은 아니지만 웹이 받는 꼴이다).

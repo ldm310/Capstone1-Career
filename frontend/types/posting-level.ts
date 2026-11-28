@@ -1,3 +1,5 @@
+import type { LvCategoryCode } from "@/types/lv-stat";
+
 export interface SavedPostingLevel {
   keywordId: string;
   text: string;
@@ -22,6 +24,13 @@ export interface LvAxis {
   score: number;
   lines: number;
   unknownLines: number;
+}
+// LV_STAT 2판 공고의 경쟁자 평균(약속 C5): 그 공고를 ★한 다른 회원 count명(3명 이상)의 축마다 정수 평균(0~100).
+// 다른 회원의 id·계정·사람마다의 값은 없다.
+export interface LvReference {
+  kind: "SAVED_MEMBERS";
+  count: number;
+  axes: Partial<Record<LvCategoryCode, number>>;
 }
 export interface PostingLevels {
   jobId: string;
