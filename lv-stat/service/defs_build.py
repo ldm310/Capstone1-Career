@@ -355,7 +355,9 @@ EXTRA_ALIASES = {
     'C#': ('.NET', '닷넷'), 'Flutter': ('플러터',), 'Firebase': ('파이어베이스',), 'Apache Airflow': ('Airflow', '에어플로우'),
     'Spark': ('Apache Spark',), 'Iceberg': ('Apache Iceberg',), 'Hadoop': ('Apache Hadoop',),
     'Tanstack Query': ('TanStack Query', 'React Query'), 'Lambda': ('AWS Lambda',),
-    'Chroma': ('ChromaDB',),          # 팀 별칭과 같다
+    # ChromaDB는 팀 별칭과 같다. 띄어 쓴 'Chroma DB'도 이름이어야 그 안의 'DB'가 데이터베이스 능력으로 잡히지 않는다
+    # (linescan: 첫째 훑기 말 안에 다 든 능력 말은 버림. 부록 A 46번: 벡터 DB 줄은 A만)
+    'Chroma': ('ChromaDB', 'Chroma DB'),
 }
 
 # 찾기(Defs.canonical)에만 쓰고 줄 글 훑기(phrases)에는 쓰지 않는 글. Render는 'React render 최적화' 같은 줄의 오탐을 막는다

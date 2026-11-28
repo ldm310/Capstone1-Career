@@ -612,6 +612,7 @@
   {
    "name": "Chroma",
    "aliases": [
+    "Chroma DB",
     "ChromaDB"
    ],
    "kind": "vector_db",

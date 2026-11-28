@@ -113,7 +113,8 @@ ALIASES = [
     ('Airflow', 'Apache Airflow'), ('OpenAI API', 'OpenAI'), ('Claude API', 'Anthropic'), ('Copilot', 'GitHub Copilot'),
     ('AWS Lambda', 'Lambda'), ('Bash', 'Shell'), ('Render.com', 'Render'), ('헤로쿠', 'Heroku'),
     ('AWS Elastic Beanstalk', 'Elastic Beanstalk'), ('AWS Amplify', 'Amplify'), ('AppRunner', 'App Runner'),
-    ('디지털오션', 'DigitalOcean')]
+    ('디지털오션', 'DigitalOcean'),
+    ('Chroma DB', 'Chroma')]          # 판정(Task 10): 띄어 쓴 'Chroma DB'의 'DB'가 데이터베이스 능력이 아니게(부록 A 46번)
 # 팀 사전의 'LLM 모델' 낱말 16개: 어느 기술의 이름·별칭도 아니다
 MODEL_NAMES = ['chatgpt', 'claude', 'deepseek', 'exaone', 'gemini', 'gpt', 'grok', 'hyperclova', 'llama', 'mistral', 'qwen',
                '엑사원', '제미나이', '챗gpt', '클로드', '하이퍼클로바']
