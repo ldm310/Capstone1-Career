@@ -1,9 +1,12 @@
 import { test, expect } from "@playwright/test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type * as LvLines from "@/lib/server/lv-lines";
+import {
+  captureErrors,
+  registerServerOnlyHook,
+} from "./fixtures/contract-hooks";
 import {
   key,
   line,
@@ -14,34 +17,10 @@ import {
 
 // 스테이징 LV 서비스 2판(공고 줄 매핑)의 웹 쪽 계약 시험. 줄 글·공고 글 없이 지어낸 키와 합성 값만 쓴다.
 
-// lib/server 모듈은 `import "server-only"`로 시작한다. Next 서버 빌드는 이것을 빈 모듈로 바꾸는데
-// (next/dist/build/create-compiler-aliases.js), 이 시험은 Next 밖(Node)에서 돌아 같은 빈 모듈로 잇는다.
-// 정적 import는 이 줄보다 먼저 읽히므로 그런 모듈은 시험 안에서 동적 import로 읽는다.
-const serverOnly = registerHooks({
-  resolve: (specifier, context, nextResolve) =>
-    nextResolve(
-      specifier === "server-only"
-        ? "next/dist/compiled/server-only/empty"
-        : specifier,
-      context,
-    ),
-});
-test.afterAll(() => serverOnly.deregister());
-
-// 서버 기록(console.error)을 모은다. 실패 경로 시험의 출력이 깨끗하고, 기록에 남는 것을 시험할 수 있다.
-function captureErrors() {
-  const original = console.error;
-  const calls: unknown[][] = [];
-  console.error = (...args: unknown[]) => {
-    calls.push(args);
-  };
-  return {
-    calls,
-    restore: () => {
-      console.error = original;
-    },
-  };
-}
+// lib/server 모듈의 `import "server-only"`를 Node에서 빈 모듈로 잇고, 이 파일의 시험이 끝나면 되돌린다
+// (fixtures/contract-hooks.ts). 그런 모듈은 시험 안에서 동적 import로 읽는다.
+const deregisterServerOnly = registerServerOnlyHook();
+test.afterAll(deregisterServerOnly);
 
 test.describe("line store", () => {
   let lines: typeof LvLines;

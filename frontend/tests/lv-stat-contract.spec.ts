@@ -33,21 +33,16 @@ import type {
   LvJob,
   LvProfile,
 } from "@/types/lv-stat";
+import {
+  captureErrors,
+  registerServerOnlyHook,
+} from "./fixtures/contract-hooks";
 import { v1Profile, v2Profile } from "./fixtures/lv-stat-v2";
 
-// lib/server 모듈은 `import "server-only"`로 시작한다. Next 서버 빌드는 이것을 빈 모듈로 바꾸는데
-// (next/dist/build/create-compiler-aliases.js), 이 시험은 Next 밖(Node)에서 돌아 같은 빈 모듈로 잇는다.
-// 정적 import는 이 줄보다 먼저 읽히므로 그런 모듈은 시험 안에서 동적 import로 읽는다.
-const serverOnly = registerHooks({
-  resolve: (specifier, context, nextResolve) =>
-    nextResolve(
-      specifier === "server-only"
-        ? "next/dist/compiled/server-only/empty"
-        : specifier,
-      context,
-    ),
-});
-test.afterAll(() => serverOnly.deregister());
+// lib/server 모듈의 `import "server-only"`를 Node에서 빈 모듈로 잇고, 이 파일의 시험이 끝나면 되돌린다
+// (fixtures/contract-hooks.ts). 그런 모듈은 시험 안에서 동적 import로 읽는다.
+const deregisterServerOnly = registerServerOnlyHook();
+test.afterAll(deregisterServerOnly);
 
 type OtherCode = Exclude<LvCategoryCode, "L">;
 const names: Record<OtherCode, string> = {
@@ -130,21 +125,6 @@ async function closedPort() {
   const { port } = probe.address() as AddressInfo;
   await new Promise<void>((resolve) => probe.close(() => resolve()));
   return `http://127.0.0.1:${port}`;
-}
-
-// 서버 기록(console.error)을 모은다. 실패 경로 시험의 출력이 깨끗하고, 기록에 남는 것을 시험할 수 있다.
-function captureErrors() {
-  const original = console.error;
-  const calls: unknown[][] = [];
-  console.error = (...args: unknown[]) => {
-    calls.push(args);
-  };
-  return {
-    calls,
-    restore: () => {
-      console.error = original;
-    },
-  };
 }
 
 test.describe("score", () => {
