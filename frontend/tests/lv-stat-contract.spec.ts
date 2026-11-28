@@ -942,6 +942,13 @@ test.describe("store", () => {
     );
     await writeJson(profileFile("staging", "subject-a"), loose);
     expect(await store.readProfile("staging", "subject-a")).toEqual(loose);
+    // 작업자가 AI 도구 흔적을 확인하지 못했으면 trace는 null이다(약속 C3 고침). 그대로 읽는다.
+    const noTrace = v2Profile(
+      "subject-a",
+      (p) => (p.aiTool = { prStage: 0, trace: null }),
+    );
+    await writeJson(profileFile("staging", "subject-a"), noTrace);
+    expect(await store.readProfile("staging", "subject-a")).toEqual(noTrace);
     expect(errors.calls).toEqual([]);
   });
 
@@ -956,7 +963,9 @@ test.describe("store", () => {
       ["aiTool", undefined],
       ["aiTool.prStage", 6],
       ["aiTool.prStage", 1.5],
+      ["aiTool.prStage", null], // prStage는 null이 될 수 없다(0~5 정수)
       ["aiTool.trace", "yes"],
+      ["aiTool.trace", undefined], // 없는 trace는 null(확인 못 함)과 다르다
       ["categories.B.byTech", undefined],
       ["categories.B.byTech.Spring", 2.4],
       ["categories.B.byTech.Spring.lv", 5.1],

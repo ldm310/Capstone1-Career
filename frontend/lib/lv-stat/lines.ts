@@ -172,17 +172,17 @@ function categoryValue(
   if (names.length) return best(names.map((n) => nameValue(profile, code, n)));
   const { byBranch, byKind } = profile.categories[code];
   if (branches.length)
-    return best(
-      branches.map((b) => evidenceValue(profile, byBranch, b.branch)),
-    );
+    return best(branches.map((b) => evidenceValue(byBranch, b.branch)));
   if (kinds.length)
-    return best(kinds.map((k) => evidenceValue(profile, byKind, k.kind)));
+    return best(kinds.map((k) => evidenceValue(byKind, k.kind)));
   return highest(profile, code);
 }
 
-// 1번: AI 코딩 도구 줄의 A. 검증된 AI PR 단계가 있으면 그 단계, 없으면 도구 흔적이 있을 때 0.5.
-function aiToolValue({ prStage, trace }: LvProfileV2["aiTool"]): number {
-  if (prStage > 0) return prStage;
+// 1번: AI 코딩 도구 줄의 A. 검증된 AI PR 단계가 1 이상이면 그 단계, 아니면 도구 흔적이 있으면 0.5,
+// 없으면 0이다. 작업자가 흔적을 확인하지 못했으면(trace null) 모름이다(거짓 0 금지, 약속 C3·C4 고침).
+function aiToolValue({ prStage, trace }: LvProfileV2["aiTool"]): LvLineValue {
+  if (prStage >= 1) return prStage;
+  if (trace === null) return "unknown";
   return trace ? 0.5 : 0;
 }
 
@@ -224,16 +224,14 @@ function nameEntryValue(
   return profile.detectable[code]?.includes(name.name) ? 0 : "unknown";
 }
 
-// 3·4번: 갈래·종류 칸 하나. 칸이 있으면 그 lv이고 null이면 모름이다(W6, phase2와 관계없다).
-// 칸이 없으면 2단계가 끝났을 때(done)만 0, 아니면 모름이다(W2).
+// 3·4번: 갈래·종류 칸 하나. 칸이 있으면 그 lv이고 null이면 모름이다(W6). 칸이 없어도 모름이다(W2).
+// 둘 다 phase2와 관계없다. 작업자는 done·cut 프로필에 정의의 종류·갈래 칸을 모두 쓰고 쓰지 않은 것은
+// lv 0 칸이라, 칸이 없는 것은 옛 정의 판으로 잰 프로필뿐이다. 그래서 0은 lv 0 칸에서만 나온다.
 function evidenceValue(
-  profile: LvProfileV2,
   map: Record<string, LvSubLevel>,
   key: string,
 ): LvLineValue {
-  const found = entry(map, key);
-  if (found) return found.lv ?? "unknown";
-  return profile.phase2 === "done" ? 0 : "unknown";
+  return entry(map, key)?.lv ?? "unknown";
 }
 
 // 5번: 카테고리 LV와 그 카테고리의 기술·종류·갈래·언어 칸(L은 languages도) 중 가장 높은 값. lv가 null인 칸은

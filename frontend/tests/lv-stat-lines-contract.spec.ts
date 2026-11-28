@@ -419,18 +419,28 @@ test.describe("line score", () => {
   });
   test("rules 3 and 6: kind and branch lines use only that evidence", () => {
     expect(lineValues(R.async, P)).toEqual({ B: 1.2 });
-    expect(lineValues(R.batch, P)).toEqual({ B: 0 });
+    expect(lineValues(R.batch, P)).toEqual({ B: 0 }); // P의 batch는 lv 0 칸(쓰지 않은 갈래)
     expect(lineValues(R.cloud, P)).toEqual({ O: 1.0 });
-    expect(lineValues(R.nosqlKind, P)).toEqual({ D: 0 });
+    expect(lineValues(R.nosqlKind, P)).toEqual({ D: 0 }); // P의 nosql은 lv 0 칸(쓰지 않은 종류)
     expect(lineValues(R.llm, P)).toEqual({ A: 1.0 });
   });
-  test("until phase 2 is done, a missing branch or kind is unknown", () => {
-    for (const phase2 of ["running", "cut", "skipped"] as const) {
+  test("W2: a missing branch or kind entry is unknown in every phase; only an entry with lv 0 gives 0", () => {
+    for (const phase2 of ["done", "running", "cut", "skipped"] as const) {
       const p = v2Profile(undefined, (x) => (x.phase2 = phase2));
-      expect(lineValues(R.batch, p), phase2).toEqual({ B: "unknown" });
-      expect(lineValues(R.nosqlKind, p), phase2).toEqual({ D: "unknown" });
-      expect(lineValues(R.async, p), phase2).toEqual({ B: 1.2 });
-      expect(lineValues(R.kafka, p), phase2).toEqual({ E: 0 });
+      // 옛 정의 판으로 잰 프로필처럼 그 갈래·종류 칸이 없다.
+      const missing = v2Profile(undefined, (x) => {
+        x.phase2 = phase2;
+        delete x.categories.B.byBranch.batch;
+        delete x.categories.D.byKind.nosql;
+      });
+      expect(lineValues(R.batch, p), phase2).toEqual({ B: 0 });
+      expect(lineValues(R.nosqlKind, p), phase2).toEqual({ D: 0 });
+      expect(lineValues(R.batch, missing), phase2).toEqual({ B: "unknown" });
+      expect(lineValues(R.nosqlKind, missing), phase2).toEqual({
+        D: "unknown",
+      });
+      expect(lineValues(R.async, missing), phase2).toEqual({ B: 1.2 });
+      expect(lineValues(R.kafka, missing), phase2).toEqual({ E: 0 });
     }
   });
   test("W6: a branch entry with a null lv is unknown in every phase, never 0", () => {
@@ -476,6 +486,37 @@ test.describe("line score", () => {
         v2Profile(undefined, (x) => (x.aiTool = { prStage: 0, trace: false })),
       ),
     ).toEqual({ A: 0 });
+  });
+  test("rule 1: an AI coding tool line is unknown when the worker could not confirm the trace (trace null)", () => {
+    const noTrace = v2Profile(
+      undefined,
+      (x) => (x.aiTool = { prStage: 0, trace: null }),
+    );
+    expect(lineValues(R.aiTool, noTrace)).toEqual({ A: "unknown" }); // 0이 되지 않는다
+    // 검증된 AI PR 단계가 1 이상이면 흔적을 확인했는지와 관계없이 그 단계다.
+    expect(
+      lineValues(
+        R.aiTool,
+        v2Profile(undefined, (x) => (x.aiTool = { prStage: 2, trace: null })),
+      ),
+    ).toEqual({ A: 2 });
+    // 모름인 A는 행의 unknownCodes와 축의 모름 줄 수로 센다.
+    const toolWithB = line(52, { categories: ["A", "B"], aiTool: true });
+    expect(lineRow(toolWithB, noTrace)).toMatchObject({
+      categoryCodes: ["A", "B"],
+      usedCodes: ["B"],
+      unknownCodes: ["A"],
+      score: 48,
+      categoryValues: { A: null, B: 48 },
+    });
+    expect(lineRow(R.aiTool, noTrace)).toBeNull();
+    expect(postingAxes([R.aiTool], noTrace)).toEqual({
+      axes: {},
+      unknownAxes: { A: 1 },
+    });
+    expect(postingAxes([R.aiTool, R.llm], noTrace).axes).toEqual({
+      A: { score: 20, lines: 1, unknownLines: 1 },
+    });
   });
   test("rule 5: no name uses the highest LV of the category; a null category LV is unknown", () => {
     expect(lineValues(R.plainLWithQ, P)).toEqual({ L: 3.5 });
@@ -661,12 +702,18 @@ test.describe("line score", () => {
       kinds: [{ kind: "valueOf", category: "D" }],
       branches: [{ branch: "constructor", category: "A" }],
     });
-    // 없는 칸이라 L 언어·D 종류·A 갈래는 0이고, O·B는 잴 수 있는 이름(detectable)이라 0이다.
+    // 없는 칸이라 L 언어는 0, D 종류·A 갈래는 모름(W2)이고, O·B는 잴 수 있는 이름(detectable)이라 0이다.
     const p = v2Profile(undefined, (x) => {
       x.detectable.O = ["constructor"];
       x.detectable.B = ["toString"];
     });
-    expect(lineValues(own, p)).toEqual({ L: 0, O: 0, B: 0, D: 0, A: 0 });
+    expect(lineValues(own, p)).toEqual({
+      L: 0,
+      O: 0,
+      B: 0,
+      D: "unknown",
+      A: "unknown",
+    });
   });
   test("lineCodes keeps a mapped line's scored categories once each, in record order; a row score rounds an exact half up", () => {
     const twice = line(46, { categories: ["B", "Q", "L", "B", "S"] });

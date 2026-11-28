@@ -81,8 +81,9 @@ export interface LvProfileV2 extends Omit<LvProfile, "schema" | "categories"> {
   usedTechs: string[];
   // 카테고리마다 작업자가 잴 수 있는 기술 이름.
   detectable: Partial<Record<LvCategoryCode, string[]>>;
-  // prStage: 검증된 AI PR 수의 단계(0~5 정수), trace: AI 도구 흔적이 있는지.
-  aiTool: { prStage: number; trace: boolean };
+  // prStage: 검증된 AI PR 수의 단계(0~5 정수), trace: AI 도구 흔적이 있는지. 작업자가 흔적을 확인하지
+  // 못했으면(약한 흔적만 있어 LLM 확인을 기다림 등) trace는 null이다(약속 C3 고침, 2026-11-29).
+  aiTool: { prStage: number; trace: boolean | null };
 }
 
 // 웹은 1판과 2판을 모두 읽는다(readProfile).

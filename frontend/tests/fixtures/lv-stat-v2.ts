@@ -41,6 +41,8 @@ export function v2Profile(
     jobId: "00000000-0000-4000-8000-000000000002",
     analyzedAt: "2026-11-28T01:00:00.000Z",
     repos: { found: 2, analyzed: 2, failed: 0, notes: [] },
+    // 작업자는 done·cut 프로필에 정의의 종류·갈래 칸을 모두 쓰고, 쓰지 않은 것은 lv 0 칸(ZERO_ENTRY,
+    // repos 0)이다. 여기서는 B byBranch의 batch와 D byKind의 nosql이 그 칸이다.
     categories: {
       L: {
         name: "프로그래밍 활용",
@@ -71,7 +73,7 @@ export function v2Profile(
           Redis: sub(null),
         },
         byKind: { backend_framework: sub(2.4) },
-        byBranch: { async: sub(1.2) },
+        byBranch: { async: sub(1.2), batch: sub(0, 0) },
         byLanguage: { Java: sub(2.2), Python: sub(0.8) },
       },
       E: { name: "데이터 엔지니어", lv: 0, unknown: 0, ...none() },
@@ -81,7 +83,7 @@ export function v2Profile(
         unknown: 0,
         ...none(),
         byTech: { MySQL: sub(2.6), PostgreSQL: sub(3.0) },
-        byKind: { rdbms: sub(3.0) },
+        byKind: { rdbms: sub(3.0), nosql: sub(0, 0) },
       },
       F: { name: "프론트엔드 앱", lv: null, unknown: 2, ...none() },
       A: {

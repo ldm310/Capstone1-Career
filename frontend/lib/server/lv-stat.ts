@@ -278,6 +278,7 @@ function isProfileOf(
 }
 
 // 2판 칸 중 웹이 읽는 것만 본다(약속 C3·C4). variables와 항목마다의 unknown·repos는 웹이 읽지 않아 보지 않는다.
+// aiTool.trace는 true·false 또는 null(작업자가 흔적을 확인하지 못함)이고, 칸이 없으면 버린다.
 function hasV2Fields(
   value: Record<string, unknown>,
   categories: Record<string, unknown>,
@@ -292,7 +293,7 @@ function hasV2Fields(
     isRecord(aiTool) &&
     isLevel(aiTool.prStage) &&
     Number.isInteger(aiTool.prStage) &&
-    typeof aiTool.trace === "boolean" &&
+    (aiTool.trace === null || typeof aiTool.trace === "boolean") &&
     categoryCodes.every((code) => hasBreakdown(categories[code], code))
   );
 }
