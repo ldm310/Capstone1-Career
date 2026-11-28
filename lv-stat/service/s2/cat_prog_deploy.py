@@ -766,11 +766,13 @@ RULE_PROVIDERS = {'paas.vercel': ['Vercel'], 'paas.netlify': ['Netlify'], 'paas.
 
 
 def deploy_providers(rule, line):
-    """배포 근거 하나(규칙 이름 'deploy.<규칙>@…', 근거 줄 글) -> 대상 원어 이름 목록(정렬·고유). 대상을 모르면 []"""
+    """배포 근거 하나(규칙 이름 'deploy.<규칙>@…', 근거 줄 글) -> 대상 원어 이름 목록(정렬·고유). 대상을 모르면 []
+    줄 글의 주석(따옴표 밖 맨 앞 # 또는 공백 뒤 #부터, mask_sh)은 근거가 아니라서 보지 않는다. 분류기(YAML 읽개·classify_cmd)도 주석을 떼고 본다."""
     key = rule.split('@', 1)[0].removeprefix('deploy.')
     if key in RULE_PROVIDERS:
         return sorted(set(RULE_PROVIDERS[key]))
-    return sorted({n for rx, names in PROVIDERS if re.search(rx, line, re.I) for n in names})
+    t = mask_sh(line)
+    return sorted({n for rx, names in PROVIDERS if re.search(rx, t, re.I) for n in names})
 
 
 OTHER_CI = re.compile(r'(^|/)(Jenkinsfile|\.gitlab-ci\.yml|\.travis\.yml|bitbucket-pipelines\.yml|azure-pipelines\.ya?ml|cloudbuild\.ya?ml|buildspec\.ya?ml)$|^\.circleci/config\.ya?ml$')

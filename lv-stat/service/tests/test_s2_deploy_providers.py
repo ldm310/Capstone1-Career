@@ -2,6 +2,7 @@
 
 - deploy_providers(규칙, 줄 글) -> 원어 이름(정렬·고유): 규칙이 PaaS·클라우드 설정 파일 규칙(RULE_PROVIDERS)이면 그 이름,
   아니면 줄 글에 맞는 PROVIDERS 이름 모두(합집합, 대소문자 무시). 대상이 적히지 않은 근거(ssh·scp·rsync 등)는 []다.
+  줄 글의 주석(따옴표 밖 맨 앞 # 또는 공백 뒤 #부터)은 근거가 아니라서 보지 않는다. 분류기(YAML 읽개·classify_cmd)도 주석을 떼고 본다.
   탐침은 새 하위 프로세스에서 cat_prog_deploy를 불러 부른다(s2fixture.probe).
 - 배포 항목(stats.repos[k].items)의 providers: 합성 사람(s2fixture.build_person)으로 cat_prog_deploy.py를 돌려 본다.
   내보내는 근거(cls deploy·disabled·other-ci·pages)만 그 근거 줄 글로 이름을 받는다. 그 밖의 항목(레지스트리 push·README 흔적 등)과
@@ -30,6 +31,12 @@ CASES = [("deploy.wf.uses.cloud-deploy-action@spike1", "      - uses: aws-action
          ("deploy.wf.cmd.iac-apply@spike1", "        run: terraform apply -auto-approve", ["Terraform"]),
          ("deploy.wf.cmd.ssh-scp-rsync@spike1", "        run: rsync -avz dist/ u@h:/srv", [])]
 PROBE = "import json, sys; sys.path.insert(0, sys.argv[1]); import cat_prog_deploy as C; print(json.dumps([C.deploy_providers(r, t) for r, t in json.loads(sys.argv[2])]))"
+# 근거 줄의 주석에 적힌 다른 대상 이름은 내지 않는다: ssh 액션 줄 끝 주석, run 블록 안 rsync 줄의 셸 주석, S3 정적 배포 줄 끝 주석.
+# 따옴표 안의 #는 주석이 아니라서, 분류기가 본 그 뒤의 배포 명령(netlify deploy)의 이름은 그대로 낸다.
+COMMENT_CASES = [("deploy.wf.uses.ssh-deploy-action@spike1", "      - uses: appleboy/ssh-action@v1  # moved off heroku", []),
+                 ("deploy.wf.cmd.ssh-scp-rsync@spike1", "          rsync -avz dist/ u@h:/srv  # was: netlify deploy", []),
+                 ("deploy.wf.cmd.cloud-deploy@spike1", "      - run: aws s3 sync dist s3://b  # replaces netlify", ["AWS", "S3"]),
+                 ("deploy.wf.cmd.paas-cli@spike1", "        run: echo 'build #2' && npx netlify deploy --prod", ["Netlify"])]
 
 # 한 레포에 내보내는 근거와 아닌 것을 섞는다. 워크플로: 꺼진 배포 단계(if: false, 7번 줄)와 레지스트리 push만 하는 단계(9번 줄).
 # GitLab CI: 한 줄에 Terraform 적용과 kubectl 배포(4번 줄). README: 배포 주소(3번 줄, 흔적).
@@ -41,6 +48,11 @@ README = "# app\n\nLive demo: https://app-demo.vercel.app\n"
 # 줄을 CR로만 나눈 워크플로. ECS 배포 액션은 YAML 읽개의 줄 번호로 7번 줄이다.
 CR_WF = ("name: d\ron: push\rjobs:\r  d:\r    runs-on: ubuntu-latest\r    steps:\r"
          "      - uses: aws-actions/amazon-ecs-deploy-task-definition@v1\r")
+# 주석에 옛 배포 대상이 적힌 워크플로: ssh 액션(7번 줄), run 블록 안의 rsync(9번 줄), S3 정적 배포(10번 줄). 셋 다 내가 쓴 배포 근거다.
+COMMENT_WF = ("name: ship\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n"
+              "      - uses: appleboy/ssh-action@v1  # moved off heroku\n"
+              "      - run: |\n          rsync -avz dist/ u@h:/srv  # was: netlify deploy\n"
+              "      - run: aws s3 sync dist s3://b  # replaces netlify\n")
 
 
 class DeployProvidersTest(unittest.TestCase):
@@ -57,6 +69,22 @@ class DeployProvidersTest(unittest.TestCase):
         # 보내는 주소)에 다른 이름이 있어도 더하지 않는다.
         line = '{"redirects": [{"source": "/old", "destination": "https://old-site.netlify.app"}]}'
         self.assertEqual(probe(self.home, PROBE, json.dumps([("deploy.paas.vercel@spike1", line)])), [["Vercel"]])
+
+    def test_comment_text_is_not_evidence(self):
+        # 주석은 근거가 아니다(부록 A 23번: O 이름은 배포 근거에서만 붙인다). 이름도 분류기가 본 글(주석을 뗀 글)에서만 찾는다.
+        self.assertEqual(probe(self.home, PROBE, json.dumps([(r, t) for r, t, _ in COMMENT_CASES])), [w for _, _, w in COMMENT_CASES])
+
+    def test_items_ignore_comment_text(self):
+        # 배포 항목도 같다: 주석에 적힌 Heroku·Netlify는 어느 항목의 이름에도 들지 않는다. 근거 분류·센 값은 그대로다.
+        home = build_person(self.tmp, [("ship", [(OWN, "ship wf", {".github/workflows/ship.yml": COMMENT_WF}, "2026-01-07")])])
+        run_s2(home, "cat_prog_deploy.py")
+        dep = out_json(home, "vars-deploy.json")
+        items = dep["stats"]["repos"]["01-ship"]["items"]
+        self.assertEqual(sorted((i["line"], i["cls"], i["rule"], i["providers"]) for i in items),
+                         [(7, "deploy", "deploy.wf.uses.ssh-deploy-action@spike1", []),
+                          (9, "deploy", "deploy.wf.cmd.ssh-scp-rsync@spike1", []),
+                          (10, "deploy", "deploy.wf.cmd.cloud-deploy@spike1", ["AWS", "S3"])])
+        self.assertEqual(dep["variables"]["deploy.repos"]["value"], 1)
 
     def test_items_carry_providers_and_counts_unchanged(self):
         WF = "name: deploy\non: push\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: aws-actions/amazon-ecs-deploy-task-definition@v1\n        with:\n          cluster: c\n"
