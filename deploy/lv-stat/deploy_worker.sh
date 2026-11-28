@@ -7,14 +7,14 @@
 #          다 만든 표시 venv/.lv-ready. 작업자·자체 점검은 이 python3 로 돈다. 없으면 시스템 python3 로 LLM 없이 규칙만.
 #          pip 기록은 ~/lv-stat/staging/venv-build.log 에만(소유자만 읽음))
 #   데이터 ~/career-data-staging/lv-stat               (웹 CAREER_DATA_DIR 아래, lv-stat/service/CONTRACT.md)
-#   비밀   ~/career-data-staging/lv-worker.env          (LV_GITHUB_TOKEN 한 줄, 소유자만 읽음, 값은 어디에도 찍지 않음)
+#   비밀   ~/career-data-staging/lv-worker.env          (LV_GITHUB_TOKEN·ANTHROPIC_API_KEY·LV_LLM_ENABLED, 소유자만 읽음, 비밀값은 어디에도 찍지 않음)
 #   서비스 career-lv-worker-staging (systemd)
 # 몇 번 돌려도 같은 결과(멱등): 같은 커밋이면 판·다 만든 venv·설정을 그대로 두고 서비스만 다시 켠다(못 만든 venv 는 다시 만들어 본다).
-#   새 판이 몇 초 안에 멈추면 이전 판·서비스 설정·토큰 파일로 되돌리고 실패로 끝난다.
-# 사용: GITHUB_REF_NAME=develop [LV_GITHUB_TOKEN=…] bash deploy_worker.sh <커밋 40자> <lv-stat/service 폴더>
+#   새 판이 몇 초 안에 멈추면 이전 판·서비스 설정·작업자 환경 파일로 되돌리고 실패로 끝난다.
+# 사용: GITHUB_REF_NAME=develop [LV_GITHUB_TOKEN=…] [LV_ANTHROPIC_API_KEY=…] [LV_LLM_ENABLED=on|off] bash deploy_worker.sh <커밋 40자> <lv-stat/service 폴더>
 # 시험용(평소에는 두지 않음): LV_UNIT_DIR(서비스 파일 폴더, 기본 /etc/systemd/system), LV_CHECK_ROUNDS(살아 있는지 2초 간격 확인 횟수),
 #   LV_PIP_FIND_LINKS(pip 이 네트워크 없이 이 폴더의 꾸러미만 봄: --no-index --find-links)
-{ set +x; } 2>/dev/null   # bash -x 로 불러도 토큰이 찍히지 않게
+{ set +x; } 2>/dev/null   # bash -x 로 불러도 토큰·키가 찍히지 않게
 set -euo pipefail
 
 # 0) 운영처럼 보이면 아무것도 하지 않고 멈춘다
@@ -27,15 +27,25 @@ src=${2:?lv-stat/service 폴더}
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "커밋은 40자 16진수여야 합니다" >&2; exit 2; }
 [ -f "$src/worker.py" ] || { echo "$src 에 worker.py 가 없습니다 — 서비스는 그대로" >&2; exit 2; }
 
-# 토큰은 셸 변수로만 들고, 자식 프로세스(cp·git·sudo·python)에는 넘기지 않는다
-unset token   # 부르는 쪽이 같은 이름을 export 했어도 값이 자식 환경에 가지 않게(대입은 export 표시를 그대로 두므로 먼저 지움)
-token=${LV_GITHUB_TOKEN:-}
-unset LV_GITHUB_TOKEN
+# 비밀을 담는 셸 이름은 처음 쓰기 전에 지운다: 부르는 쪽이 같은 이름을 export 했어도 자식 환경에 가지 않게
+#   (대입은 export 표시를 그대로 두므로 먼저 지움)
+unset token key t k old_t old_k rest line
+# 비밀은 셸 변수로만 들고 자식 프로세스(cp·git·sudo·python)에는 넘기지 않는다. LLM 스위치(비밀 아님)도 같이 걷는다
+token=${LV_GITHUB_TOKEN:-}; key=${LV_ANTHROPIC_API_KEY:-}; llm=${LV_LLM_ENABLED:-off}
+unset LV_GITHUB_TOKEN LV_ANTHROPIC_API_KEY LV_LLM_ENABLED
 token=${token#"${token%%[![:space:]]*}"}   # 앞뒤 공백·줄바꿈만 걷어 냄(붙여 넣기 실수)
 token=${token%"${token##*[![:space:]]}"}
 if [ -n "$token" ] && ! [[ "$token" =~ ^[A-Za-z0-9_]+$ ]]; then
   echo "STAGING_LV_GITHUB_TOKEN 형식이 GitHub 토큰(영문·숫자·밑줄)이 아닙니다(값은 찍지 않음) — 서비스는 그대로" >&2; exit 2
 fi
+key=${key#"${key%%[![:space:]]*}"}
+key=${key%"${key##*[![:space:]]}"}
+if [ -n "$key" ] && ! [[ "$key" =~ ^sk-ant-[A-Za-z0-9_-]+$ ]]; then
+  echo "STAGING_LV_ANTHROPIC_API_KEY 형식이 Anthropic 키(sk-ant-…, 영문·숫자·-·_)가 아닙니다(값은 찍지 않음) — 서비스는 그대로" >&2; exit 2
+fi
+# 스위치는 정확히 on·off(비면 off)만 받는다. 작업자는 on 일 때만 LLM 을 부른다(그 밖은 규칙만)
+case "$llm" in on|off) ;; *) echo "STAGING_LV_LLM 은 on 또는 off 여야 합니다(비우면 off) — 서비스는 그대로" >&2; exit 2 ;; esac
+backend_url=http://127.0.0.1:18081   # 작업자가 공고를 읽는 스테이징 백엔드(deploy/backend/staging_config.py 의 BACKEND_URL 과 같은 값)
 
 svc=career-lv-worker-staging
 base=$HOME/lv-stat/staging
@@ -140,6 +150,7 @@ WorkingDirectory=$base/current
 Environment=LANG=C.UTF-8
 Environment=GIT_TERMINAL_PROMPT=0
 EnvironmentFile=-$envfile
+Environment=LV_BACKEND_URL=$backend_url
 ExecStart=$exec_py -I -u $base/current/service/worker.py --data-dir $lvdata
 Restart=on-failure
 RestartSec=10
@@ -167,27 +178,48 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target"
 
-write_env() {   # 토큰이 있을 때만 쓴다. 값은 printf(셸 내장)로 파일에만 — 명령줄·로그에 안 나옴
-  if [ -z "$token" ]; then
-    if [ -f "$envfile" ]; then chmod 600 "$envfile" || return 1; echo "토큰 파일 그대로 둠(Secret 비어 있음): $envfile"; fi
-    return 0
+write_env() {   # 작업자 환경 파일: 토큰·키(값이 있을 때만), LLM 스위치(늘), 그 밖의 줄(그대로) 차례로 쓴다.
+  #   빈 Secret 은 그 줄의 서버 값을 둔다. 스위치는 늘 변수 값으로 다시 쓴다(서버에서 손으로 바꾼 값은 덮음).
+  #   옛 파일은 셸 내장 read 로만 읽고 새 글은 printf(셸 내장)로만 쓴다 — 값이 명령줄·자식 환경·로그에 안 나옴.
+  #   local 도 같은 이름이 export 돼 있으면 자식 환경에 가므로, 이 이름들은 첫머리에서 unset 했다
+  local old_t='' old_k='' rest='' line t k have_t=없음 have_k=없음
+  if [ -f "$envfile" ]; then
+    chmod 600 "$envfile" || return 1     # 손으로 만든 파일도 소유자만(되돌리기 사본 .prev 도 이 권한을 받음)
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        LV_GITHUB_TOKEN=*)   old_t=${line#LV_GITHUB_TOKEN=} ;;
+        ANTHROPIC_API_KEY=*) old_k=${line#ANTHROPIC_API_KEY=} ;;
+        LV_LLM_ENABLED=*)    ;;          # 스위치는 아래에서 변수 값으로
+        *)                   rest+="$line"$'\n' ;;
+      esac
+    done < "$envfile" || return 1
   fi
+  t=${token:-$old_t}; k=${key:-$old_k}
+  [ -z "$t" ] || have_t=있음
+  [ -z "$k" ] || have_k=있음
   tmp_env=$(umask 077 && mktemp "$data/.lv-worker.env.XXXXXX") || return 1
-  (umask 077 && printf 'LV_GITHUB_TOKEN=%s\n' "$token" > "$tmp_env") || return 1
+  (umask 077 && {   # 한 줄이라도 못 쓰면(디스크 가득 등) 실패: 반쯤 쓴 파일로 바꾸지 않는다
+    { [ -z "$t" ] || printf 'LV_GITHUB_TOKEN=%s\n' "$t"; } &&
+    { [ -z "$k" ] || printf 'ANTHROPIC_API_KEY=%s\n' "$k"; } &&
+    printf 'LV_LLM_ENABLED=%s\n%s' "$llm" "$rest"
+  } > "$tmp_env") || return 1
   chmod 600 "$tmp_env" || return 1
   if [ -f "$envfile" ] && cmp -s "$tmp_env" "$envfile"; then
-    rm -f "$tmp_env"; tmp_env=''; chmod 600 "$envfile" || return 1
-    env_state=same; echo "토큰 파일 그대로(같은 값): $envfile"; return 0
-  fi
-  if [ -f "$envfile" ]; then
-    (umask 077 && cp -p "$envfile" "$base/lv-worker.env.prev") || return 1
-    env_state=replaced
+    rm -f "$tmp_env"; tmp_env=''
+    env_state=same
+    echo "작업자 환경 파일 그대로(같은 내용; GitHub 토큰 $have_t, Anthropic 키 $have_k): $envfile"
   else
-    env_state=created
+    if [ -f "$envfile" ]; then
+      (umask 077 && cp -p "$envfile" "$base/lv-worker.env.prev") || return 1
+      env_state=replaced
+    else
+      env_state=created
+    fi
+    mv -f "$tmp_env" "$envfile" || return 1
+    tmp_env=''
+    echo "작업자 환경 파일을 썼습니다(소유자만 읽음, 비밀값은 찍지 않음; GitHub 토큰 $have_t, Anthropic 키 $have_k): $envfile"
   fi
-  mv -f "$tmp_env" "$envfile" || return 1
-  tmp_env=''
-  echo "토큰 파일을 썼습니다(소유자만 읽음, 값은 찍지 않음): $envfile"
+  [ "$llm" != on ] || [ -n "$k" ] || echo "::warning::LLM 스위치가 on 인데 Anthropic 키가 없습니다 — 줄 분류는 규칙만(no_key)"
 }
 
 healthy() {   # 몇 초 동안 계속 active 이고, 그 사이 다시 켜진 적(NRestarts 증가)이 없어야 성공
@@ -242,9 +274,9 @@ rollback() {
   exit 1
 }
 
-# 4) 토큰 파일·current·서비스 설정을 바꾸고 다시 켠다. 안 돌면 모두 되돌린다
+# 4) 작업자 환경 파일·current·서비스 설정을 바꾸고 다시 켠다. 안 돌면 모두 되돌린다
 if ! activate; then rollback; fi
-rm -f "$base/lv-worker.env.prev"   # 옛 토큰 사본은 성공하면 남기지 않는다
+rm -f "$base/lv-worker.env.prev"   # 옛 환경 파일의 사본(옛 비밀값)은 성공하면 남기지 않는다
 touch "$rel/.ready"   # 판 정리 순서: 마지막으로 배포한 때
 
 # 5) 판 정리: 최근에 배포한 5개만 남기고 실패한 판(표시 없음)은 지운다(지금 판·바로 전 판은 늘 남김)
@@ -263,6 +295,9 @@ for d in "$base"/releases/*; do   # 표시가 없는 판(자체 점검 실패·�
 done
 for d in "$base"/releases/.new-*; do [ ! -d "$d" ] || rm -rf "$d"; done   # 끊긴 배포가 남긴 복사 중 폴더
 
+# 이제 도는 작업자의 환경 파일 스위치 값(검사를 지난 on·off). 다시 돌린 배포 잡이 변수 값을 받았는지 이 줄로 본다.
+#   키는 어느 줄에도 찍지 않고, 실패한 배포(2·1로 끝남)는 여기까지 오지 않는다
+echo "LLM 스위치: $llm"
 if [ "$prev_rel" = "$rel" ]; then
   echo "$svc 같은 판(${sha:0:7})으로 다시 켰습니다"
 else

@@ -88,7 +88,7 @@
 python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes 20] [--poll 5] [--self-check]
 ```
 
-- 환경 변수 `LV_GITHUB_TOKEN`(없어도 돈다. 없으면 GitHub API 시간당 60번 제한). 값은 로그에 찍지 않는다.
+- 환경 변수: `LV_GITHUB_TOKEN`(없어도 돈다. 없으면 GitHub API 시간당 60번 제한), `ANTHROPIC_API_KEY`(줄 분류 LLM만 씀), `LV_LLM_ENABLED`(`on`일 때만 LLM을 부름, 그 밖은 규칙만), `LV_BACKEND_URL`(유닛이 `http://127.0.0.1:18081`을 줌). 앞의 셋은 작업자 환경 파일(`~/career-data-staging/lv-worker.env`, 0600, 배포 스크립트가 씀)에서 systemd가 넣고, 비밀값은 로그에 찍지 않는다.
 - Python 3.10 이상, 표준 라이브러리와 `git`만 쓴다(예외는 줄 분류 LLM 모듈의 `anthropic` 하나, 아래). 받은 레포의 코드는 실행하지 않는다.
   - 판 폴더에 `venv/.lv-ready`가 있으면 systemd는 그 venv의 python3로 작업자를 돌린다(매핑 자식도 `sys.executable`로 같은 venv). 표준 라이브러리 밖의 꾸러미는 LLM 모듈(A7)의 `anthropic`(A11 `requirements-llm.lock`, 해시 고정) 하나다. venv가 없으면 시스템 python3로 돌고 `anthropic`을 불러오지 못하므로 줄 분류는 규칙만 쓴다(원인 `no_sdk`).
 - 「제안」(확인 전) 레포 찾기에서 본인 소유 레포의 내 커밋 확인(기본 브랜치)이 GitHub 오류(5xx를 3번 다시 해도 실패, 2차 한도 403 등)면 그 레포를 빼지 않고 넣고 계속한다. 첫 오류 뒤로는 그 요청에서 내 커밋 확인을 더 하지 않고 뒤의 본인 소유 레포도 확인 없이 넣는다(다시 시도는 한 번만 쓴다. 레포마다 다시 시도하면 레포 찾기가 시간 상한을 넘을 수 있다). 이때 작업자 로그에 경고 한 줄을 남긴다(오류, 확인 없이 넣은 본인 소유 레포 수. 레포 이름은 남기지 않는다). 확인 없이 넣은 레포는 기본 브랜치에 내 커밋이 없어도 받고 색인하며, 40개(「Claude 임시값」 `MAX_REPOS`) 자리를 차지한다. 색인이 내 커밋을 다시 묻고, 그래도 실패하면 `repos.failed`로 센다(`레포 {n}개는 색인하지 못함`). 호출 한도(429, 또는 403 + 남은 횟수 0)는 지금처럼 요청 실패다.

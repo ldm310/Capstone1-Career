@@ -54,6 +54,16 @@ class WorkflowWiringTest(unittest.TestCase):
         job = self.cd[self.cd.index('\n  staging-lv-worker:'):self.cd.index('\n  rds-migrate:')]
         self.assertIn('timeout-minutes: 15', job)
 
+    def test_worker_deploy_gets_the_secrets_and_the_llm_variable_by_name_and_no_other_job_does(self):
+        job = self.cd[self.cd.index('\n  staging-lv-worker:'):self.cd.index('\n  rds-migrate:')]
+        self.assertIn('LV_GITHUB_TOKEN: ${{ secrets.STAGING_LV_GITHUB_TOKEN }}', job)
+        self.assertIn('LV_ANTHROPIC_API_KEY: ${{ secrets.STAGING_LV_ANTHROPIC_API_KEY }}', job)
+        self.assertIn('LV_LLM_ENABLED: ${{ vars.STAGING_LV_LLM }}', job)
+        for name in ('STAGING_LV_ANTHROPIC_API_KEY', 'STAGING_LV_LLM'):
+            self.assertEqual(self.cd.count(name), 1, name)
+        self.assertIn("github.ref_name == 'develop'", job)
+        self.assertNotIn('\n    name:', job)   # R29: 다시 돌리기는 잡 이름 staging-lv-worker 로 잡을 찾는다
+
     def test_the_deploy_everything_list_still_deploys_every_part(self):
         every = fallback(self.step)
         for name in ('job_skill', 'web', 'staging_backend', 'lv_worker'):
