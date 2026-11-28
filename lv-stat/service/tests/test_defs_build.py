@@ -278,6 +278,19 @@ class DefsBuildTest(unittest.TestCase):
             if t['detectable']:
                 self.assertTrue(t['kind'] == 'language' or any(t['detect'].values()), t['name'])
 
+    def test_fcm_kind_is_other(self):   # 부록 A 12번: FCM(푸시 SDK) 줄은 F 「모름」(s2에 푸시 SDK 규칙이 없음)
+        # mobile_framework면 '예시' 줄이 회원의 그 종류 값(Flutter·React Native)을 빌린다(C4 규칙 2)
+        t = self.d.techs['FCM']
+        self.assertEqual((t['kind'], t['categories'], t['detectable']), ('other', ['F'], False))
+        # 잴 수 있는 기술에는 kind other가 없다: 회원의 byKind에 other 칸이 생기지 않는다
+        self.assertEqual([n for n, x in self.d.techs.items() if x['detectable'] and x['kind'] == 'other'], [])
+
+    @needs_seed
+    def test_fcm_kind_is_other_when_built(self):   # 생성기가 만든 FCM 줄도 같다(손으로 고친 정의 파일이 아님)
+        self.skip_if_seed_changed()
+        t = next(x for x in defs_build.build()['techs'] if x['name'] == 'FCM')
+        self.assertEqual((t['kind'], t['categories'], t['detectable']), ('other', ['F'], False))
+
     # 능력 말
 
     def test_capability_words_dedupe(self):

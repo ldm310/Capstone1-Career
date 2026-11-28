@@ -879,7 +879,7 @@
    "aliases": [
     "Firebase Cloud Messaging"
    ],
-   "kind": "mobile_framework",
+   "kind": "other",
    "categories": [
     "F"
    ],
@@ -3671,7 +3671,6 @@
    "name": "mobile_framework",
    "words": [],
    "members": [
-    "FCM",
     "Flutter",
     "React Native"
    ],
@@ -3752,6 +3751,7 @@
     "Eclipse",
     "EDI",
     "EMR",
+    "FCM",
     "FHIR",
     "Figma",
     "Git",

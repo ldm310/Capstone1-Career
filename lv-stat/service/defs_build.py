@@ -276,6 +276,9 @@ KIND_OVERRIDES = {
     'SQS': 'mq', 'Lambda': 'serverless', 'Serverless Framework': 'serverless', 'Vercel': 'serverless', 'ECS': 'container',
     'EKS': 'container', 'CloudFormation': 'iac', 'Athena': 'data_platform', 'Supabase': 'baas', 'Firebase': 'baas',
     'HTML': 'markup', 'CSS': 'markup',
+    # 부록 A 12번: FCM(푸시 SDK) 줄은 F 「모름」(s2에 푸시 SDK 규칙이 없음). 주 능력(모바일 앱)대로 mobile_framework면
+    # '예시' 줄이 회원의 그 종류 값(Flutter·React Native)을 빌린다(C4 규칙 2).
+    'FCM': 'other',
 }
 
 QSH_TECHS = frozenset({'Jest', 'Storybook'})        # Q·S·H 기술(줄에 이 이름만 있으면 뺀다)
