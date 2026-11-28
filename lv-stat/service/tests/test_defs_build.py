@@ -1,10 +1,11 @@
-"""defs_build.py(정의 파일 만들기)와 그것이 만든 defs/techs.json 시험(A3).
+"""defs_build.py(정의 파일 만들기)와 그것이 만든 defs/techs.json 시험(A3·A4).
 
 - 만든 파일(defs/techs.json)을 보는 시험은 팀 사전 없이도 돈다.
 - 팀 사전(job-skill/db/seed_dictionary.sql)이 있어야 하는 시험은 그 파일이 없는 사본에서 건너뛴다.
-- 팀 사전 내용에 기대는 시험(팀 사전을 읽거나 build()를 부르는 시험)은 정의 파일에 적힌 팀 사전 해시(source.seedSha256)가
-  지금 파일과 다르면 건너뛴다. A4의 test_committed_file_matches_build와 같은 조건·같은 글이다. 팀이 사전을 다시 내려받아도
-  상관없는 lv-stat PR의 CI가 빨개지지 않게 하려는 것이다(정의 파일은 그때 다시 만든다).
+- 팀 사전 내용에 기대는 시험(팀 사전을 읽는 시험)은 정의 파일에 적힌 팀 사전 해시(source.seedSha256)가 지금 파일과 다르면
+  건너뛴다. build()를 부르는 시험은 lv_dict 해시(source.lvDictSha256)도 지금 파일과 같아야 돈다. 건너뛸 때의 글은
+  test_committed_file_matches_build와 같다. 팀이 사전을 다시 내려받아도 상관없는 lv-stat PR의 CI가 빨개지지 않게 하려는
+  것이다(정의 파일은 그때 다시 만든다).
 - 생성기를 돌리는 시험도 저장소의 정의 파일은 고치지 않는다(쓰는 시험은 임시 폴더에 쓴다). 네트워크는 쓰지 않는다.
 """
 import contextlib
@@ -23,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SERVICE = os.path.realpath(os.path.join(HERE, '..'))
 REPO = os.path.realpath(os.path.join(SERVICE, '..', '..'))
 SEED = os.path.join(REPO, 'job-skill', 'db', 'seed_dictionary.sql')
+LV_DICT = os.path.join(REPO, 'lv-stat', 'pipeline', 'lv_dict.py')
 sys.path.insert(0, SERVICE)
 
 import defs  # noqa: E402
@@ -52,6 +54,89 @@ CAPABILITY_KINDS = {
     '관계형 DB': 'rdbms', 'NoSQL DB': 'nosql', '메시지 브로커': 'mq', '클라우드': 'cloud', '컨테이너': 'container',
     '컨테이너 오케스트레이션': 'container', 'IaC': 'iac', 'CI/CD': 'ci', '웹·WAS 서버': 'was', '딥러닝 프레임워크': 'ml_framework',
     '벡터 DB': 'vector_db'}
+
+# A4 이름 표: 이름 → (kind, categories, detectable). FCM(부록 A 12번)·Webhook(47번)은 사전 판정(Task 8)대로다.
+MUST = {
+ 'Java': ('language', ['L'], True), 'SQL': ('language', ['L', 'D'], True), 'Dart': ('language', ['L'], True),
+ 'Shell': ('language', ['L'], True), 'Kafka': ('mq', ['E'], True), 'RabbitMQ': ('mq', ['B'], True),
+ 'NATS': ('mq', ['B'], False), 'SQS': ('mq', ['B'], True), 'Redis': ('nosql', ['B', 'D'], True),
+ 'ElastiCache': ('nosql', ['B', 'D'], False), 'MySQL': ('rdbms', ['D'], True), 'Tibero': ('rdbms', ['D'], True),
+ 'RDS': ('rdbms', ['D'], False), 'Supabase': ('baas', ['D', 'F'], True), 'Firebase': ('baas', ['D', 'F'], True),
+ 'Firebase Hosting': ('serverless', ['O'], True),
+ 'Git': ('other', [], False), 'GitHub Actions': ('ci', ['O'], True), 'Jenkins': ('ci', ['O'], False),
+ 'GitLab CI': ('ci', ['O'], False), 'AWS': ('cloud', ['O'], True), 'S3': ('cloud', ['O', 'B'], True),
+ 'EC2': ('cloud', ['O'], False), 'DigitalOcean': ('cloud', ['O'], True), 'Lambda': ('serverless', ['O'], True),
+ 'Heroku': ('serverless', ['O'], True), 'Render': ('serverless', ['O'], True), 'Elastic Beanstalk': ('serverless', ['O'], True),
+ 'Dokku': ('serverless', ['O'], True), 'Docker': ('container', ['O'], True), 'Kubernetes': ('container', ['O'], True),
+ 'Helm': ('container', ['O'], True), 'Terraform': ('iac', ['O'], True), 'AWS CDK': ('iac', ['O'], True),
+ 'Spring': ('backend_framework', ['B'], True), 'Spring Boot': ('backend_framework', ['B'], True),
+ 'Node.js': ('backend_framework', ['B'], True), 'Flask': ('backend_framework', ['B'], False),
+ 'Koa': ('backend_framework', ['B'], False), 'Spring Security': ('auth', ['B'], True), 'OAuth': ('auth', ['B'], True),
+ 'JWT': ('auth', ['B'], True), 'HashiCorp Vault': ('other', [], False), 'Tomcat': ('was', ['B'], True),
+ 'WebLogic': ('was', ['B'], False), 'WebSocket': ('realtime_tech', ['B'], True), 'Webhook': ('api', ['B'], False),
+ 'REST API': ('api', ['B'], True), 'GraphQL': ('api', ['B', 'F'], False), 'Swagger': ('api', ['B'], True),
+ 'React': ('frontend_framework', ['F'], True), 'Tanstack Query': ('frontend_framework', ['F'], True),
+ 'HTML': ('markup', ['F'], True), 'React Native': ('mobile_framework', ['F'], True), 'Flutter': ('mobile_framework', ['F'], True),
+ 'FCM': ('other', ['F'], False), 'YouTube API': ('external_api', ['B', 'F'], False),
+ 'Toss Payments': ('external_api', ['B'], True), 'Apache Airflow': ('data_tool', ['E'], True),
+ 'dbt': ('data_tool', ['E'], True), 'DataStage': ('data_tool', ['E'], False), 'Snowflake': ('data_platform', ['E'], True),
+ 'Hadoop': ('data_platform', ['E'], True), 'Athena': ('data_platform', ['E'], False), 'Pandas': ('other', [], False),
+ 'JPA': ('orm', ['D'], True), 'Prisma': ('orm', ['D'], True), 'PyTorch': ('ml_framework', ['A'], True),
+ 'Deeplearning4j': ('ml_framework', ['A'], False), 'LangChain': ('llm_framework', ['A'], True),
+ 'RAG': ('llm_framework', ['A'], True), 'OpenAI': ('llm_api', ['A'], True), 'Chroma': ('vector_db', ['A'], True),
+ 'Qdrant': ('vector_db', ['A'], True), 'Milvus': ('vector_db', ['A'], True), 'Pinecone': ('vector_db', ['A'], True),
+ 'Weaviate': ('vector_db', ['A'], True), 'pgvector': ('vector_db', ['A'], True), 'vLLM': ('llm_serving', ['A'], False),
+ 'Quantization': ('ml_technique', ['A'], False),
+ 'Cursor': ('ai_tool', ['A'], False), 'GitHub Copilot': ('ai_tool', ['A'], False), 'Claude Code': ('ai_tool', ['A'], False),
+ 'JUnit': ('other', [], False), 'Phaser': ('other', [], False), 'Nginx': ('other', [], False), 'OpenCV': ('other', [], False)}
+# B5·B8이 배포 근거에서 내는 이름(R30 Firebase Hosting, R38 AWS CDK)
+DEPLOY_NAMES = ['AWS', 'ECS', 'Lambda', 'S3', 'Elastic Beanstalk', 'CloudFormation', 'GCP', 'Azure', 'Vercel', 'Netlify',
+                'Fly.io', 'Railway', 'Render', 'Heroku', 'Firebase Hosting', 'Cloudflare', 'Serverless Framework', 'Kubernetes',
+                'Helm', 'ArgoCD', 'Terraform', 'Pulumi', 'AWS CDK', 'Ansible', 'Dokku', 'CapRover', 'Koyeb', 'DigitalOcean',
+                'Amplify', 'App Runner', 'GitHub Actions', 'Docker']
+# (글, 정규 이름): 계획 A4의 별칭 표
+ALIASES = [
+    ('스프링 부트', 'Spring Boot'), ('스프링', 'Spring'), ('자바', 'Java'), ('Java Script', 'JavaScript'),
+    ('자바 스크립트', 'JavaScript'), ('코틀린', 'Kotlin'), ('파이썬', 'Python'), ('타입스크립트', 'TypeScript'),
+    ('노드JS', 'Node.js'), ('장고', 'Django'), ('리액트', 'React'), ('React.js', 'React'), ('리액트 네이티브', 'React Native'),
+    ('마이바티스', 'MyBatis'), ('스프링 시큐리티', 'Spring Security'), ('스프링 배치', 'Spring Batch'),
+    ('포스트그레스', 'PostgreSQL'), ('오라클', 'Oracle'), ('몽고DB', 'MongoDB'), ('레디스', 'Redis'),
+    ('엘라스틱서치', 'Elasticsearch'), ('OpenSearch', 'Elasticsearch'), ('카프카', 'Kafka'), ('도커', 'Docker'),
+    ('k8s', 'Kubernetes'), ('쿠버네티스', 'Kubernetes'), ('젠킨스', 'Jenkins'), ('테라폼', 'Terraform'),
+    ('아마존 웹 서비스', 'AWS'), ('Google Cloud', 'GCP'), ('애저', 'Azure'), ('리눅스', 'Linux'), ('깃허브', 'GitHub'),
+    ('웹 소켓', 'WebSocket'), ('Socket.IO', 'WebSocket'), ('프로메테우스', 'Prometheus'), ('그라파나', 'Grafana'),
+    ('서블릿', 'Servlet'), ('랭체인', 'LangChain'), ('파이토치', 'PyTorch'), ('텐서플로', 'TensorFlow'), ('닷넷', 'C#'),
+    ('플러터', 'Flutter'), ('파이어베이스', 'Firebase'), ('Firebase 호스팅', 'Firebase Hosting'),
+    ('파이어베이스 호스팅', 'Firebase Hosting'), ('CDK', 'AWS CDK'), ('지라', 'Jira'), ('토스페이먼츠', 'Toss Payments'),
+    ('Airflow', 'Apache Airflow'), ('OpenAI API', 'OpenAI'), ('Claude API', 'Anthropic'), ('Copilot', 'GitHub Copilot'),
+    ('AWS Lambda', 'Lambda'), ('Bash', 'Shell'), ('Render.com', 'Render'), ('헤로쿠', 'Heroku'),
+    ('AWS Elastic Beanstalk', 'Elastic Beanstalk'), ('AWS Amplify', 'Amplify'), ('AppRunner', 'App Runner'),
+    ('디지털오션', 'DigitalOcean')]
+# 팀 사전의 'LLM 모델' 낱말 16개: 어느 기술의 이름·별칭도 아니다
+MODEL_NAMES = ['chatgpt', 'claude', 'deepseek', 'exaone', 'gemini', 'gpt', 'grok', 'hyperclova', 'llama', 'mistral', 'qwen',
+               '엑사원', '제미나이', '챗gpt', '클로드', '하이퍼클로바']
+# score.ts의 24개 언어(팀 13개 + A4 11개)
+LANGUAGES = {'Java', 'Kotlin', 'Python', 'JavaScript', 'TypeScript', 'Go', 'C', 'C++', 'C#', 'Swift', 'Dart', 'Ruby', 'PHP',
+             'Rust', 'Scala', 'Objective-C', 'SQL', 'Shell', 'PowerShell', 'R', 'Lua', 'Groovy', 'Cuda', 'F#'}
+# Q·S·H 기술: 팀 Jest·Storybook과 A4의 시험·품질 도구 13개
+QSH_NAMES = {'Jest', 'Storybook', 'JUnit', 'pytest', 'Mockito', 'Cypress', 'Playwright', 'Selenium', 'Vitest', 'k6', 'nGrinder',
+             'JMeter', 'Locust', 'Gatling', 'SonarQube'}
+AI_TOOLS = ['Claude Code', 'CodeRabbit', 'Cursor', 'GitHub Copilot', 'Windsurf']
+# 잴 수 없는 이름: 부록 A의 「모름」과 규칙을 주지 않은 「꼬리표」(계획 A4)
+UNDETECTABLE_NAMES = {
+    'Flask', 'GraphQL', 'gRPC', 'FCM', 'DataStage', 'TeraStream', 'Athena', 'Deeplearning4j', 'vLLM', 'SGLang',
+    'Quantization', 'Pruning', 'Distillation', 'Jenkins', 'Tekton', 'GitLab CI', 'WebLogic', 'JEUS', 'Lena', 'NATS', 'Colyseus',
+    'Webhook', 'Koa', 'Fastify', 'Hono', 'Ktor', 'Flink', 'RDS', 'Aurora', 'ElastiCache', 'EC2', 'EKS', 'NCP', 'Unity Catalog',
+    'SQL Warehouse'}
+# lv_dict 도구 이름 중 이름을 바꾸는 것(계획 A4 표 전부)
+LVDICT_RENAMED = {
+    'OpenAI API': 'OpenAI', 'Anthropic API': 'Anthropic', 'AWS SQS': 'SQS', 'SQL Server': 'MS-SQL',
+    'TanStack Query': 'Tanstack Query', 'OpenSearch': 'Elasticsearch', 'Transformers': 'Hugging Face Transformers',
+    'MCP SDK': 'MCP', 'Swagger/OpenAPI': 'Swagger', 'Django REST framework': 'Django', 'NestJS Microservices': 'NestJS',
+    'React Router': 'React', 'Kotlin JDSL': 'JPA', 'Spring Data': 'Spring', 'Spring JDBC': 'Spring', 'Spring AOP': 'Spring',
+    'Spring Mail': 'Spring', 'Spring Retry': 'Spring', 'Spring Cloud Gateway': 'Spring Cloud',
+    'Spring Cloud Stream': 'Spring Cloud', 'Eureka': 'Spring Cloud', 'OpenFeign': 'Spring Cloud', '포트원': 'PortOne',
+    '아임포트': 'PortOne', 'Iamport': 'PortOne'}
 
 # 여섯 구역이 다 있는 합성 사전. '' 는 ' 로 읽고, 능력 상위 줄(UPDATE capability)은 기술 상위로 읽지 않는다.
 SYNTHETIC_SQL = """-- 합성 사전(시험용)
@@ -108,11 +193,17 @@ class DefsBuildTest(unittest.TestCase):
     def setUpClass(cls):
         cls.d = defs.load()
         cls.fresh = os.path.isfile(SEED) and file_sha256(SEED) == cls.d.source.get('seedSha256')
+        cls.fresh_lv = file_sha256(LV_DICT) == cls.d.source.get('lvDictSha256')
         cls.seed = defs_build.parse_seed(read(SEED)) if cls.fresh else None
 
     def skip_if_seed_changed(self):
         """팀 사전 내용에 기대는 시험: 정의 파일을 만든 뒤 팀 사전이 바뀌었으면 건너뛴다."""
         if not self.fresh:
+            self.skipTest(STALE)
+
+    def skip_if_sources_changed(self):
+        """build()를 부르는 시험: 정의 파일을 만든 뒤 팀 사전이나 lv_dict가 바뀌었으면 건너뛴다."""
+        if not (self.fresh and self.fresh_lv):
             self.skipTest(STALE)
 
     def tmpdir(self):
@@ -159,9 +250,12 @@ class DefsBuildTest(unittest.TestCase):
     def test_committed_file_is_valid(self):        # 사전 파일 없이도 돎
         d = defs.load()
         self.assertEqual(d.dict_version, defs_build.DICT_VERSION)
+        self.assertEqual(sorted(d.source), ['lvDictSha256', 'seedSha256'])
         self.assertRegex(d.source.get('seedSha256', ''), r'\A[0-9a-f]{64}\Z')    # 없으면 사전 시험이 늘 건너뛴다
+        self.assertRegex(d.source.get('lvDictSha256', ''), r'\A[0-9a-f]{64}\Z')  # 없으면 build() 시험이 늘 건너뛴다
         self.assertEqual(os.path.realpath(defs_build.OUT), os.path.realpath(defs.DEFAULT_PATH))   # 만드는 파일 = 읽는 파일
         self.assertEqual(os.path.realpath(defs_build.SEED), SEED)
+        self.assertEqual(os.path.realpath(defs_build.LV_DICT), LV_DICT)
 
     @needs_seed
     def test_capabilities_follow_appendix_a(self):
@@ -287,9 +381,198 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_fcm_kind_is_other_when_built(self):   # 생성기가 만든 FCM 줄도 같다(손으로 고친 정의 파일이 아님)
-        self.skip_if_seed_changed()
+        self.skip_if_sources_changed()
         t = next(x for x in defs_build.build()['techs'] if x['name'] == 'FCM')
         self.assertEqual((t['kind'], t['categories'], t['detectable']), ('other', ['F'], False))
+
+    # A4: 이름 표·별칭·코드 탐지·잴 수 있는지
+
+    def test_must_table(self):
+        self.assertEqual({n: (t['kind'], t['categories'], t['detectable']) for n, t in self.d.techs.items() if n in MUST},
+                         MUST)
+        self.assertTrue(self.d.techs['JUnit']['qsh'])
+
+    def test_qsh_techs(self):   # Q·S·H 기술은 팀의 Jest·Storybook과 A4의 시험·품질 도구 13개뿐이고, 모두 categories가 없다
+        qsh = {n for n, t in self.d.techs.items() if t['qsh']}
+        self.assertEqual(qsh, QSH_NAMES)
+        self.assertEqual(sorted(n for n in qsh if self.d.techs[n]['categories']), [])
+
+    def test_deploy_target_names(self):   # 배포 대상 이름은 모두 O 기술이고 잴 수 있다(줄이 그 이름의 O 근거만 씀)
+        for n in DEPLOY_NAMES:
+            self.assertEqual(self.d.canonical(n), n, n)
+            self.assertIn('O', self.d.techs[n]['categories'], n)
+            self.assertTrue(self.d.techs[n]['detectable'], n)
+
+    def test_o_detect_does_not_leak_into_other_categories(self):   # S3·Firebase의 detect에는 배포 파일·명령이 없다
+        for n in ('S3', 'Firebase'):
+            self.assertEqual((self.d.techs[n]['detect']['files'], self.d.techs[n]['detect']['configs']), ([], []), n)
+        self.assertTrue({'npm:firebase', 'pub:firebase_core'} <= set(self.d.techs['Firebase']['detect']['deps']))
+        self.assertIn('java:com.google.firebase', self.d.techs['Firebase']['detect']['imports'])
+        self.assertNotIn('O', self.d.techs['Firebase']['categories'])                     # R30: 'Firebase' 줄에는 O 축이 없다
+        h = self.d.techs['Firebase Hosting']['detect']                                      # 배포 글은 O만 가진 이름에
+        self.assertEqual((h['deps'], h['imports'], h['files'], h['configs']),
+                         ([], [], ['**/firebase.json', 'firebase.json'], ['firebase deploy']))
+
+    def test_vector_db_detect(self):
+        want = {'Chroma': 'py:chromadb', 'Qdrant': 'py:qdrant_client', 'Milvus': 'py:pymilvus', 'Pinecone': 'py:pinecone',
+                'Weaviate': 'py:weaviate', 'pgvector': 'py:pgvector'}
+        for n, imp in want.items():
+            self.assertIn(imp, self.d.techs[n]['detect']['imports'], n)
+
+    def test_lvdict_names_all_mapped(self):
+        mod = defs_build.load_lv_dict()
+        names = defs_build.lv_dict_names(mod)
+        self.assertEqual(len(names), 241)
+        self.assertEqual(set(defs_build.LVDICT_NAME_MAP), names)
+        for v in defs_build.LVDICT_NAME_MAP.values():
+            self.assertTrue(v is None or v in self.d.techs, v)
+
+    def test_lvdict_spec_names(self):
+        m = defs_build.LVDICT_NAME_MAP
+        self.assertEqual([m['OpenAI API'], m['Anthropic API'], m['AWS SQS'], m['SQL Server'], m['TanStack Query']],
+                         ['OpenAI', 'Anthropic', 'SQS', 'MS-SQL', 'Tanstack Query'])
+        for k in ('AWS SDK', 'Azure', 'Google Cloud', '벡터 DB', '상태 관리', 'Lombok'):
+            self.assertIsNone(m[k], k)
+
+    def test_lvdict_name_rules(self):   # 241개 전부: 바꾸는 이름은 계획 표대로, 나머지는 같은 이름의 기술이 있으면 그 기술, 없으면 None
+        # Azure는 같은 이름의 기술이 있어도 None이다(부록 A 23번: 클라우드 이름은 배포 근거로만 붙이고 SDK로는 세지 않는다)
+        self.assertTrue(set(LVDICT_RENAMED) <= set(defs_build.LVDICT_NAME_MAP))
+        for k, v in defs_build.LVDICT_NAME_MAP.items():
+            same = k if k in self.d.techs and k != 'Azure' else None
+            self.assertEqual(v, LVDICT_RENAMED.get(k, same), k)
+
+    def test_lv_dict_loads_from_path(self):   # 파일 경로에서 불러오고(sys.modules에 넣지 않음), 다섯 표의 None이 아닌 이름만 모은다
+        path = os.path.join(self.tmpdir(), 'lv_dict.py')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write("JAVA = [('a.b', 'Ja', None), ('a.c', None, None)]\n"
+                    "PY = {'p': ('Py', 'ai'), 'q': (None, 'http')}\n"
+                    "NPM = {'n': ('Np', None), 'm': ('Ja', None)}\n"
+                    "NPM_EXACT = {'@x/y': ('Ex', 'queue')}\n"
+                    "NPM_SCOPE = [('@s/', 'Sc', None), ('@t/', None, None)]\n")
+        mod = defs_build.load_lv_dict(path)
+        self.assertEqual(defs_build.lv_dict_names(mod), {'Ja', 'Py', 'Np', 'Ex', 'Sc'})
+        self.assertFalse(any(m is mod for m in sys.modules.values()))   # 앞 시험이 넣은 이름이 있어도 이 모듈은 없어야 한다
+
+    def test_detect_from_lv_dict_and_extra(self):
+        t = self.d.techs
+        self.assertTrue({'java:org.springframework.kafka', 'java:org.apache.kafka'} <= set(t['Kafka']['detect']['imports']))
+        self.assertTrue({'npm:react', 'npm:react-dom'} <= set(t['React']['detect']['deps']))
+        self.assertIn('py:langchain', t['LangChain']['detect']['imports'])
+        self.assertIn('npm:@supabase/', t['Supabase']['detect']['deps'])
+        self.assertTrue({'js:react-native', 'js:react-native-*'} <= set(t['React Native']['detect']['imports']))
+        self.assertTrue({'Dockerfile', '**/Dockerfile'} <= set(t['Docker']['detect']['files']))
+        self.assertEqual(t['GitHub Actions']['detect']['files'], ['.github/workflows/*.yaml', '.github/workflows/*.yml'])
+        self.assertIn('jdbc:mysql:', t['MySQL']['detect']['configs'])
+        self.assertEqual(t['AWS']['detect']['imports'], [])
+        self.assertIn('pub:flutter', t['Flutter']['detect']['deps'])
+        self.assertIn('pub:supabase_flutter', t['Supabase']['detect']['imports'])
+
+    def test_detect_ports_every_lv_dict_table(self):   # JAVA·PY·NPM·NPM_EXACT·NPM_SCOPE를 바꾼 이름으로 옮기고, None은 옮기지 않는다
+        t = self.d.techs
+        self.assertEqual(t['SQS']['detect'], {     # 'AWS SQS' → SQS: JAVA 셋, NPM 둘, NPM_EXACT 하나
+            'deps': ['npm:@aws-sdk/client-sqs', 'npm:sqs-consumer', 'npm:sqs-producer'],
+            'imports': ['java:com.amazonaws.services.sqs', 'java:io.awspring.cloud.sqs',
+                        'java:software.amazon.awssdk.services.sqs', 'js:@aws-sdk/client-sqs', 'js:sqs-consumer',
+                        'js:sqs-producer'],
+            'files': [], 'configs': []})
+        self.assertEqual(t['PortOne']['detect'], {     # 'Iamport'(JAVA)·'아임포트'(PY·NPM)·'포트원'(PY·NPM_SCOPE) → PortOne
+            'deps': ['npm:@portone/', 'npm:iamport'],
+            'imports': ['java:com.siot.IamportRestClient', 'js:@portone/', 'js:iamport', 'py:iamport', 'py:portone'],
+            'files': [], 'configs': []})
+        self.assertEqual(t['Tibero']['detect'], {'deps': [], 'imports': [], 'files': [], 'configs': ['jdbc:tibero:']})
+        ported = {e for x in t.values() for key in ('deps', 'imports') for e in x['detect'][key]}
+        for gone in ('java:software.amazon.awssdk', 'npm:@aws-sdk/', 'py:boto3', 'js:@azure/', 'java:com.azure',
+                     'py:google.cloud', 'npm:zustand', 'java:lombok', 'py:requests', 'npm:axios'):
+            self.assertNotIn(gone, ported, gone)   # AWS SDK·Azure·Google Cloud·상태 관리·유틸·HTTP 도구(None)는 옮기지 않는다
+
+    def test_aliases(self):   # (글, 정규 이름) 표 전부 self.d.canonical(글) == 이름
+        for text, name in ALIASES:
+            self.assertEqual(self.d.canonical(text), name, text)
+
+    def test_extra_tables_written(self):   # A4 표의 기술·별칭이 정의 파일에 빠짐없이 쓰였다(조용히 빠진 줄이 없음)
+        for kind, categories, qsh, entries in defs_build.EXTRA_TECHS:
+            for name, *aliases in entries:
+                t = self.d.techs[name]
+                self.assertEqual((t['kind'], set(t['categories']), t['qsh']), (kind, set(categories), qsh), name)
+                for a in aliases:
+                    self.assertEqual(self.d.canonical(a), name, a)
+        for name, aliases in defs_build.EXTRA_ALIASES.items():
+            for a in aliases:
+                self.assertEqual(self.d.canonical(a), name, a)
+
+    def test_false_positive_fixes(self):
+        for w in ('노드', '뷰', '깃', '네스트', 'Reactive'):
+            self.assertIsNone(self.d.canonical(w), w)
+        for w in MODEL_NAMES:        # keys.py의 gpt → OpenAI, chatgpt·claude → AI 도구 대응은 옮기지 않았다
+            self.assertIsNone(self.d.canonical(w), w)
+        self.assertIn('Cursor', self.d.techs['Cursor']['caseSensitive'])
+        self.assertIn('Lambda', self.d.techs['Lambda']['noScan'])
+        self.assertIn('Render', self.d.techs['Render']['noScan'])
+        self.assertEqual({n: t['noScan'] for n, t in self.d.techs.items() if t['noScan']},
+                         {'Boundary': ['Boundary'], 'Lambda': ['Lambda'], 'Render': ['Render'], 'YouTube API': ['YouTube']})
+        self.assertEqual({n: t['caseSensitive'] for n, t in self.d.techs.items() if t['caseSensitive']}, {'Cursor': ['Cursor']})
+        # noScan 글은 찾기(canonical)에는 쓰고 줄 글 훑기(phrases)에는 쓰지 않는다. Cursor는 대소문자를 가려 훑는다
+        scan = {(w, cs) for w, cs, effect in self.d.phrases() if effect[0] == 'name'}
+        words = {w for w, _ in scan}
+        for w, owner in (('Lambda', 'Lambda'), ('YouTube', 'YouTube API'), ('Boundary', 'Boundary'), ('Render', 'Render')):
+            self.assertEqual(self.d.canonical(w), owner, w)
+            self.assertNotIn(w, words, w)
+        self.assertTrue({'AWS Lambda', 'YouTube API', 'Render.com'} <= words)
+        self.assertIn(('Cursor', True), scan)
+
+    @needs_seed
+    def test_seed_exclude_words_are_not_names(self):   # 팀 뺄 낱말 61개(모델 이름·기술 아님·일반 낱말)는 어느 이름·별칭도 아니다
+        self.skip_if_seed_changed()
+        for kind, w in self.seed['exclude_words']:
+            self.assertIsNone(self.d.canonical(w), w)
+
+    def test_undetectable_have_categories(self):   # Review Focus 2(정의 쪽): 잴 수 없는 이름은 categories가 있고 detectable False
+        for n in defs_build.UNDETECTABLE:
+            self.assertTrue(self.d.techs[n]['categories'], n)
+            self.assertFalse(self.d.techs[n]['detectable'], n)
+        for n in UNDETECTABLE_NAMES:   # 계획 A4의 목록 전부
+            self.assertEqual((bool(self.d.techs[n]['categories']), self.d.techs[n]['detectable']), (True, False), n)
+
+    def test_languages(self):   # score.ts의 24개 언어와 같고, 언어는 모두 잴 수 있다
+        self.assertEqual(set(self.d.languages()), LANGUAGES)
+        self.assertTrue(all(self.d.techs[n]['detectable'] for n in self.d.languages()))
+
+    def test_ai_tools_never_detectable(self):   # kind ai_tool은 모두 categories ['A'], detectable False(줄 규칙 7로 잰다)
+        tools = {n: (t['categories'], t['detectable']) for n, t in self.d.techs.items() if t['kind'] == 'ai_tool'}
+        self.assertEqual(tools, dict.fromkeys(AI_TOOLS, (['A'], False)))
+
+    def test_detectable_rule(self):   # 넷을 모두 만족할 때만 참: categories 있음·ai_tool 아님·(언어이거나 detect 한 줄 이상)·「모름」 아님
+        for n, t in self.d.techs.items():
+            want = (bool(t['categories']) and t['kind'] != 'ai_tool'
+                    and (t['kind'] == 'language' or any(t['detect'].values())) and n not in UNDETECTABLE_NAMES)
+            self.assertEqual(t['detectable'], want, n)
+        # 규칙마다 하나씩: 1 JUnit(detect 있음·categories 없음) · 3 YouTube API(detect 없음) · 3 Dart(언어, detect 없음) ·
+        # 4 Flask(lv_dict에서 옮긴 detect가 있지만 「모름」)
+        self.assertEqual([any(self.d.techs[n]['detect'].values()) for n in ('JUnit', 'YouTube API', 'Dart', 'Flask')],
+                         [True, False, False, True])
+
+    @needs_seed
+    def test_detectable_rule_when_built(self):   # 생성기가 규칙으로 정한다(목록을 손으로 적은 것이 아님)
+        self.skip_if_sources_changed()
+
+        def detectable(patch, *names):
+            with patch:
+                techs = {t['name']: t for t in defs_build.build()['techs']}
+            return [techs[n]['detectable'] for n in names]
+
+        no_tibero = {k: v for k, v in defs_build.DETECT_EXTRA.items() if k != 'Tibero'}
+        self.assertEqual(detectable(mock.patch.dict(defs_build.DETECT_EXTRA, no_tibero, clear=True), 'Tibero', 'MySQL'),
+                         [False, True])                                                   # detect 줄이 없으면 거짓
+        self.assertEqual(detectable(mock.patch.object(defs_build, 'UNDETECTABLE', defs_build.UNDETECTABLE | {'Tibero'}),
+                                    'Tibero'), [False])                                   # 「모름」이면 거짓
+        rows = {'Cursor': {'files': ['.cursorrules']}, 'YouTube API': {'deps': ['npm:googleapis']}}
+        self.assertEqual(detectable(mock.patch.dict(defs_build.DETECT_EXTRA, rows), 'Cursor', 'YouTube API'),
+                         [False, True])                                                   # ai_tool은 detect가 있어도 거짓
+
+    @needs_seed
+    def test_build_is_deterministic(self):   # 두 번 만들어도 같다(만들기가 표를 고치지 않는다). 다른 해시 시드는 격리 실행 시험이 본다
+        self.skip_if_sources_changed()
+        self.assertEqual(defs_build.dump(defs_build.build()), defs_build.dump(defs_build.build()))
 
     # 능력 말
 
@@ -307,7 +590,7 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_capability_word_rules(self):   # 멈춤 말·1자 글·앞선 표의 말(검사 13과 같은 키)은 빠지고, 앞 능력이 이긴다
-        self.skip_if_seed_changed()
+        self.skip_if_sources_changed()
         self.assertEqual(defs_build.CAP_WORD_STOP,
                          {w for kind, w in self.seed['exclude_words'] if kind == '일반 낱말'} | {'API', '프론트엔드', '모바일', '기타'})
         head = "('데이터 플랫폼', '데이터', ARRAY["
@@ -356,7 +639,7 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_build_refuses_tables_that_do_not_fit(self):   # 표의 틀린 이름은 조용히 무시되지 않고 멈춘다
-        self.skip_if_seed_changed()
+        self.skip_if_sources_changed()
         text = read(SEED)
         last_cap = "            ('기타', NULL, '{}'::text[], true);"
         drop_cap = "            ('가상화', '인프라', ARRAY['Virtualization']::text[], true),\n"
@@ -379,6 +662,27 @@ class DefsBuildTest(unittest.TestCase):
                    ('웹·WAS서버', mock.patch.dict(defs_build.TECH_KIND_BY_CAP, {'웹·WAS서버': 'was'})),
                    ('CODES', mock.patch.dict(defs_build.CATEGORY_OVERRIDES, {'S3': ['O', 'Q']})),
                    ('말 겹침', mock.patch.dict(defs_build.KINDS, {'other': ((), ('Kafka',))}))]   # 만든 정의가 검사를 지나지 못함
+        # A4 표: 정의에 없는 기술 이름, lv_dict와 맞지 않는 이름 대응, 팀 기술·A4 기술과 겹치는 더한 기술
+        lv_copy = os.path.join(self.tmpdir(), 'lv_dict.py')
+        with open(lv_copy, 'w', encoding='utf-8') as f:
+            f.write(read(LV_DICT) + "\nNPM['brand-new-lib'] = ('BrandNewTool', None)\n")     # lv_dict에 새 도구 이름
+        no_lombok = {k: v for k, v in defs_build.LVDICT_NAME_MAP.items() if k != 'Lombok'}
+        extra = defs_build.EXTRA_TECHS
+        patches += [
+            ('Sprng', mock.patch.dict(defs_build.EXTRA_ALIASES, {'Sprng': ('스프렝',)})),
+            ('Lamda', mock.patch.dict(defs_build.NO_SCAN, {'Lamda': ['Lamda']})),
+            ('Cursr', mock.patch.dict(defs_build.CASE_SENSITIVE, {'Cursr': ['Cursr']})),
+            ('Tibro', mock.patch.dict(defs_build.DETECT_EXTRA, {'Tibro': {'configs': ['jdbc:tibero:']}})),
+            ("'config'", mock.patch.dict(defs_build.DETECT_EXTRA, {'Tibero': {'config': ['jdbc:tibero:']}})),  # 칸 이름이 틀림
+            ('Jenkin', mock.patch.object(defs_build, 'UNDETECTABLE', defs_build.UNDETECTABLE | {'Jenkin'})),
+            ('Lombok', mock.patch.dict(defs_build.LVDICT_NAME_MAP, no_lombok, clear=True)),   # lv_dict 이름이 표에 없음
+            ('Old Tool', mock.patch.dict(defs_build.LVDICT_NAME_MAP, {'Old Tool': None})),   # lv_dict에 없는 이름
+            ('Lombk', mock.patch.dict(defs_build.LVDICT_NAME_MAP, {'Lombok': 'Lombk'})),     # 대응한 이름이 정의에 없음
+            ('BrandNewTool', mock.patch.object(defs_build, 'LV_DICT', lv_copy)),
+            ('Kafka', mock.patch.object(defs_build, 'EXTRA_TECHS', extra + (('mq', ('E',), False, (('Kafka',),)),))),
+            ('Dart', mock.patch.object(defs_build, 'EXTRA_TECHS', extra + (('language', ('L',), False, (('Dart',),)),))),
+            ("'framework'", mock.patch.object(defs_build, 'EXTRA_TECHS',
+                                              extra + (('framework', ('B',), False, (('Nuxt',),)),)))]   # 없는 종류
         for word, patch in patches:
             with self.subTest(word=word):
                 with patch, self.assertRaisesRegex(ValueError, word):
@@ -386,7 +690,7 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_categories_written_in_codes_order(self):   # 표에 적은 차례와 관계없이 CODES 차례로 쓴다
-        self.skip_if_seed_changed()
+        self.skip_if_sources_changed()
         with mock.patch.dict(defs_build.CATEGORY_OVERRIDES, {'S3': ['B', 'O']}), \
                 mock.patch.dict(defs_build.KINDS, {'mq': (('E', 'B'), defs_build.KINDS['mq'][1])}):
             data = defs_build.build()
@@ -394,28 +698,29 @@ class DefsBuildTest(unittest.TestCase):
         self.assertEqual(next(k['categories'] for k in data['kinds'] if k['name'] == 'mq'), ['B', 'E'])
 
     @needs_seed
-    def test_build_records_seed_hash(self):   # source.seedSha256 = 팀 사전 파일 바이트의 sha256. 정의 파일에 적힌 값과 따로 잰다
+    def test_build_records_source_hashes(self):   # source = 팀 사전·lv_dict 파일 바이트의 sha256. 정의 파일에 적힌 값과 따로 잰다
         try:
             from_file, from_text = defs_build.build(), defs_build.build(read(SEED))
         except ValueError:
-            if self.fresh:
+            if self.fresh and self.fresh_lv:
                 raise
-            self.skipTest(STALE)        # 바뀐 팀 사전에 생성기가 아직 맞지 않음
-        self.assertEqual((from_file['source']['seedSha256'], from_text['source']['seedSha256']), (file_sha256(SEED),) * 2)
+            self.skipTest(STALE)        # 바뀐 팀 사전·lv_dict에 생성기가 아직 맞지 않음
+        want = {'seedSha256': file_sha256(SEED), 'lvDictSha256': file_sha256(LV_DICT)}
+        self.assertEqual((from_file['source'], from_text['source']), (want, want))
 
     def test_dump_format(self):
         self.assertEqual(defs_build.dump({'a': ['가', 1]}), '{\n "a": [\n  "가",\n  1\n ]\n}\n')
 
     @needs_seed
-    def test_committed_file_matches_build(self):   # dump(build()) == OUT 파일 글
-        self.skip_if_seed_changed()
+    def test_committed_file_matches_build(self):   # source의 두 해시가 지금 파일과 같을 때만 dump(build()) == OUT 파일 글
+        self.skip_if_sources_changed()
         text = read(defs_build.OUT)
         self.assertEqual(defs_build.dump(defs_build.build()), text)
         self.assertEqual(defs_build.dump(defs_build.build(read(SEED))), text)   # 글로 받아도 같은 결과(같은 해시)
 
     @needs_seed
     def test_check_cli(self):   # main(['--check']) == 0, 한 글자 바꾼 임시 사본으로 main(['--check', '--out', tmp]) == 1
-        self.skip_if_seed_changed()
+        self.skip_if_sources_changed()
         tmp = self.tmpdir()
         copy = os.path.join(tmp, 'techs.json')
         text = read(defs_build.OUT)
@@ -436,7 +741,7 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_check_runs_as_isolated_script(self):   # 안내 글의 명령(python3 -I …)이 그대로 돈다. -I는 스크립트 폴더를 sys.path에 넣지 않는다
-        self.skip_if_seed_changed()
+        self.skip_if_sources_changed()
         r = subprocess.run([sys.executable, '-I', 'lv-stat/service/defs_build.py', '--check'], cwd=REPO,
                            capture_output=True, encoding='utf-8', errors='replace', timeout=120)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, 'OK\n', ''))

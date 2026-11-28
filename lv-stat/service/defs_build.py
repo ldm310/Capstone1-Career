@@ -3,17 +3,20 @@
 - 이 파일이 정의의 원본이다. defs/techs.json은 이 생성기가 쓴다. 손으로 고치지 않는다.
 - 이 파일의 표를 고치면 DICT_VERSION을 올리고 다시 만든다: python3 -I lv-stat/service/defs_build.py
   (--check는 정의 파일이 만든 결과와 같은지만 본다. --out PATH는 다른 경로에 쓰거나 그 경로를 본다.)
-- 재료(읽기만): 팀 사전 job-skill/db/seed_dictionary.sql(능력·기술·상위 기술·기술-능력 연결·뺄 낱말). 팀이 사전을 DB에서
-  다시 내려받으면 다시 만들고 DICT_VERSION을 올린다. source.seedSha256은 만든 때의 팀 사전 파일 해시다.
+- 재료(읽기만). 둘 중 하나가 바뀌면 다시 만들고 DICT_VERSION을 올린다. source에는 만든 때의 두 파일 해시를 적는다.
+  - 팀 사전 job-skill/db/seed_dictionary.sql(능력·기술·상위 기술·기술-능력 연결·뺄 낱말): source.seedSha256
+  - 옛 내 줄 뽑기의 라이브러리 사전 lv-stat/pipeline/lv_dict.py(JAVA·PY·NPM·NPM_EXACT·NPM_SCOPE → detect): source.lvDictSha256
 - 카테고리는 설계 부록 A(팀 능력 → 우리 카테고리, 좁게)와 3장의 엇갈리는 기술 표를 따른다.
+- 팀 사전에 없는 기술·더한 별칭·코드 탐지(detect)·잴 수 있는지(detectable)는 A4 표(EXTRA_TECHS 아래)가 정한다.
 - 표가 앞서는 차례: 기술 > 종류 > 갈래 > 뺄 말 > 능력. 능력 말은 앞선 표에 이미 있는 말을 뺀다. 같은 말인지는 defs.py
   검사 13과 같은 키로 본다(norm에서 빈칸을 모두 지운 글. 대소문자를 가리는 짧은 말끼리는 글 그대로 비교).
 - 목록은 (casefold, 글) 차례로 쓰고 겹치는 글은 뺀다. 예외: 능력 줄은 팀 차례, 갈래 줄은 BRANCHES 차례, 카테고리는 CODES 차례.
-- 표의 이름이 팀 사전과 맞지 않거나(틀린 이름은 조용히 무시되므로), 만든 정의가 defs.validate를 지나지 못하면 ValueError로
-  멈추고 아무것도 쓰지 않는다.
+- 표의 이름이 팀 사전·lv_dict·정의와 맞지 않거나(틀린 이름은 조용히 무시되므로), 만든 정의가 defs.validate를 지나지
+  못하면 ValueError로 멈추고 아무것도 쓰지 않는다.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -25,7 +28,7 @@ DICT_VERSION = '2026-11-28.1'
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.realpath(os.path.join(HERE, '..', '..'))
 SEED = os.path.join(REPO, 'job-skill', 'db', 'seed_dictionary.sql')
-LV_DICT = os.path.join(REPO, 'lv-stat', 'pipeline', 'lv_dict.py')       # A4가 읽는다
+LV_DICT = os.path.join(REPO, 'lv-stat', 'pipeline', 'lv_dict.py')
 OUT = os.path.join(HERE, 'defs', 'techs.json')
 REBUILD = 'python3 -I lv-stat/service/defs_build.py'
 
@@ -279,10 +282,277 @@ KIND_OVERRIDES = {
     # 부록 A 12번: FCM(푸시 SDK) 줄은 F 「모름」(s2에 푸시 SDK 규칙이 없음). 주 능력(모바일 앱)대로 mobile_framework면
     # '예시' 줄이 회원의 그 종류 값(Flutter·React Native)을 빌린다(C4 규칙 2).
     'FCM': 'other',
+    # 부록 A 47번: Webhook은 실시간 통신이 아니라 API 변수로 잰다(실시간 처리 종류에 넣지 않음).
+    'Webhook': 'api',
 }
 
 QSH_TECHS = frozenset({'Jest', 'Storybook'})        # Q·S·H 기술(줄에 이 이름만 있으면 뺀다)
 DROP_ALIASES = frozenset({'노드'})                  # 팀 별칭이지만 '쿠버네티스 노드' 같은 줄의 오탐이라 뺀다(Node.js)
+
+# ---- A4: 팀 사전에 없는 기술·더한 별칭·찾기만 하는 글·lv_dict 이름 대응·코드 탐지·잴 수 있는 이름 ----
+
+# 팀 사전에 없는 기술: (종류, 카테고리, Q·S·H, ((이름, 별칭…), …)). 이름·별칭은 「Claude 임시값」(계획 A4 표)
+EXTRA_TECHS = (
+    ('language', ('L',), False, (     # score.ts의 24개 언어와 맞춘다(팀 13개 + 11개)
+        ('Dart', '다트'), ('Ruby', '루비'), ('Scala', '스칼라'), ('Objective-C',),
+        ('Shell', 'Bash', 'Shell Script', '쉘', '셸', '쉘 스크립트', '셸 스크립트'),
+        ('PowerShell', 'Power Shell', '파워쉘', '파워셸'), ('R',), ('Lua',), ('Groovy',), ('Cuda',), ('F#',))),
+    ('orm', ('D',), False, (
+        ('Prisma',), ('TypeORM',), ('Sequelize',), ('Drizzle', 'Drizzle ORM'), ('jOOQ',), ('Exposed',), ('SQLModel',),
+        ('Peewee',), ('Tortoise ORM',))),
+    ('backend_framework', ('B',), False, (
+        ('Spring Batch', '스프링 배치'), ('Spring Cloud', '스프링 클라우드'), ('Koa', 'Koa.js'), ('Fastify',), ('Hono',),
+        ('Ktor',), ('Servlet', 'JSP', '서블릿', 'Servlet/JSP'))),
+    ('auth', ('B',), False, (('JWT', 'JSON Web Token'), ('Keycloak',))),
+    ('api', ('B',), False, (('Swagger', 'OpenAPI', 'Swagger/OpenAPI', 'SpringDoc'),)),
+    ('mq', ('B',), False, (('Celery',), ('BullMQ',), ('ActiveMQ',), ('RocketMQ',))),
+    ('data_tool', ('E',), False, (('dbt',), ('Flink', 'Apache Flink'))),
+    ('frontend_framework', ('F',), False, (('Svelte', 'SvelteKit'),)),
+    ('markup', ('F',), False, (('Tailwind CSS', 'Tailwind', 'TailwindCSS'),)),
+    ('mobile_framework', ('F',), False, (('Expo',),)),
+    ('llm_api', ('A',), False, (      # 정규 이름은 OpenAI다(OpenAI API는 별칭)
+        ('OpenAI', 'OpenAI API', '오픈AI'), ('Anthropic', 'Anthropic API', 'Claude API'), ('Gemini API',), ('Ollama',))),
+    ('ml_framework', ('A',), False, (
+        ('Hugging Face Transformers', 'Transformers', 'Hugging Face', 'HuggingFace', '허깅페이스'),
+        ('scikit-learn', 'sklearn', '사이킷런'), ('XGBoost',), ('YOLO',))),
+    ('llm_framework', ('A',), False, (('Spring AI',), ('LangChain4j',), ('MCP', 'MCP SDK', 'Model Context Protocol'))),
+    ('vector_db', ('A',), False, (('pgvector',),)),
+    ('ai_tool', ('A',), False, (('GitHub Copilot', 'Copilot', '코파일럿'), ('Claude Code', '클로드 코드'), ('Windsurf',))),
+    ('iac', ('O',), False, (('Pulumi',), ('AWS CDK', 'CDK'))),      # AWS CDK는 B5가 `cdk deploy`에서 내는 대상 이름(R38)
+    ('ci', ('O',), False, (('GitLab CI', 'GitLab CI/CD'),)),
+    # 아래 O 이름은 B5가 배포 근거에서 내는 대상 이름이다(Firebase Hosting은 paas.firebase, R30). 정의에 없으면 그 근거는
+    # 작업자에서 unmapped로 버려지고, 그 이름이 적힌 줄은 O 전체 LV를 받는다(설계 2장 '실패로 볼 것'). 그래서 O 기술로 둔다.
+    ('serverless', ('O',), False, (
+        ('Heroku', '헤로쿠'), ('Netlify',), ('Render', 'Render.com'), ('Railway',), ('Fly.io',), ('Koyeb',), ('Dokku',),
+        ('CapRover',), ('Elastic Beanstalk', 'AWS Elastic Beanstalk', 'Beanstalk'), ('Amplify', 'AWS Amplify'),
+        ('App Runner', 'AWS App Runner', 'AppRunner'), ('Firebase Hosting', 'Firebase 호스팅', '파이어베이스 호스팅'))),
+    ('cloud', ('O',), False, (('DigitalOcean', 'Digital Ocean', '디지털오션'),)),
+    ('container', ('O',), False, (('Helm',),)),
+    ('external_api', ('B',), False, (
+        ('Toss Payments', '토스페이먼츠', '토스 페이먼츠'), ('PortOne', '포트원', '아임포트', 'Iamport'), ('Stripe',))),
+    ('other', (), False, (('Jira', '지라'), ('Confluence', '컨플루언스'), ('OpenCV',))),
+    ('other', (), True, (             # 시험·품질 도구: Q·S·H 기술(줄에 이 이름만 있으면 뺀다)
+        ('JUnit',), ('pytest',), ('Mockito',), ('Cypress',), ('Playwright',), ('Selenium',), ('Vitest',), ('k6',),
+        ('nGrinder',), ('JMeter',), ('Locust',), ('Gatling',), ('SonarQube',))),
+)
+
+# 팀 기술에 더하는 별칭(keys.py의 한글·영문 표기 포함). 「Claude 임시값」(계획 A4 표)
+# 오탐 고침: '노드'는 DROP_ALIASES로 빼고, '뷰'·'깃'·'네스트'는 별칭으로 두지 않는다. 팀 'LLM 모델' 낱말(gpt·claude 등)은
+# 어느 기술의 이름·별칭도 아니다(keys.py의 gpt → OpenAI, chatgpt·claude → AI 도구 대응은 옮기지 않는다).
+EXTRA_ALIASES = {
+    'Spring': ('스프링', 'Spring MVC'), 'Spring Boot': ('Spring-Boot',), 'Java': ('자바',),
+    'JavaScript': ('자바스크립트', '자바 스크립트', 'Java Script'), 'TypeScript': ('타입스크립트',), 'Kotlin': ('코틀린',),
+    'Python': ('파이썬',), 'Node.js': ('노드JS', '노드 JS'), 'NestJS': ('네스트JS', 'Nest.js'), 'Django': ('장고',),
+    'React': ('리액트', 'React.js', 'ReactJS'), 'React Native': ('리액트 네이티브',), 'Vue': ('뷰JS',),
+    'MyBatis': ('마이바티스',), 'Spring Security': ('스프링 시큐리티',),
+    'PostgreSQL': ('포스트그레스', '포스트그레SQL', 'Postgres'), 'Oracle': ('오라클', 'Oracle DB'),
+    'MongoDB': ('몽고DB', '몽고 DB'), 'Redis': ('레디스',), 'Elasticsearch': ('엘라스틱서치', '엘라스틱 서치', 'OpenSearch', 'ELK'),
+    'Kafka': ('카프카', 'Apache Kafka'), 'Docker': ('도커',), 'Kubernetes': ('쿠버네티스', 'k8s'), 'Jenkins': ('젠킨스',),
+    'Terraform': ('테라폼',), 'AWS': ('Amazon Web Services', '아마존 웹 서비스'),
+    'GCP': ('Google Cloud', 'Google Cloud Platform', '구글 클라우드'), 'Azure': ('애저', 'Microsoft Azure'),
+    'Linux': ('리눅스',), 'GitHub': ('깃허브',), 'WebSocket': ('웹 소켓', 'Socket.IO'), 'Prometheus': ('프로메테우스',),
+    'Grafana': ('그라파나',), 'LangChain': ('랭체인',), 'PyTorch': ('파이토치',), 'TensorFlow': ('텐서플로',),
+    'C#': ('.NET', '닷넷'), 'Flutter': ('플러터',), 'Firebase': ('파이어베이스',), 'Apache Airflow': ('Airflow', '에어플로우'),
+    'Spark': ('Apache Spark',), 'Iceberg': ('Apache Iceberg',), 'Hadoop': ('Apache Hadoop',),
+    'Tanstack Query': ('TanStack Query', 'React Query'), 'Lambda': ('AWS Lambda',),
+    'Chroma': ('ChromaDB',),          # 팀 별칭과 같다
+}
+
+# 찾기(Defs.canonical)에만 쓰고 줄 글 훑기(phrases)에는 쓰지 않는 글. Render는 'React render 최적화' 같은 줄의 오탐을 막는다
+# (줄 글에서는 Render.com으로 찾는다).
+NO_SCAN = {'Lambda': ['Lambda'], 'YouTube API': ['YouTube'], 'Boundary': ['Boundary'], 'Render': ['Render']}
+# 대소문자를 가려 훑는 글(2자 이하이고 ASCII 글자가 있는 글은 적지 않아도 가린다). 소문자 cursor(커서 기반 페이지네이션 같은
+# 일반 낱말)는 Cursor로 세지 않는다.
+CASE_SENSITIVE = {'Cursor': ['Cursor']}
+
+# lv_dict 도구 이름 241개 → 정의의 정규 이름(None이면 옮기지 않는다). 손으로 적는다(계획 A4).
+# - 같은 이름의 기술이 있으면 그 기술이다. 예외: Azure는 None이다(부록 A 23번: 클라우드 이름은 배포 근거로만 붙인다.
+#   SDK를 써서는 세지 않는다).
+# - 벡터 DB는 여러 기술을 묶은 이름이라 None이다(DETECT_EXTRA가 기술마다 준다). 상태 관리·입력 검증과 정의에 없는 도구
+#   (유틸·캐시·스케줄러·HTTP 도구 등)도 None이다.
+LVDICT_NAME_MAP = {
+    # 같은 이름의 기술(팀 사전·EXTRA_TECHS)
+    'ActiveMQ': 'ActiveMQ', 'Angular': 'Angular', 'AWS CDK': 'AWS CDK', 'BullMQ': 'BullMQ', 'Celery': 'Celery',
+    'Cypress': 'Cypress', 'Datadog': 'Datadog', 'Django': 'Django', 'Drizzle': 'Drizzle', 'Elasticsearch': 'Elasticsearch',
+    'Expo': 'Expo', 'Exposed': 'Exposed', 'Express': 'Express', 'FastAPI': 'FastAPI', 'Fastify': 'Fastify',
+    'Firebase': 'Firebase', 'Flask': 'Flask', 'Flink': 'Flink', 'Gatling': 'Gatling', 'Gemini API': 'Gemini API',
+    'GraphQL': 'GraphQL', 'gRPC': 'gRPC', 'Hono': 'Hono', 'Jest': 'Jest', 'jOOQ': 'jOOQ', 'JPA': 'JPA', 'JUnit': 'JUnit',
+    'JWT': 'JWT', 'k6': 'k6', 'Kafka': 'Kafka', 'Keycloak': 'Keycloak', 'Koa': 'Koa', 'Ktor': 'Ktor', 'LangChain': 'LangChain',
+    'LangChain4j': 'LangChain4j', 'LangGraph': 'LangGraph', 'LlamaIndex': 'LlamaIndex', 'Locust': 'Locust',
+    'Mockito': 'Mockito', 'MongoDB': 'MongoDB', 'MyBatis': 'MyBatis', 'MySQL': 'MySQL', 'NATS': 'NATS', 'NestJS': 'NestJS',
+    'Next.js': 'Next.js', 'nGrinder': 'nGrinder', 'Ollama': 'Ollama', 'OpenCV': 'OpenCV', 'OpenTelemetry': 'OpenTelemetry',
+    'Pandas': 'Pandas', 'Peewee': 'Peewee', 'pgvector': 'pgvector', 'Playwright': 'Playwright', 'PostgreSQL': 'PostgreSQL',
+    'Prisma': 'Prisma', 'Prometheus': 'Prometheus', 'Pulumi': 'Pulumi', 'pytest': 'pytest', 'PyTorch': 'PyTorch',
+    'QueryDSL': 'QueryDSL', 'RabbitMQ': 'RabbitMQ', 'React': 'React', 'React Native': 'React Native', 'Redis': 'Redis',
+    'RocketMQ': 'RocketMQ', 'scikit-learn': 'scikit-learn', 'Selenium': 'Selenium', 'Sentry': 'Sentry',
+    'Sequelize': 'Sequelize', 'Servlet': 'Servlet', 'Spring': 'Spring', 'Spring AI': 'Spring AI',
+    'Spring Batch': 'Spring Batch', 'Spring Cloud': 'Spring Cloud', 'Spring Security': 'Spring Security',
+    'SQLAlchemy': 'SQLAlchemy', 'SQLModel': 'SQLModel', 'Stripe': 'Stripe', 'Supabase': 'Supabase', 'Svelte': 'Svelte',
+    'Tailwind CSS': 'Tailwind CSS', 'TensorFlow': 'TensorFlow', 'Tortoise ORM': 'Tortoise ORM',
+    'Toss Payments': 'Toss Payments', 'TypeORM': 'TypeORM', 'Vitest': 'Vitest', 'Vue': 'Vue', 'WebSocket': 'WebSocket',
+    'XGBoost': 'XGBoost', 'YOLO': 'YOLO',
+    # 이름을 바꾸는 것
+    'Anthropic API': 'Anthropic', 'AWS SQS': 'SQS', 'Django REST framework': 'Django', 'Eureka': 'Spring Cloud',
+    'Iamport': 'PortOne', 'Kotlin JDSL': 'JPA', 'MCP SDK': 'MCP', 'NestJS Microservices': 'NestJS', 'OpenAI API': 'OpenAI',
+    'OpenFeign': 'Spring Cloud', 'OpenSearch': 'Elasticsearch', 'React Router': 'React', 'Spring AOP': 'Spring',
+    'Spring Cloud Gateway': 'Spring Cloud', 'Spring Cloud Stream': 'Spring Cloud', 'Spring Data': 'Spring',
+    'Spring JDBC': 'Spring', 'Spring Mail': 'Spring', 'Spring Retry': 'Spring', 'SQL Server': 'MS-SQL',
+    'Swagger/OpenAPI': 'Swagger', 'TanStack Query': 'Tanstack Query', 'Transformers': 'Hugging Face Transformers',
+    '아임포트': 'PortOne', '포트원': 'PortOne',
+    # None: 클라우드 SDK(부록 A 23번)
+    'AWS SDK': None, 'Azure': None, 'Azure SDK': None, 'Google Cloud': None, 'Google Cloud SDK': None,
+    'Google Pub/Sub': None, 'OCI SDK': None,
+    # None: 여러 기술을 묶은 이름·상태 관리·입력 검증
+    '벡터 DB': None, '상태 관리': None, '입력 검증': None,
+    # None: 정의에 없는 도구 — 캐시
+    'aiocache': None, 'cache-manager': None, 'cachetools': None, 'Caffeine': None, 'Ehcache': None,
+    'fastapi-cache': None, 'Hazelcast': None, 'lru-cache': None, 'node-cache': None,
+    # 스케줄러
+    'APScheduler': None, 'node-cron': None, 'Quartz': None,
+    # HTTP
+    'aiohttp': None, 'axios': None, 'got': None, 'HttpClient': None, 'httpx': None, 'ky': None, 'node-fetch': None,
+    'OkHttp': None, 'requests': None, 'Retrofit': None,
+    # 큐·메시징(정의의 mq 기술이 아님)
+    'arq': None, 'Dramatiq': None, 'FastStream': None, 'Huey': None, 'Inngest': None, 'JMS': None, 'MQTT': None,
+    'pg-boss': None, 'Pulsar': None, 'RQ': None, 'Taskiq': None,
+    # 결제(정의의 결제 기술은 Toss Payments·PortOne·Stripe)
+    'Adyen': None, 'Bootpay': None, 'Braintree': None, 'Mercado Pago': None, 'Midtrans': None, 'PayOS': None,
+    'PayPal': None, 'Paystack': None, 'Razorpay': None, 'Square': None, 'Xendit': None,
+    # 인증
+    'Auth.js': None, 'Auth0': None, 'Authlib': None, 'Better Auth': None, 'Clerk': None, 'django-allauth': None,
+    'NextAuth': None, 'Okta': None, 'Passport': None,
+    # 시험
+    'ArchUnit': None, 'AssertJ': None, 'Hamcrest': None, 'Hypothesis': None, 'Kotest': None, 'Mocha': None,
+    'MockK': None, 'REST Assured': None, 'Supertest': None, 'Testcontainers': None, 'Testing Library': None,
+    'WireMock': None,
+    # 모니터링
+    'Elastic APM': None, 'Logfire': None, 'Micrometer': None, 'New Relic': None, 'Zipkin': None,
+    # DB 도구·그 밖의 DB
+    'Alembic': None, 'Flyway': None, 'Liquibase': None, 'Neo4j': None,
+    # AI·데이터 라이브러리
+    'DJL': None, 'GeoPandas': None, 'Groq': None, 'Matplotlib': None, 'NumPy': None, 'ONNX Runtime': None, 'SciPy': None,
+    # 화면·앱 라이브러리
+    'D3': None, 'Electron': None, 'MUI': None, 'Recharts': None, 'Three.js': None, 'Vite': None,
+    # 그 밖의 유틸
+    'Apache POI': None, 'Apache Tika': None, 'BeautifulSoup': None, 'Bean Validation': None, 'Bucket4j': None,
+    'Cloudinary': None, 'Google API': None, 'Gson': None, 'Jackson': None, 'JavaMail': None, 'Jinja2': None,
+    'Jsoup': None, 'Kotlin Coroutines': None, 'Lombok': None, 'MapStruct': None, 'MinIO': None, 'Netty': None,
+    'Nodemailer': None, 'PDFBox': None, 'Pillow': None, 'Pydantic': None, 'Reactor': None, 'Resilience4j': None,
+    'Scrapy': None, 'SOLAPI': None, 'Stellar SDK': None, 'Tesseract OCR': None, 'Thymeleaf': None, 'trafilatura': None,
+}
+
+# 코드 탐지에 더하는 줄(lv_dict에서 옮긴 줄에 더한다). 꼴은 C1 'detect 꼴' 표가 유일한 기준이다(B7·B8이 그대로 읽는다).
+# 「Claude 임시값」(계획 A4 표. Node.js 줄은 Task 8 사전 판정)
+# - O 이름의 배포 파일·배포 명령 칸은 '잴 수 있는지'를 정하고 근거를 적어 두는 몫이다. 작업자(B8)는 O 이름을 B5의 배포
+#   근거로만 붙인다. 그래서 O와 다른 카테고리를 함께 가진 이름(S3)의 detect에는 다른 카테고리의 '썼다' 근거(SDK)만 둔다.
+#   배포 글을 두면 B8이 그 글로 B에도 '썼다'를 붙인다(S3의 `aws s3 sync|cp`를 뺀 까닭이다. S3의 O는 B5가 그 명령으로 낸다).
+# - Firebase는 O가 아니므로(R30) SDK만 두고, firebase.json·`firebase deploy`는 O만 가진 Firebase Hosting에 둔다.
+DETECT_EXTRA = {
+    'Spring Boot': {'deps': ['maven:org.springframework.boot:*'], 'imports': ['java:org.springframework.boot']},
+    'Node.js': {'deps': ['npm:express', 'npm:@nestjs/core', 'npm:koa', 'npm:fastify', 'npm:hono'],
+                'imports': ['js:express', 'js:@nestjs/core', 'js:@nestjs/common']},
+    'Tomcat': {'deps': ['maven:org.springframework.boot:spring-boot-starter-web',
+                        'maven:org.springframework.boot:spring-boot-starter-tomcat'],
+               'configs': ['server.tomcat.']},
+    'REST API': {'imports': ['java:org.springframework.web.bind.annotation', 'py:fastapi', 'py:rest_framework', 'js:express',
+                             'js:@nestjs/common']},
+    'JWT': {'deps': ['npm:jsonwebtoken', 'pypi:pyjwt', 'maven:io.jsonwebtoken:*'],
+            'imports': ['java:io.jsonwebtoken', 'java:com.auth0.jwt', 'py:jwt', 'js:jsonwebtoken', 'js:jose']},
+    'OAuth': {'imports': ['java:org.springframework.security.oauth2', 'py:authlib', 'js:passport-google-oauth20',
+                          'js:@react-oauth/google']},
+    'Swagger': {'deps': ['maven:org.springdoc:*', 'maven:io.springfox:*']},
+    'MySQL': {'deps': ['maven:com.mysql:mysql-connector-j', 'maven:mysql:mysql-connector-java', 'npm:mysql', 'npm:mysql2',
+                       'pypi:mysqlclient', 'pypi:pymysql'],
+              'configs': ['jdbc:mysql:', 'mysql://']},
+    'PostgreSQL': {'deps': ['maven:org.postgresql:postgresql', 'npm:pg', 'pypi:psycopg', 'pypi:psycopg2',
+                            'pypi:psycopg2-binary', 'pypi:asyncpg'],
+                   'configs': ['jdbc:postgresql:', 'postgres://', 'postgresql://']},
+    'MariaDB': {'deps': ['maven:org.mariadb.jdbc:mariadb-java-client', 'npm:mariadb'], 'configs': ['jdbc:mariadb:']},
+    'Oracle': {'deps': ['maven:com.oracle.database.jdbc:*', 'npm:oracledb', 'pypi:oracledb'], 'configs': ['jdbc:oracle:']},
+    'MS-SQL': {'deps': ['maven:com.microsoft.sqlserver:mssql-jdbc', 'npm:mssql', 'pypi:pymssql'],
+               'configs': ['jdbc:sqlserver:']},
+    'SQLite': {'deps': ['npm:sqlite3', 'npm:better-sqlite3', 'maven:org.xerial:sqlite-jdbc'], 'imports': ['py:sqlite3'],
+               'configs': ['jdbc:sqlite:', 'sqlite:///']},
+    'Tibero': {'configs': ['jdbc:tibero:']},
+    'MongoDB': {'configs': ['mongodb://', 'mongodb+srv://']},
+    'Redis': {'configs': ['redis://', 'rediss://', 'spring.data.redis', 'spring.redis']},
+    'Supabase': {'deps': ['pub:supabase_flutter', 'pub:supabase'], 'imports': ['pub:supabase_flutter', 'pub:supabase']},
+    'Firebase': {'deps': ['pub:firebase_core', 'pub:cloud_firestore', 'pub:firebase_auth'],
+                 'imports': ['pub:firebase_core', 'pub:cloud_firestore', 'pub:firebase_auth']},
+    'Firebase Hosting': {'files': ['firebase.json', '**/firebase.json'], 'configs': ['firebase deploy']},
+    'Flutter': {'deps': ['pub:flutter'], 'imports': ['pub:flutter'], 'files': ['pubspec.yaml', '**/pubspec.yaml']},
+    'Chroma': {'deps': ['pypi:chromadb', 'npm:chromadb'], 'imports': ['py:chromadb', 'js:chromadb']},
+    'Qdrant': {'deps': ['pypi:qdrant-client', 'npm:@qdrant/js-client-rest'],
+               'imports': ['py:qdrant_client', 'js:@qdrant/js-client-rest']},
+    'Milvus': {'deps': ['pypi:pymilvus', 'npm:@zilliz/milvus2-sdk-node'],
+               'imports': ['py:pymilvus', 'js:@zilliz/milvus2-sdk-node']},
+    'Pinecone': {'deps': ['pypi:pinecone', 'pypi:pinecone-client', 'npm:@pinecone-database/pinecone'],
+                 'imports': ['py:pinecone', 'js:@pinecone-database/pinecone']},
+    'Weaviate': {'deps': ['pypi:weaviate-client', 'npm:weaviate-client', 'npm:weaviate-ts-client'],
+                 'imports': ['py:weaviate', 'js:weaviate-client', 'js:weaviate-ts-client']},
+    'Docker': {'files': ['Dockerfile', '**/Dockerfile', '*.dockerfile', '**/*.dockerfile']},
+    'Kubernetes': {'files': ['**/kustomization.yaml', '**/Chart.yaml'],
+                   'configs': ['kubectl apply', 'helm upgrade', 'helm install']},
+    'Helm': {'files': ['Chart.yaml', '**/Chart.yaml'], 'configs': ['helm upgrade', 'helm install']},
+    'GitHub Actions': {'files': ['.github/workflows/*.yml', '.github/workflows/*.yaml']},
+    'Terraform': {'files': ['*.tf', '**/*.tf'], 'configs': ['terraform apply']},
+    'Ansible': {'files': ['ansible.cfg'], 'configs': ['ansible-playbook']},
+    'ArgoCD': {'configs': ['argocd app sync']},
+    'Serverless Framework': {'files': ['serverless.yml', 'serverless.yaml', 'serverless.ts']},
+    'Vercel': {'files': ['vercel.json'], 'configs': ['vercel deploy']},
+    'CloudFormation': {'configs': ['aws cloudformation deploy']},
+    'Pulumi': {'files': ['Pulumi.yaml'], 'configs': ['pulumi up']},
+    'AWS CDK': {'files': ['cdk.json'], 'configs': ['cdk deploy']},
+    'AWS': {'configs': ['aws-actions/configure-aws-credentials', 'aws s3 sync', 'aws ecs update-service', 'aws deploy']},
+    'GCP': {'configs': ['google-github-actions/', 'gcloud run deploy', 'gcloud app deploy']},
+    'Azure': {'configs': ['azure/login', 'azure/webapps-deploy', 'az webapp']},
+    'Cloudflare': {'files': ['wrangler.toml'], 'configs': ['wrangler deploy', 'cloudflare/wrangler-action']},
+    'Lambda': {'files': ['template.yaml', 'samconfig.toml'], 'configs': ['aws lambda update-function-code', 'sam deploy']},
+    'ECS': {'configs': ['aws-actions/amazon-ecs-deploy-task-definition', 'aws ecs update-service']},
+    'Heroku': {'files': ['Procfile', '**/Procfile', 'heroku.yml', '**/heroku.yml'], 'configs': ['heroku']},
+    'Netlify': {'files': ['netlify.toml', '**/netlify.toml'], 'configs': ['netlify']},
+    'Render': {'files': ['render.yaml', 'render.yml', '**/render.yaml', '**/render.yml'],
+               'configs': ['api.render.com', 'render-deploy']},
+    'Railway': {'files': ['railway.json', 'railway.toml', '**/railway.json', '**/railway.toml'],
+                'configs': ['railway up', 'railway deploy', 'railway-deploy']},
+    'Fly.io': {'files': ['fly.toml', '**/fly.toml'], 'configs': ['superfly/', 'flyctl deploy', 'fly deploy']},
+    'Koyeb': {'configs': ['koyeb']},
+    'Dokku': {'configs': ['dokku']},
+    'CapRover': {'files': ['captain-definition', '**/captain-definition'], 'configs': ['caprover']},
+    'Elastic Beanstalk': {'files': ['Dockerrun.aws.json', '**/Dockerrun.aws.json', '.ebextensions/*.config',
+                                    '**/.ebextensions/*.config'],
+                          'configs': ['eb deploy', 'elasticbeanstalk', 'beanstalk-deploy']},
+    'Amplify': {'files': ['amplify.yml', 'amplify.yaml', '**/amplify.yml', '**/amplify.yaml'], 'configs': ['aws amplify']},
+    'App Runner': {'files': ['apprunner.yaml', 'apprunner.yml', '**/apprunner.yaml', '**/apprunner.yml'],
+                   'configs': ['aws apprunner']},
+    'DigitalOcean': {'files': ['.do/*.yaml', '.do/*.yml', '**/.do/*.yaml', '**/.do/*.yml'], 'configs': ['doctl apps']},
+    'S3': {'deps': ['npm:@aws-sdk/client-s3', 'maven:software.amazon.awssdk:s3'],
+           'imports': ['java:software.amazon.awssdk.services.s3', 'java:com.amazonaws.services.s3', 'js:@aws-sdk/client-s3']},
+    'Apache Airflow': {'imports': ['py:airflow']},
+    'dbt': {'files': ['dbt_project.yml', '**/dbt_project.yml']},
+    'Spark': {'imports': ['py:pyspark', 'java:org.apache.spark']},
+    'Databricks': {'imports': ['py:databricks'], 'files': ['databricks.yml']},
+    'Snowflake': {'deps': ['pypi:snowflake-connector-python'], 'imports': ['py:snowflake']},
+    'BigQuery': {'deps': ['pypi:google-cloud-bigquery', 'npm:@google-cloud/bigquery'], 'imports': ['py:google.cloud.bigquery']},
+    'Iceberg': {'deps': ['pypi:pyiceberg'], 'imports': ['py:pyiceberg']},
+    'Hadoop': {'deps': ['maven:org.apache.hadoop:*'], 'imports': ['java:org.apache.hadoop']},
+    'HTML': {'files': ['*.html', '**/*.html']},
+    'CSS': {'files': ['*.css', '**/*.css', '**/*.scss']},
+    'RAG': {'imports': ['py:langchain.retrievers', 'py:llama_index', 'py:chromadb', 'py:faiss']},
+}
+
+# 잴 수 없는 이름: 부록 A의 「모름」과, '썼다' 규칙을 주지 않은 「꼬리표」. 이 이름이 적힌 줄은 0이 아니라 '모름'이다
+# (Review Focus 2: 거짓 0 금지). Tomcat·Tibero는 DETECT_EXTRA가 '썼다' 규칙을 주므로 잴 수 있다.
+UNDETECTABLE = frozenset({
+    'Flask', 'GraphQL', 'gRPC', 'FCM', 'DataStage', 'TeraStream', 'Athena', 'Deeplearning4j', 'vLLM', 'SGLang',
+    'Quantization', 'Pruning', 'Distillation',
+    'Jenkins', 'Tekton', 'GitLab CI',
+    'WebLogic', 'JEUS', 'Lena', 'NATS', 'Colyseus', 'Webhook',
+    'Koa', 'Fastify', 'Hono', 'Ktor', 'Flink',
+    'RDS', 'Aurora', 'ElastiCache', 'EC2', 'EKS', 'NCP',
+    'Unity Catalog', 'SQL Warehouse'})
+
+_DETECT_FIELDS = ('deps', 'imports', 'files', 'configs')
 
 # ---- 팀 사전 읽기 ----
 
@@ -342,6 +612,48 @@ def parse_seed(sql: str) -> dict:
     return out
 
 
+# ---- lv_dict 읽기 ----
+
+
+def load_lv_dict(path=LV_DICT):
+    """lv_dict.py를 파일 경로에서 불러온 모듈. sys.modules에는 넣지 않는다(같은 이름의 다른 모듈을 가리지 않게)."""
+    spec = importlib.util.spec_from_file_location('lv_dict', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _lv_dict_rules(mod):
+    """lv_dict 규칙 하나마다 (도구 이름 | None, deps 글, imports 글). 글의 꼴은 C1 'detect 꼴'이다."""
+    for prefix, tool, _ in mod.JAVA:
+        yield tool, (), (f'java:{prefix}',)
+    for module, (tool, _) in mod.PY.items():
+        yield tool, (), (f'py:{module}',)
+    for table in (mod.NPM, mod.NPM_EXACT):
+        for package, (tool, _) in table.items():
+            yield tool, (f'npm:{package}',), (f'js:{package}',)
+    for prefix, tool, _ in mod.NPM_SCOPE:
+        yield tool, (f'npm:{prefix}',), (f'js:{prefix}',)
+
+
+def lv_dict_names(mod) -> set[str]:
+    """lv_dict의 다섯 표(JAVA·PY·NPM·NPM_EXACT·NPM_SCOPE)에 나온 도구 이름 중 None이 아닌 것."""
+    return {tool for tool, _, _ in _lv_dict_rules(mod) if tool is not None}
+
+
+def _lv_dict_detect(mod):
+    """lv_dict 규칙을 정의 이름별 {'deps': [...], 'imports': [...]}로 옮긴다. 도구 이름은 LVDICT_NAME_MAP으로 바꾸고, 바꾼
+    이름이 None이면 옮기지 않는다. lookup()의 react-native- 규칙은 React Native의 접두사 줄(끝의 '*')이 된다."""
+    out = {}
+    for tool, deps, imports in [*_lv_dict_rules(mod), ('React Native', ('npm:react-native-*',), ('js:react-native-*',))]:
+        name = LVDICT_NAME_MAP.get(tool)
+        if name is not None:
+            row = out.setdefault(name, {'deps': [], 'imports': []})
+            row['deps'] += deps
+            row['imports'] += imports
+    return out
+
+
 # ---- 만들기 ----
 
 
@@ -372,8 +684,8 @@ def _one_char(word):
     return len(s) == 1 and (s.isascii() or 0xAC00 <= ord(s) <= 0xD7A3)
 
 
-def _check_tables(seed):
-    """표의 이름이 팀 사전에 있는지 본다. 틀린 이름은 조용히 무시되므로 여기서 멈춘다."""
+def _check_tables(seed, lv):
+    """표의 이름이 팀 사전·lv_dict·정의에 있는지 본다. 틀린 이름은 조용히 무시되므로 여기서 멈춘다."""
     caps = [c[0] for c in seed['capabilities']]
     techs = {t[0] for t in seed['techs']}
     aliases = {a for _, team in seed['techs'] for a in team}
@@ -391,12 +703,34 @@ def _check_tables(seed):
                         ('KIND_OVERRIDES', KIND_OVERRIDES), ('QSH_TECHS', QSH_TECHS)):
         unknown(f'팀 사전에 없는 기술({what})', names, techs)
     unknown('팀 별칭이 아닌 글(DROP_ALIASES)', DROP_ALIASES, aliases)
+    # A4 표의 이름은 정의의 기술이다(팀 사전에서 MERGE한 이름을 뺀 것 + EXTRA_TECHS). 겹치는 이름은 defs.validate가 막는다.
+    names = (techs - set(MERGE)) | {row['name'] for row in _extra_rows()}
+    for what, table in (('EXTRA_ALIASES', EXTRA_ALIASES), ('NO_SCAN', NO_SCAN), ('CASE_SENSITIVE', CASE_SENSITIVE),
+                        ('DETECT_EXTRA', DETECT_EXTRA), ('UNDETECTABLE', UNDETECTABLE)):
+        unknown(f'정의에 없는 기술({what})', table, names)
+    unknown('detect 칸이 아닌 글(DETECT_EXTRA)', [key for row in DETECT_EXTRA.values() for key in row], _DETECT_FIELDS)
+    lv_names = lv_dict_names(lv)
+    unknown('LVDICT_NAME_MAP에 없는 lv_dict 이름', lv_names, LVDICT_NAME_MAP)
+    unknown('lv_dict에 없는 이름(LVDICT_NAME_MAP)', LVDICT_NAME_MAP, lv_names)
+    unknown('정의에 없는 기술(LVDICT_NAME_MAP의 값)', [v for v in LVDICT_NAME_MAP.values() if v is not None], names)
     if problems:
-        raise ValueError('표가 팀 사전과 맞지 않습니다: ' + '; '.join(problems))
+        raise ValueError('표가 팀 사전·lv_dict와 맞지 않습니다: ' + '; '.join(problems))
 
 
-def _techs(seed):
-    """팀 사전의 기술 줄(MERGE한 이름은 대상 기술의 별칭). 이름 차례."""
+def _extra_rows():
+    """EXTRA_TECHS를 기술 줄(name·aliases·kind·categories·qsh)로 편다. 표 차례."""
+    return [{'name': name, 'aliases': list(aliases), 'kind': kind, 'categories': list(categories), 'qsh': qsh}
+            for kind, categories, qsh, entries in EXTRA_TECHS for name, *aliases in entries]
+
+
+def _detectable(name, kind, categories, detect):
+    """잴 수 있는지: categories가 있고, kind가 ai_tool이 아니고, (언어이거나 detect가 한 줄 이상 있고), UNDETECTABLE에 없다."""
+    return (bool(categories) and kind != 'ai_tool' and (kind == 'language' or any(detect.values()))
+            and name not in UNDETECTABLE)
+
+
+def _techs(seed, lv):
+    """기술 줄: 팀 사전(MERGE한 이름은 대상 기술의 별칭)과 EXTRA_TECHS. detect는 lv_dict에서 옮긴 줄 + DETECT_EXTRA. 이름 차례."""
     aliases = {name: list(team) for name, team in seed['techs'] if name not in MERGE}
     for name, team in seed['techs']:
         if name in MERGE:
@@ -414,12 +748,22 @@ def _techs(seed):
         else:
             raise ValueError(f'주 능력(is_primary 연결)이 없는 기술입니다: {name}')
         kind = KIND_OVERRIDES.get(name) or TECH_KIND_BY_CAP.get(primary.get(name)) or 'other'
-        if not categories:
-            kind = 'other'
-        rows.append({'name': name, 'aliases': _words(a for a in aliases[name] if a not in DROP_ALIASES), 'kind': kind,
-                     'categories': categories, 'detect': {'deps': [], 'imports': [], 'files': [], 'configs': []},
-                     'detectable': kind == 'language', 'qsh': name in QSH_TECHS, 'noScan': [], 'caseSensitive': []})
-    return rows
+        rows.append({'name': name, 'aliases': aliases[name], 'kind': kind, 'categories': categories,
+                     'qsh': name in QSH_TECHS})
+    rows += [dict(row, categories=_codes(row['categories'])) for row in _extra_rows()]
+    found = _lv_dict_detect(lv)
+    out = []
+    for row in sorted(rows, key=lambda r: _sort_key(r['name'])):
+        name, categories = row['name'], row['categories']
+        kind = row['kind'] if categories else 'other'             # categories가 비면 언제나 other
+        detect = {key: _words([*found.get(name, {}).get(key, ()), *DETECT_EXTRA.get(name, {}).get(key, ())])
+                  for key in _DETECT_FIELDS}
+        out.append({'name': name,
+                    'aliases': _words(a for a in (*row['aliases'], *EXTRA_ALIASES.get(name, ())) if a not in DROP_ALIASES),
+                    'kind': kind, 'categories': categories, 'detect': detect,
+                    'detectable': _detectable(name, kind, categories, detect), 'qsh': row['qsh'],
+                    'noScan': _words(NO_SCAN.get(name, ())), 'caseSensitive': _words(CASE_SENSITIVE.get(name, ()))})
+    return out
 
 
 def _capabilities(seed, taken):
@@ -439,16 +783,20 @@ def _capabilities(seed, taken):
 
 
 def build(seed_text=None) -> dict:
-    """팀 사전(글. None이면 SEED 파일)으로 정의를 만든다. 같은 입력이면 같은 결과다. 맞지 않으면 ValueError."""
+    """팀 사전(글. None이면 SEED 파일)과 lv_dict(LV_DICT 파일)로 정의를 만든다. 같은 입력이면 같은 결과다. 맞지 않으면
+    ValueError."""
     if seed_text is None:
         with open(SEED, 'rb') as f:
             raw = f.read()
         seed_text = raw.decode('utf-8')
     else:
         raw = seed_text.encode('utf-8')
+    with open(LV_DICT, 'rb') as f:
+        lv_raw = f.read()
     seed = parse_seed(seed_text)
-    _check_tables(seed)
-    techs = _techs(seed)
+    lv = load_lv_dict(LV_DICT)
+    _check_tables(seed, lv)
+    techs = _techs(seed, lv)
     kinds = [{'name': name, 'words': _words(words), 'members': _words(t['name'] for t in techs if t['kind'] == name),
               'categories': _codes(categories)}
              for name, (categories, words) in sorted(KINDS.items(), key=lambda item: _sort_key(item[0]))]
@@ -464,8 +812,9 @@ def build(seed_text=None) -> dict:
         taken.add(*b['words'])
     for words in exclusions.values():
         taken.add(*words)
-    data = {'dictVersion': DICT_VERSION, 'source': {'seedSha256': hashlib.sha256(raw).hexdigest()}, 'techs': techs,
-            'kinds': kinds, 'branches': branches, 'capabilities': _capabilities(seed, taken), 'exclusions': exclusions}
+    source = {'seedSha256': hashlib.sha256(raw).hexdigest(), 'lvDictSha256': hashlib.sha256(lv_raw).hexdigest()}
+    data = {'dictVersion': DICT_VERSION, 'source': source, 'techs': techs, 'kinds': kinds, 'branches': branches,
+            'capabilities': _capabilities(seed, taken), 'exclusions': exclusions}
     problems = defs.validate(data)
     if problems:
         more = f' 외 {len(problems) - 1}개' if len(problems) > 1 else ''
