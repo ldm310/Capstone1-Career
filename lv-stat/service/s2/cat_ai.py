@@ -1045,7 +1045,7 @@ def extract(person):
     pairs_B_nolocal = {}
     by_repo_int = {}
     pairs_repo = {}         # 레포 키 -> 그 레포에서 센 내 (prov, kind) 쌍(rp)
-    local_keys = set()      # 로컬 모델(s['local']) 쌍
+    local_keys = set()      # 로컬 모델 쌍(parts.local_pairs): s['local'], 또는 제공자가 규칙 모듈의 로컬 모델(이름에 '로컬'·Ollama). local 표시·pairs_B_nolocal은 그대로
     site_list = []          # (rs, path, scan, site, mine)
     unresolved_int = []     # S5 후보
     for repo, rs in reps:
@@ -1094,7 +1094,8 @@ def extract(person):
                 pairs_C.setdefault((rs.proj, s['prov'], s['kind'], path, fn), ev)
                 if not s.get('local'):
                     pairs_B_nolocal.setdefault(key, ev)
-                else:
+                # JS/JVM/Dart 줄 규칙·Python 꼬리 규칙은 local을 이름의 '로컬'로만 정해 Ollama 호출이 local=False다(cat_ai_rules 머리는 Ollama를 로컬 모델로 본다)
+                if s.get('local') or R.LOCAL_PROV.search(s['prov']) or s['prov'] == 'Ollama':
                     local_keys.add(key)
                 rp.add(key)
                 add_inst('integrations', rs, lp, ln, f"{s['prov']}/{s['kind']} ({s['rule']})", 'counted')
