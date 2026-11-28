@@ -3,13 +3,17 @@
 #   부르는 곳: .github/workflows/cd.yml 의 staging-lv-worker 잡(EC2 러너 career-ec2, develop 만).
 #   스테이징 전용 — 운영(main·3000번·~/career-data)·웹·백엔드 서비스는 건드리지 않는다.
 #   판     ~/lv-stat/staging/releases/<커밋>/service   (current → 지금 판)
+#   venv   ~/lv-stat/staging/releases/<커밋>/venv      (줄 분류 LLM 의 anthropic 만, service/requirements-llm.lock 으로 해시 고정,
+#          다 만든 표시 venv/.lv-ready. 작업자·자체 점검은 이 python3 로 돈다. 없으면 시스템 python3 로 LLM 없이 규칙만.
+#          pip 기록은 ~/lv-stat/staging/venv-build.log 에만(소유자만 읽음))
 #   데이터 ~/career-data-staging/lv-stat               (웹 CAREER_DATA_DIR 아래, lv-stat/service/CONTRACT.md)
 #   비밀   ~/career-data-staging/lv-worker.env          (LV_GITHUB_TOKEN 한 줄, 소유자만 읽음, 값은 어디에도 찍지 않음)
 #   서비스 career-lv-worker-staging (systemd)
-# 몇 번 돌려도 같은 결과(멱등): 같은 커밋이면 판·설정을 그대로 두고 서비스만 다시 켠다.
+# 몇 번 돌려도 같은 결과(멱등): 같은 커밋이면 판·다 만든 venv·설정을 그대로 두고 서비스만 다시 켠다(못 만든 venv 는 다시 만들어 본다).
 #   새 판이 몇 초 안에 멈추면 이전 판·서비스 설정·토큰 파일로 되돌리고 실패로 끝난다.
 # 사용: GITHUB_REF_NAME=develop [LV_GITHUB_TOKEN=…] bash deploy_worker.sh <커밋 40자> <lv-stat/service 폴더>
-# 시험용(평소에는 두지 않음): LV_UNIT_DIR(서비스 파일 폴더, 기본 /etc/systemd/system), LV_CHECK_ROUNDS(살아 있는지 2초 간격 확인 횟수)
+# 시험용(평소에는 두지 않음): LV_UNIT_DIR(서비스 파일 폴더, 기본 /etc/systemd/system), LV_CHECK_ROUNDS(살아 있는지 2초 간격 확인 횟수),
+#   LV_PIP_FIND_LINKS(pip 이 네트워크 없이 이 폴더의 꾸러미만 봄: --no-index --find-links)
 { set +x; } 2>/dev/null   # bash -x 로 불러도 토큰이 찍히지 않게
 set -euo pipefail
 
@@ -80,12 +84,34 @@ if [ ! -f "$rel/.ready" ]; then
 fi
 rel=$(cd "$rel" && pwd -P)
 
+# 1b) LLM venv(줄 분류 LLM 모듈의 anthropic 만, 해시 고정). 못 만들면 venv 없이(규칙만) 계속한다. pip 출력은 서버 파일에만
+lock=$rel/service/requirements-llm.lock; venv=$rel/venv; venv_log=$base/venv-build.log; vpy=''
+if [ -f "$venv/.lv-ready" ]; then
+  vpy=$venv/bin/python3
+elif [ -f "$lock" ]; then
+  rm -rf "$venv"; (umask 077 && : > "$venv_log") && chmod 600 "$venv_log"
+  if with_timeout 120 "$py" -m venv "$venv" >>"$venv_log" 2>&1 &&
+     with_timeout 300 "$venv/bin/python3" -I -m pip --isolated install --no-input --disable-pip-version-check \
+       --require-hashes --only-binary=:all: --no-deps \
+       ${LV_PIP_FIND_LINKS:+--no-index --find-links "$LV_PIP_FIND_LINKS"} -r "$lock" >>"$venv_log" 2>&1 &&
+     "$venv/bin/python3" -I -c 'import anthropic' >>"$venv_log" 2>&1; then
+    touch "$venv/.lv-ready"; vpy=$venv/bin/python3
+  else
+    rm -rf "$venv"
+    echo "::warning::LLM venv 를 만들지 못해 LLM 없이 돕니다(규칙만). 까닭은 EC2 의 $venv_log 에 있습니다(Ubuntu 는 python3-venv 꾸러미가 있어야 venv 를 만듭니다)"
+  fi
+else
+  echo "::warning::requirements-llm.lock 이 없어 LLM venv 없이 돕니다(규칙만)"
+fi
+[ -z "$vpy" ] || echo "LLM venv: anthropic $("$vpy" -I -c 'import importlib.metadata as m; print(m.version("anthropic"))' 2>/dev/null)"
+
 # 2) 자체 점검(Python ≥3.10·git·데이터 폴더 쓰기) — 실패하면 여기서 멈추고 도는 작업자는 그대로
+#   작업자가 돌 python3(새 판의 venv, 없으면 시스템 python3)로 돈다.
 #   CI 로그에는 stdout(OK 또는 '자체 점검 실패: …' 줄)만 남긴다. stderr(작업자 로그)는 공개되지 않게 서버 파일에만
 #   (소유자만 읽음, 배포마다 새로 씀)
 check_log=$base/self-check.log
 (umask 077 && : > "$check_log") && chmod 600 "$check_log"
-if ! check=$(cd "$rel" && with_timeout 60 "$py" -I "$rel/service/worker.py" --self-check --data-dir "$lvdata" 2>>"$check_log"); then
+if ! check=$(cd "$rel" && with_timeout 60 "${vpy:-$py}" -I "$rel/service/worker.py" --self-check --data-dir "$lvdata" 2>>"$check_log"); then
   printf '%s\n' "$check" >&2
   # 실패한 판은 표시를 지워 판 자리를 차지하지 않게 한다(다음 성공한 배포가 지움). 지금 도는 판(같은 커밋을 다시 배포)이면 그대로
   [ "$(readlink -f "$base/current" 2>/dev/null || true)" = "$rel" ] || rm -f "$rel/.ready"
@@ -101,6 +127,8 @@ had_unit=false
 if [ -f "$unit" ]; then cp "$unit" "$base/$svc.service.prev"; had_unit=true; fi
 env_state=kept   # kept | same | created | replaced
 
+# 작업자는 지금 판의 venv python3 로 돈다(매핑 자식도 sys.executable 로 같은 venv). venv 가 없으면 시스템 python3(LLM 없이 규칙만)
+exec_py=${vpy:+$base/current/venv/bin/python3}; exec_py=${exec_py:-$py}
 want="[Unit]
 Description=Career LV analysis worker (staging, lv-stat) — deploy/lv-stat/deploy_worker.sh 가 관리
 After=network-online.target
@@ -112,7 +140,7 @@ WorkingDirectory=$base/current
 Environment=LANG=C.UTF-8
 Environment=GIT_TERMINAL_PROMPT=0
 EnvironmentFile=-$envfile
-ExecStart=$py -I -u $base/current/service/worker.py --data-dir $lvdata
+ExecStart=$exec_py -I -u $base/current/service/worker.py --data-dir $lvdata
 Restart=on-failure
 RestartSec=10
 # systemctl stop 의 SIGTERM 에 작업자는 정리한 뒤(자식 끝냄·work/<요청 id> 지움) 143(128 + 15)으로 끝난다. 이 값을 성공으로 봐

@@ -131,7 +131,7 @@ jobs:
     needs: changes
     if: github.ref_name == 'develop' && needs.changes.outputs.lv_worker == 'true'   # main·운영에서는 돌지 않음(스크립트도 거부)
     runs-on: [self-hosted, career-ec2]
-    timeout-minutes: 10
+    timeout-minutes: 15                # 판마다 LLM venv 를 만든다(venv 2분·pip 5분 상한, deploy_worker.sh)
     steps:
       - uses: actions/checkout@v4      # 이 커밋의 lv-stat/service 를 판 폴더로 복사함
       - name: Deploy staging LV analysis worker (systemd career-lv-worker-staging)

@@ -50,6 +50,10 @@ class WorkflowWiringTest(unittest.TestCase):
         line = re.search(r'\n(\s*if [^\n]*)\n\s*echo "lv_worker=\$v"', self.step).group(1)
         self.assertIn('[ "$GITHUB_REF_NAME" = develop ]', line)
 
+    def test_worker_deploy_job_has_time_to_build_the_venv(self):
+        job = self.cd[self.cd.index('\n  staging-lv-worker:'):self.cd.index('\n  rds-migrate:')]
+        self.assertIn('timeout-minutes: 15', job)
+
     def test_the_deploy_everything_list_still_deploys_every_part(self):
         every = fallback(self.step)
         for name in ('job_skill', 'web', 'staging_backend', 'lv_worker'):

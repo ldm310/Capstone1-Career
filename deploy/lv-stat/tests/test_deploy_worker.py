@@ -8,15 +8,24 @@
 그 로그가 출력에 나오지 않는지도 본다.
 가짜 systemctl 은 systemd 처럼 서비스 파일을 daemon-reload 때 읽고, restart 때 current 가 가리키는 판을 켠다.
 그 판에 CRASH_LOOP 표시가 있으면 물을 때마다 active 라고 답하지만 NRestarts 가 는다(확인하는 사이 죽었다가 다시 켜짐).
+LLM venv 시험은 합성 꾸러미(진짜 SDK 가 아닌 anthropic 0.0.1 의 wheel·sdist)를 만들어 그 폴더를 LV_PIP_FIND_LINKS 로
+준다(pip 이 --no-index 로 그 폴더만 본다, 네트워크 없음). venv 는 PATH 의 진짜 python3 로 만드므로 그 python3 에
+ensurepip 이 있어야 한다. python3 껍데기는 STUB_DIR/no-ensurepip 가 있으면 -m venv 를 python3-venv 가 없는 Ubuntu
+처럼 실패시킨다.
 """
+import base64
+import hashlib
+import io
 import os
 from pathlib import Path
 import shutil
 import stat
 import subprocess
+import tarfile
 import tempfile
 import time
 import unittest
+import zipfile
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'deploy_worker.sh'
 SVC = 'career-lv-worker-staging'
@@ -80,9 +89,13 @@ STUBS = {
     'git': f'[ "$1" = --version ] && {{ echo "git version {FAKE_GIT_VERSION}"; exit 0; }}\n'
            + (f'exec "{GIT}" "$@"\n' if GIT else 'exit 127\n'),
 }
+# python3 껍데기에만 넣는 줄: 표시가 있으면 python3 -m venv 가 ensurepip 이 없는 서버(Ubuntu 에 python3-venv 없음)처럼 실패한다
+PY_NO_ENSUREPIP = ('if [ "$1" = -m ] && [ "$2" = venv ] && [ -f "$STUB_DIR/no-ensurepip" ]; then echo "The virtual environment '
+                   'was not created successfully because ensurepip is not available." >&2; exit 1; fi\n')
 
 # 가짜 작업자: 자체 점검이면 진짜처럼 결과(OK·실패 이유)는 stdout에, 로그는 stderr에 쓴다. 로그에 git 판을 넣어
-# 스크립트가 stderr를 CI 로그에 옮기면 test_server_summary_leaves_out_git_version 이 잡게 한다
+# 스크립트가 stderr를 CI 로그에 옮기면 test_server_summary_leaves_out_git_version 이 잡게 한다.
+# 자체 점검을 돌린 python3(sys.executable)와 그 python3 가 anthropic 을 불러오는지는 selfcheck-python.txt 에 적는다
 SELF_CHECK_LOG = f'INFO worker: 자체 점검(가짜): git version {FAKE_GIT_VERSION}'
 FAKE_WORKER = f'''import os, sys
 here = os.path.dirname(os.path.abspath(__file__))
@@ -91,6 +104,13 @@ if '--self-check' in sys.argv:
     os.makedirs(data, exist_ok=True)
     with open(os.path.join(data, 'selfcheck-env.txt'), 'w') as f:
         f.write('token-present' if 'LV_GITHUB_TOKEN' in os.environ else 'token-absent')
+    try:
+        import anthropic
+        llm = 'anthropic yes'
+    except ImportError:
+        llm = 'anthropic no'
+    with open(os.path.join(data, 'selfcheck-python.txt'), 'w') as f:
+        f.write(sys.executable + '\\n' + llm + '\\n')
     sys.stderr.write({SELF_CHECK_LOG!r} + '\\n')
     if os.path.exists(os.path.join(here, 'FAIL_SELF_CHECK')):
         print('자체 점검 실패: 가짜 이유'); sys.exit(1)
@@ -107,6 +127,39 @@ def write_exe(path, body):
     path.chmod(0o755)
 
 
+def build_package(folder, sdist=False, init=b'SYNTHETIC = True\n'):
+    """합성 꾸러미 anthropic 0.0.1(진짜 SDK 아님)을 folder 에 만들고 그 파일의 sha256(16진수)을 돌려준다.
+    wheel 은 py3-none-any(RECORD 에 파일마다 sha256, anthropic/__init__.py 는 init), sdist(sdist=True)는 PKG-INFO 만 든
+    tar.gz 다."""
+    folder.mkdir(parents=True, exist_ok=True)
+    metadata = b'Metadata-Version: 2.1\nName: anthropic\nVersion: 0.0.1\nSummary: synthetic test package, not the SDK\n'
+    if sdist:
+        path = folder / 'anthropic-0.0.1.tar.gz'
+        with tarfile.open(path, 'w:gz') as tar:
+            info = tarfile.TarInfo('anthropic-0.0.1/PKG-INFO')
+            info.size = len(metadata)
+            tar.addfile(info, io.BytesIO(metadata))
+    else:
+        path = folder / 'anthropic-0.0.1-py3-none-any.whl'
+        files = {'anthropic/__init__.py': init,
+                 'anthropic-0.0.1.dist-info/METADATA': metadata,
+                 'anthropic-0.0.1.dist-info/WHEEL': b'Wheel-Version: 1.0\nGenerator: lv-stat-tests\n'
+                                                    b'Root-Is-Purelib: true\nTag: py3-none-any\n'}
+        record = ''
+        with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as whl:
+            for name, data in files.items():
+                whl.writestr(name, data)
+                digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode()
+                record += f'{name},sha256={digest},{len(data)}\n'
+            whl.writestr('anthropic-0.0.1.dist-info/RECORD', record + 'anthropic-0.0.1.dist-info/RECORD,,\n')
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def lock_line(digest):
+    """requirements-llm.lock 의 해시 고정 줄(pip --require-hashes 꼴)"""
+    return f'anthropic==0.0.1 \\\n    --hash=sha256:{digest}\n'
+
+
 class DeployWorkerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -116,7 +169,8 @@ class DeployWorkerTest(unittest.TestCase):
         for name in TRACED:
             real = shutil.which(name, path=PATH0)
             if real:   # 이 컴퓨터에 없는 명령(macOS 의 free·timeout 등)은 없는 그대로 둔다
-                write_exe(cls.bin / name, traced(name) + f'exec "{real}" "$@"\n')
+                write_exe(cls.bin / name, traced(name) + (PY_NO_ENSUREPIP if name == 'python3' else '')
+                          + f'exec "{real}" "$@"\n')
         for name, body in STUBS.items():
             write_exe(cls.bin / name, traced(name) + body)
 
@@ -141,7 +195,7 @@ class DeployWorkerTest(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def make_source(self, path, fail=False, crash_loop=False):
+    def make_source(self, path, fail=False, crash_loop=False, lock=None):
         path.mkdir(parents=True)
         (path / 'worker.py').write_text(FAKE_WORKER, encoding='utf-8')
         (path / '__pycache__').mkdir()
@@ -150,6 +204,8 @@ class DeployWorkerTest(unittest.TestCase):
             (path / 'FAIL_SELF_CHECK').write_text('1')
         if crash_loop:   # 자체 점검은 통과하지만, 켜 두면 계속 죽고 systemd 가 다시 켜는 판(가짜 systemctl 이 봄)
             (path / 'CRASH_LOOP').write_text('1')
+        if lock is not None:   # 줄 분류 LLM 의 꾸러미 목록(A11 의 lock 자리). 배포가 이것으로 판의 venv 를 만든다
+            (path / 'requirements-llm.lock').write_text(lock, encoding='utf-8')
         return path
 
     def set_active(self, active):
@@ -165,6 +221,18 @@ class DeployWorkerTest(unittest.TestCase):
     def loaded_at_restart(self):
         """restart 할 때마다 systemd(가짜)가 읽어 두었던 서비스 설정의 MemoryMax 줄"""
         return self.read_stub('restarts.log').splitlines()
+
+    def exec_line(self):
+        """서비스 파일의 ExecStart= 줄"""
+        return next(l for l in self.unit.read_text().splitlines() if l.startswith('ExecStart='))
+
+    def selfcheck_python(self):
+        """(자체 점검을 돌린 python3 의 sys.executable, 'anthropic yes' 또는 'anthropic no')"""
+        return tuple((self.home / 'career-data-staging/lv-stat/selfcheck-python.txt').read_text(encoding='utf-8').splitlines())
+
+    def llm_venv_lines(self, r):
+        """CI 로그(stdout)의 LLM venv 줄(D8 이 grep 으로 읽는다): 배포마다 정확히 하나"""
+        return [l for l in r.stdout.splitlines() if 'LLM venv' in l]
 
     def holders(self, secret):
         """HOME 아래에서 그 값을 담은 파일(링크 제외)"""
@@ -297,7 +365,7 @@ class DeployWorkerTest(unittest.TestCase):
         lines = text.splitlines()
         self.assertIn(f'User={subprocess.check_output(["id", "-un"], text=True).strip()}', lines)
         self.assertIn(f'WorkingDirectory={self.base}/current', lines)
-        exec_line = next(l for l in lines if l.startswith('ExecStart='))
+        exec_line = self.exec_line()
         python = exec_line.split('=', 1)[1].split()[0]
         self.assertTrue(os.path.isabs(python), exec_line)
         self.assertTrue(exec_line.endswith(f'-I -u {self.base}/current/service/worker.py --data-dir {self.home}/career-data-staging/lv-stat'), exec_line)
@@ -494,6 +562,113 @@ class DeployWorkerTest(unittest.TestCase):
         self.assertEqual(self.run_script(sha(1)).returncode, 0)
         self.assertEqual(release.stat().st_ino, release_inode)           # 도는 판의 폴더를 지우고 새로 만들지 않음
         self.assertEqual(self.current(), sha(1))
+
+    # --- LLM venv(줄 분류 LLM 의 anthropic, 해시 고정) -------------------------------------------
+    def test_llm_venv_is_built_from_the_lock_and_the_worker_runs_in_it(self):
+        wheels = Path(self.temp.name).resolve() / 'wheels'
+        src = self.make_source(Path(self.temp.name).resolve() / 'llm', lock=lock_line(build_package(wheels)))
+        r = self.run_script(sha(1), src=src, LV_PIP_FIND_LINKS=str(wheels))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        venv = self.base / 'releases' / sha(1) / 'venv'
+        self.assertTrue((venv / '.lv-ready').is_file())
+        got = subprocess.run([str(venv / 'bin/python3'), '-I', '-c', 'import anthropic; print(anthropic.SYNTHETIC)'],
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(got.stdout.strip(), 'True', got.stderr)
+        self.assertEqual(self.exec_line(), f'ExecStart={self.base}/current/venv/bin/python3 -I -u {self.base}/current/service/worker.py'
+                                           f' --data-dir {self.home}/career-data-staging/lv-stat')
+        self.assertEqual(self.selfcheck_python(), (str(venv / 'bin/python3'), 'anthropic yes'))
+        self.assertIn('LLM venv: anthropic 0.0.1', r.stdout.splitlines())
+        self.assertEqual(len(self.llm_venv_lines(r)), 1, r.stdout)
+        log = self.base / 'venv-build.log'
+        self.assertEqual(stat.S_IMODE(log.stat().st_mode), 0o600)
+        self.assertNotIn('Successfully installed', r.stdout + r.stderr)       # pip 출력은 서버 파일에만
+        self.assertIn('Successfully installed', log.read_text(encoding='utf-8'))
+
+    def test_a_lock_whose_hash_does_not_match_leaves_no_venv_and_warns(self):   # Review Focus 4(배포 쪽)
+        wheels = Path(self.temp.name).resolve() / 'wheels'
+        build_package(wheels)
+        src = self.make_source(Path(self.temp.name).resolve() / 'llm', lock=lock_line('0' * 64))
+        r = self.run_script(sha(1), src=src, LV_PIP_FIND_LINKS=str(wheels))
+        self.assertEqual(r.returncode, 0, r.stderr)                           # LLM 없이 규칙만으로 돈다
+        self.assertFalse((self.base / 'releases' / sha(1) / 'venv').exists())
+        self.assertNotIn('/venv/', self.exec_line())
+        self.assertIn('::warning::LLM venv 를 만들지 못해 LLM 없이 돕니다(규칙만)', r.stdout)
+        self.assertEqual(len(self.llm_venv_lines(r)), 1, r.stdout)
+        self.assertNotIn('HASHES', r.stdout + r.stderr)
+        self.assertIn('HASHES', (self.base / 'venv-build.log').read_text(encoding='utf-8'))
+
+    def test_a_lock_line_without_a_hash_is_refused(self):
+        """해시가 없는 lock 으로는 venv 를 만들지 않는다(--require-hashes).
+        lock 에 해시가 하나라도 있으면 pip 이 스스로 해시 검사를 켜므로 위 시험은 이 깃발 없이도 지난다. 해시가 하나도 없는
+        lock 은 이 깃발만 막는다."""
+        wheels = Path(self.temp.name).resolve() / 'wheels'
+        build_package(wheels)
+        src = self.make_source(Path(self.temp.name).resolve() / 'llm', lock='anthropic==0.0.1\n')
+        r = self.run_script(sha(1), src=src, LV_PIP_FIND_LINKS=str(wheels))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.base / 'releases' / sha(1) / 'venv').exists())
+        self.assertNotIn('/venv/', self.exec_line())
+        self.assertIn('::warning::LLM venv 를 만들지 못해 LLM 없이 돕니다(규칙만)', r.stdout)
+
+    def test_an_sdist_is_never_installed(self):          # --only-binary=:all:: 설치 중에 꾸러미 코드가 돌지 않게
+        sdists = Path(self.temp.name).resolve() / 'sdists'
+        src = self.make_source(Path(self.temp.name).resolve() / 'llm', lock=lock_line(build_package(sdists, sdist=True)))
+        r = self.run_script(sha(1), src=src, LV_PIP_FIND_LINKS=str(sdists))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.base / 'releases' / sha(1) / 'venv').exists())
+        self.assertIn('::warning::LLM venv 를 만들지 못해', r.stdout)
+        # pip 은 sdist 를 후보로도 보지 않는다. 이 깃발이 없으면 sdist 를 풀어 만들어 보려 하고(이 합성 sdist 는 그래도 실패),
+        # 그때 기록에는 이 줄 대신 'Processing …tar.gz' 가 남는다
+        self.assertIn('No matching distribution found for anthropic', (self.base / 'venv-build.log').read_text(encoding='utf-8'))
+
+    def test_a_venv_whose_anthropic_does_not_import_is_not_used(self):
+        """--no-deps 라 lock 에서 의존 꾸러미가 빠져도 pip 은 설치에 성공한다. 그런 venv 는 import 확인에서 걸러 쓰지 않는다."""
+        wheels = Path(self.temp.name).resolve() / 'wheels'
+        digest = build_package(wheels, init=b'import synthetic_dependency_missing_from_the_lock\n')
+        src = self.make_source(Path(self.temp.name).resolve() / 'llm', lock=lock_line(digest))
+        r = self.run_script(sha(1), src=src, LV_PIP_FIND_LINKS=str(wheels))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.base / 'releases' / sha(1) / 'venv').exists())
+        self.assertNotIn('/venv/', self.exec_line())
+        self.assertIn('::warning::LLM venv 를 만들지 못해 LLM 없이 돕니다(규칙만)', r.stdout)
+        self.assertIn('synthetic_dependency_missing_from_the_lock', (self.base / 'venv-build.log').read_text(encoding='utf-8'))
+
+    def test_without_ensurepip_on_the_server_it_warns_and_runs_on_system_python(self):
+        (self.stub / 'no-ensurepip').write_text('1')
+        wheels = Path(self.temp.name).resolve() / 'wheels'
+        src = self.make_source(Path(self.temp.name).resolve() / 'llm', lock=lock_line(build_package(wheels)))
+        r = self.run_script(sha(1), src=src, LV_PIP_FIND_LINKS=str(wheels))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('python3-venv', r.stdout)
+        self.assertIn('ensurepip', (self.base / 'venv-build.log').read_text(encoding='utf-8'))
+        self.assertNotIn('/venv/', self.exec_line())
+        self.assertNotIn('/venv/', self.selfcheck_python()[0])
+
+    def test_the_same_commit_reuses_its_venv_and_retries_one_that_failed(self):
+        root = Path(self.temp.name).resolve()
+        wheels, empty = root / 'wheels', root / 'empty'
+        empty.mkdir()
+        src = self.make_source(root / 'llm', lock=lock_line(build_package(wheels)))
+        self.assertEqual(self.run_script(sha(1), src=src, LV_PIP_FIND_LINKS=str(empty)).returncode, 0)    # 받을 꾸러미 없음
+        self.assertNotIn('/venv/', self.exec_line())
+        self.assertEqual(self.run_script(sha(1), src=src, LV_PIP_FIND_LINKS=str(wheels)).returncode, 0)   # 같은 커밋: 다시 만듦
+        ready = self.base / 'releases' / sha(1) / 'venv' / '.lv-ready'
+        self.assertTrue(ready.is_file())
+        self.assertIn('/current/venv/bin/python3 ', self.exec_line())
+        # 기록은 만들 때마다 새로 쓴다: 앞서 실패한 만들기의 까닭이 남지 않는다
+        self.assertNotIn('No matching distribution', (self.base / 'venv-build.log').read_text(encoding='utf-8'))
+        os.utime(ready, (1, 1))
+        r = self.run_script(sha(1), src=src, LV_PIP_FIND_LINKS=str(empty))                                # 만든 venv를 그대로
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(ready.stat().st_mtime, 1)
+        self.assertIn('LLM venv: anthropic 0.0.1', r.stdout.splitlines())
+
+    def test_without_a_lock_there_is_no_venv(self):
+        r = self.run_script(sha(1))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.base / 'releases' / sha(1) / 'venv').exists())
+        self.assertIn('requirements-llm.lock 이 없어 LLM venv 없이 돕니다(규칙만)', r.stdout)
+        self.assertEqual(len(self.llm_venv_lines(r)), 1, r.stdout)
 
 
 if __name__ == '__main__':
