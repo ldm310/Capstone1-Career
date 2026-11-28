@@ -33,7 +33,7 @@ import type {
   LvJob,
   LvProfile,
 } from "@/types/lv-stat";
-import { v2Profile } from "./fixtures/lv-stat-v2";
+import { v1Profile, v2Profile } from "./fixtures/lv-stat-v2";
 
 // lib/server 모듈은 `import "server-only"`로 시작한다. Next 서버 빌드는 이것을 빈 모듈로 바꾸는데
 // (next/dist/build/create-compiler-aliases.js), 이 시험은 Next 밖(Node)에서 돌아 같은 빈 모듈로 잇는다.
@@ -948,6 +948,12 @@ test.describe("store", () => {
     expect(await store.readProfile("staging", "subject-a")).toEqual(
       storedProfile("subject-a"),
     );
+    // 뒤 시험이 쓰는 1판 fixture도 그대로 읽는다. 계정은 2판 fixture(경쟁자 시험의 나)와 달라야
+    // 경쟁자 시험에서 1판 프로필이 '같은 계정' 규칙이 아니라 '2판만' 규칙으로 빠진다.
+    const v1 = v1Profile("subject-a");
+    await writeJson(profileFile("staging", "subject-a"), v1);
+    expect(await store.readProfile("staging", "subject-a")).toEqual(v1);
+    expect(v1.login).not.toBe(v2.login);
     // 웹이 읽지 않는 칸(variables)과 모르는 칸은 모양을 보지 않는다. L에는 byLanguage가 없다.
     const loose = withField(
       withField(v2, "categories.B.variables", "아무 값"),

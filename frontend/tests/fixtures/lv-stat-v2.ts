@@ -114,6 +114,8 @@ export function v2Profile(
 }
 
 // 1판 프로필: v2Profile과 같은 카테고리 name·lv·unknown·L.languages·best이고, 1판 칸만 있다.
+// 계정(login)은 v2Profile과 다르다. 경쟁자 시험의 나는 v2Profile 계정이라, 같으면 1판 프로필이
+// '2판만' 규칙이 아니라 '같은 계정' 규칙으로 빠져 그 시험이 실패할 수 없다.
 export function v1Profile(subjectId = "synthetic-subject"): LvProfile {
   const p = v2Profile(subjectId);
   const v1Category = ({ name, lv, unknown }: LvCategory): LvCategory => ({
@@ -128,7 +130,7 @@ export function v1Profile(subjectId = "synthetic-subject"): LvProfile {
     labels: p.labels,
     namespace: p.namespace,
     subjectId: p.subjectId,
-    login: p.login,
+    login: "synthetic-v1-user",
     jobId: p.jobId,
     analyzedAt: p.analyzedAt,
     repos: p.repos,
