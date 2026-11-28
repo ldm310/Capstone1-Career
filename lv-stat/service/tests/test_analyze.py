@@ -550,6 +550,52 @@ class AnalyzeTest(unittest.TestCase):
                 self.assertEqual([r["full_name"] for r in repos], ["tester/app"])
                 self.assertEqual(notes, ["커밋 검색을 하지 못해 남의 레포를 다 찾지 못함"])
 
+    def test_search_result_renamed_to_a_known_repo_is_counted_once(self):
+        # 커밋 검색이 옛 이름을 줄 수 있다. repos/{옛 이름}은 지금 이름의 정보를 준다. 이미 찾은 레포면 다시 넣지 않는다.
+        self.user()
+        app, lib = repo_obj("tester/app", "2026-03-01T00:00:00Z"), repo_obj("someone/lib", "2026-03-02T00:00:00Z")
+        self.owned([app])
+        items = [{"sha": "b" * 40, "repository": {"full_name": f, "fork": False, "private": False,
+                                                    "owner": {"login": f.split("/")[0]}}}
+                 for f in ("olduser/app", "someone/lib", "someone/old-lib")]
+        self.api.routes[SEARCH] = (200, {"total_count": 3, "incomplete_results": False, "items": items}, {})
+        self.api.routes["/repos/olduser/app"] = (200, app, {})
+        self.api.routes["/repos/someone/lib"] = (200, lib, {})
+        self.api.routes["/repos/someone/old-lib"] = (200, lib, {})
+        _, repos = analyze.discover("tester", [])
+        self.assertEqual([r["full_name"] for r in repos], ["someone/lib", "tester/app"])
+        self.assertEqual({r["full_name"]: r["owned"] for r in repos}, {"someone/lib": False, "tester/app": True})
+        # 옛 이름이 먼저 와도(someone/old-lib → someone/lib → olduser/app) 한 번만: 옛 이름으로 넣은 레포는 정식 이름도 찾은 이름이다
+        self.api.routes[SEARCH] = (200, {"total_count": 3, "incomplete_results": False, "items": items[::-1]}, {})
+        _, repos = analyze.discover("tester", [])
+        self.assertEqual([r["full_name"] for r in repos], ["someone/lib", "tester/app"])
+
+    def test_owned_commit_check_error_keeps_the_repo(self):
+        # 「제안」 내 커밋 확인이 GitHub 오류(5xx를 3번 다시 해도 실패, 2차 한도 403)면 그 레포를 넣는다(색인이 다시 묻는다)
+        for name, broken in (("5xx", (502, {"message": "Bad Gateway"}, {})),
+                             ("secondary limit", (403, {"message": "You have exceeded a secondary rate limit."},
+                                                  {"Retry-After": "60", "X-RateLimit-Remaining": "25"}))):
+            with self.subTest(name), mock.patch.object(analyze.G, "_sleep", lambda s: None):
+                self.api.routes.clear()
+                self.user()
+                good, flaky = repo_obj("tester/good", "2026-03-01T00:00:00Z"), repo_obj("tester/flaky", "2026-03-02T00:00:00Z")
+                self.owned([good, flaky])
+                self.api.routes[commit_check(flaky)] = broken
+                _, repos = analyze.discover("tester", [])
+                self.assertEqual([r["full_name"] for r in repos], ["tester/flaky", "tester/good"])
+
+    def test_discover_rate_limit_is_raised(self):
+        # 계정·본인 소유 목록·내 커밋 확인의 호출 한도는 그대로 올린다(작업자가 그 글로 요청을 닫음). 커밋 검색만 best-effort.
+        app = repo_obj("tester/app", "2026-03-01T00:00:00Z")
+        for name, target in (("user", "/users/tester"), ("owned list", OWNED), ("commit check", commit_check(app))):
+            with self.subTest(name):
+                self.api.routes.clear()
+                self.user()
+                self.owned([app])
+                self.api.routes[target] = rate_limited()
+                with self.assertRaisesRegex(analyze.G.RateLimited, RATE_MESSAGE):
+                    analyze.discover("tester", [])
+
     # ---------------- 받기
     def test_clone_command_and_env(self):
         calls = []
@@ -578,14 +624,19 @@ class AnalyzeTest(unittest.TestCase):
             return 128, "", "fatal: repository not found"
 
         def hang(argv, env, timeout):
+            os.makedirs(os.path.join(argv[-1], ".git"))   # 받다 만 폴더
             return None, "", ""                          # 시간을 넘김
 
-        for name, runner in (("fail", fail), ("timeout", hang)):
-            with self.subTest(name):
-                dest = os.path.join(self.tmp, "c-" + name)
-                with self.assertLogs("analyze", "WARNING"):
-                    self.assertFalse(analyze.clone("tester/demo", dest, True, 30, run=runner))
-                self.assertFalse(os.path.exists(dest))   # 받다 만 폴더는 지운다(표시도 없음)
+        with self.subTest("fail"):
+            dest = os.path.join(self.tmp, "c-fail")
+            with self.assertLogs("analyze", "WARNING"):
+                self.assertFalse(analyze.clone("tester/demo", dest, True, 30, run=fail))
+            self.assertFalse(os.path.exists(dest))       # 받다 만 폴더는 지운다(표시도 없음)
+        with self.subTest("timeout"):                    # 시간을 넘김: 받기 실패(거짓)가 아니라 CloneTimedOut
+            dest = os.path.join(self.tmp, "c-timeout")
+            with self.assertLogs("analyze", "WARNING"), self.assertRaises(analyze.CloneTimedOut):
+                analyze.clone("tester/demo", dest, True, 30, run=hang)
+            self.assertFalse(os.path.exists(dest))       # 받다 만 폴더는 지운다(표시도 없음)
 
     # ---------------- 단계 실행
     def test_run_step_passes_token_only_to_index(self):
@@ -693,6 +744,11 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual(str(cm.exception), "레포를 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.")
         self.assertEqual(clone.calls, [])
         self.assertFalse(os.path.exists(self.home(job)))
+        notes, home = [], tempfile.mkdtemp(dir=self.tmp)
+        with self.assertRaises(analyze.UserError):
+            analyze._clone_all([dict(full_name="tester/demo", default_branch="main", size=10, pushed_at=None, owned=True)],
+                               home, time.time() - 1, Progress(), clone, notes)
+        self.assertEqual(notes, ["시간 상한에 닿아 레포 1개는 받지 못함"])
 
     def test_time_limit_keeps_cloned_repos(self):
         # 받는 중에 받기 몫이 60초 아래로 남으면 더 받지 않고, 받은 레포만으로 끝까지 분석한다(검토 1).
@@ -716,6 +772,23 @@ class AnalyzeTest(unittest.TestCase):
         p = self.run_analyze(job, clone)
         self.check_profile(p, job)
         self.assertEqual(p["repos"], {"found": 2, "analyzed": 1, "failed": 1, "notes": ["레포 1개는 받지 못함"]})
+
+    def test_clone_cut_by_the_clone_share_is_a_time_limit_note_not_a_failure(self):
+        # 받는 중에 받기 몫이 다 되어 clone이 끊기면(CloneTimedOut) 그 레포와 뒤의 레포는 '시간 상한' 메모 한 줄로 센다(받기 실패 아님)
+        self.account(["tester/new", "tester/cut", "tester/later"])
+        local, calls = LocalClone({"tester/new": self.make_src("new", PY_COMMITS)}, self.genv), []
+
+        def clone_fn(full, dest, big, timeout):
+            calls.append(full)
+            if full == "tester/cut":
+                raise analyze.CloneTimedOut(full)
+            return local(full, dest, big, timeout)
+
+        job = new_job()
+        p = self.run_analyze(job, clone_fn)
+        self.check_profile(p, job)
+        self.assertEqual(calls, ["tester/new", "tester/cut"])
+        self.assertEqual(p["repos"], {"found": 3, "analyzed": 1, "failed": 0, "notes": ["시간 상한에 닿아 레포 2개는 받지 못함"]})
 
     # ---------------- 디스크 여유(「Claude 임시값」 DISK_FLOOR 2GiB, 운영 웹과 같은 디스크)
     def test_disk_floor_stops_cloning_with_note(self):
@@ -744,7 +817,7 @@ class AnalyzeTest(unittest.TestCase):
         # 작업자 로그(journal)에 경고 한 줄: 수만 남긴다(경로·레포 이름 없음). 남은 공간 2GiB+10KB = 2048MiB,
         # 50KB 레포를 받으면 2GiB−40KB = 2047MiB, 남길 공간 2048MiB
         stops = [r.getMessage() for r in logs.records if "디스크" in r.getMessage()]
-        self.assertEqual(stops, ["디스크 여유가 모자라 레포 받기를 멈춤: 레포 2개 중 1개 받음, 1개는 받지 않음"
+        self.assertEqual(stops, ["디스크 여유가 모자라 레포 받기를 멈춤: 레포 2개 중 1개 받음, 0개는 받기 실패, 1개는 받지 않음"
                                  "(남은 공간 2048 MiB, 다음 레포를 받으면 2047 MiB < 남길 공간 2048 MiB)"])
         self.assertNotIn("tester/", stops[0])
         self.assertNotIn(self.tmp, stops[0])
@@ -787,10 +860,30 @@ class AnalyzeTest(unittest.TestCase):
                         self.assertEqual(str(cm.exception), "레포를 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.")
                         self.assertEqual((calls, notes), ([], ["디스크 여유가 모자라 레포 1개는 받지 못함"]))
                         self.assertEqual([r.getMessage() for r in logs.records],
-                                         ["디스크 여유가 모자라 레포 받기를 멈춤: 레포 1개 중 0개 받음, 1개는 받지 않음"
+                                         ["디스크 여유가 모자라 레포 받기를 멈춤: 레포 1개 중 0개 받음, 0개는 받기 실패, 1개는 받지 않음"
                                           "(남은 공간 %d MiB, 다음 레포를 받으면 %d MiB < 남길 공간 2048 MiB)" % logged])
                         self.assertNotIn("tester/", logs.output[0])
                         self.assertNotIn(home, logs.output[0])
+
+    def test_disk_stop_log_counts_failed_clones(self):
+        # 받기 전 점검이 멈출 때의 경고 한 줄: 받음 + 받기 실패 + 받지 않음 = 전체
+        self.user()
+        self.owned([repo_obj("tester/gone", "2026-03-03T00:00:00Z", size=10),
+                    repo_obj("tester/new", "2026-03-02T00:00:00Z", size=10),
+                    repo_obj("tester/old", "2026-03-01T00:00:00Z", size=50)])
+        clone = LocalClone({"tester/new": self.make_src("new", PY_COMMITS),
+                            "tester/old": self.make_src("old", GO_COMMITS)}, self.genv)   # tester/gone은 받지 못함
+        job = new_job()
+        with mock.patch.object(analyze, "_disk_free", lambda path: analyze.DISK_FLOOR + 10 * 1024), \
+                self.assertLogs("analyze", "WARNING") as logs:
+            p = self.run_analyze(job, clone)
+        self.check_profile(p, job)
+        self.assertEqual([f for f, _, _ in clone.calls], ["tester/gone", "tester/new"])
+        self.assertEqual(p["repos"], {"found": 3, "analyzed": 1, "failed": 1,
+                                      "notes": ["디스크 여유가 모자라 레포 1개는 받지 못함", "레포 1개는 받지 못함"]})
+        stops = [r.getMessage() for r in logs.records if "디스크" in r.getMessage()]
+        self.assertEqual(stops, ["디스크 여유가 모자라 레포 받기를 멈춤: 레포 3개 중 1개 받음, 1개는 받기 실패, 1개는 받지 않음"
+                                 "(남은 공간 2048 MiB, 다음 레포를 받으면 2047 MiB < 남길 공간 2048 MiB)"])
 
     def test_disk_watchdog_stops_a_running_clone_with_note(self):
         # 받는 중에 남은 공간이 DISK_FLOOR 밑으로 내려가면 시간 초과처럼 그 clone의 프로세스 묶음 전체를 끝낸다(시간 초과와는

@@ -4,8 +4,9 @@ analyze(job, work_root, deadline, progress)가 CONTRACT.md의 profile을 돌려�
 - 2단계 규칙 코드(s2/)는 고치지 않고 감싼다. s2 모듈은 불러올 때 작업 폴더(LV_S2_HOME)를 정하므로, 단계마다 새 프로세스
   (python3 -I -B, LV_S2_HOME = 요청 작업 폴더의 절대 경로)로 돌린다. 계산(calc)도 자식 프로세스에서 한다(요청끼리 섞이지 않게).
   -B: -I는 PYTHONDONTWRITEBYTECODE를 읽지 않으므로, 코드 폴더에 컴파일 파일을 쓰지 않게 따로 준다.
-- 레포 찾기(GitHub API, GET만): 본인 소유 공개·포크 아닌 레포 중 기본 브랜치에 내 커밋이 있는 것 + 커밋 검색으로 찾은 남의
-  공개·포크 아닌 레포. 최근 push 순으로 자른다. 커밋 검색은 best-effort(한도·오류면 notes에 남기고 계속).
+- 레포 찾기(GitHub API, GET만): 본인 소유 공개·포크 아닌 레포 중 기본 브랜치에 내 커밋이 있는 것(「제안」 확인이 GitHub 오류면
+  넣음) + 커밋 검색으로 찾은 남의 공개·포크 아닌 레포(옛 이름으로 찾은 레포는 정식 이름으로 한 번만). 최근 push 순으로 자른다.
+  커밋 검색은 best-effort(한도·오류면 notes에 남기고 계속).
 - 받기: git clone --no-checkout. 1MB 넘는 파일 내용은 받지 않고, 큰 레포는 내용 없이 받은 뒤 .git/lv-partial을 만든다(s2_index가
   내 경로만 받는다). 토큰 없이 받는다(s2lib.GENV). 토큰은 GitHub API(이 프로세스의 ghapi, 색인 단계)에만 쓴다.
   받은 레포의 코드는 실행하지 않는다(git 명령만).
@@ -91,6 +92,10 @@ class DiskLow(Exception):
     """받는 중에 디스크 여유가 DISK_FLOOR 밑으로 내려가 받기를 멈춤(clone이 올리고 _clone_all이 받기를 그만둔다)."""
 
 
+class CloneTimedOut(Exception):
+    """받는 중에 받기 몫(clone의 timeout)을 넘겨 받기를 멈춤(clone이 올리고 _clone_all이 받기를 그만둔다. 받기 실패로 세지 않는다)."""
+
+
 def now_iso():
     """지금(UTC)을 ISO 8601로. 예: '2026-11-28T01:02:03Z'"""
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
@@ -118,7 +123,9 @@ def _repo_path(full_name):
 
 def _searched(login, names, notes):
     """커밋 검색(작성자 = login)으로 찾은 레포 중 names(이미 찾은 레포, 소문자)에 없는 공개·포크 아닌 레포. 정보는 repos/{full}로
-    받는다. best-effort: 호출 한도(RateLimited)나 그 밖의 GitHub 오류(2차 한도 403 + Retry-After 등)면 notes에 남기고 찾은 만큼."""
+    받는다. 커밋 검색은 옛 이름(이름 바꿈·옮김)을 줄 수 있고 repos/{옛 이름}은 지금 레포의 정보를 주므로, 정식 이름(그 정보의
+    full_name)이 검색 이름과 다르고 이미 찾은 레포면 넣지 않는다.
+    best-effort: 호출 한도(RateLimited)나 그 밖의 GitHub 오류(2차 한도 403 + Retry-After 등)면 notes에 남기고 찾은 만큼."""
     found, me = [], login.lower()
     try:
         items = G.get_all(f'search/commits?q=author:{G.q(login)}&sort=committer-date&order=desc&per_page=100',
@@ -131,6 +138,10 @@ def _searched(login, names, notes):
             names.add(full.lower())
             info = G.get(f'repos/{_repo_path(full)}')
             if info and not info.get('fork') and not info.get('private'):
+                canon = info['full_name'].lower()
+                if canon != full.lower() and canon in names:
+                    continue                 # 옛 이름으로 찾은, 이미 찾은 레포
+                names.add(canon)
                 found.append(_repo(info, owned=(info.get('owner') or {}).get('login', '').lower() == me))
     except (G.RateLimited, G.GitHubError):
         notes.append(NOTE_SEARCH)
@@ -140,7 +151,8 @@ def _searched(login, names, notes):
 def discover(login, notes):
     """계정의 분석할 레포 -> (정식 login, [{full_name, default_branch, size(KB), pushed_at, owned}]).
     pushed_at 최근 순으로 MAX_REPOS개까지. 본인 소유 레포는 기본 브랜치에 내 커밋이 있는 것만(차례대로 물어 자른 뒤로는 묻지 않음).
-    계정이 없거나 조직이면 UserError. 호출 한도(RateLimited)는 그대로 올린다(커밋 검색만 best-effort)."""
+    계정이 없거나 조직이면 UserError. 호출 한도(RateLimited)는 그대로 올린다(커밋 검색만 best-effort). 「제안」 본인 소유 레포의
+    내 커밋 확인이 그 밖의 GitHub 오류(GitHubError)면 그 레포를 넣는다(색인이 내 커밋을 다시 묻는다)."""
     user = G.get(f'users/{G.q(login)}')
     if not isinstance(user, dict) or not user.get('login'):
         raise UserError(MSG_NO_USER)
@@ -164,9 +176,13 @@ def discover(login, notes):
         if len(repos) == MAX_REPOS:
             notes.append(f'레포가 많아 최근 {MAX_REPOS}개만 봄')
             break
-        if r['owned'] and not G.get(f"repos/{_repo_path(r['full_name'])}/commits?author={G.q(login)}&per_page=1"
-                                    f"&sha={G.q(r['default_branch'])}"):
-            continue                         # 기본 브랜치에 내 커밋이 없음(빈 레포는 409 → 없음)
+        if r['owned']:
+            try:
+                if not G.get(f"repos/{_repo_path(r['full_name'])}/commits?author={G.q(login)}&per_page=1"
+                             f"&sha={G.q(r['default_branch'])}"):
+                    continue                 # 기본 브랜치에 내 커밋이 없음(빈 레포는 409 → 없음)
+            except G.GitHubError:            # 「제안」 확인하지 못함(5xx를 다시 해도 실패, 2차 한도 403 등): 넣는다. 색인이 다시
+                pass                         # 묻고, 실패하면 repos.failed. 호출 한도(RateLimited)는 GitHubError가 아니라 그대로 올라간다
         repos.append(r)
     return login, repos
 
@@ -242,9 +258,10 @@ def run_step(script, home, timeout, poll=None):
 # ---------------- 받기
 def clone(full_name, dest, big, timeout, run=None):
     """https://github.com/<full_name>.git을 dest에 받는다(--no-checkout, 토큰 없이 s2lib.GENV). 1MB 넘는 파일 내용은 받지 않고,
-    큰 레포(big)는 내용 없이 받은 뒤 .git/lv-partial을 만든다. timeout초를 넘기면 그만둔다. 받는 중에 dest 디스크의 남은 공간이
-    DISK_FLOOR 밑으로 내려가면 그만두고 DiskLow를 올린다. run은 시험용 자리(기본은 새 세션 자식 프로세스와 디스크 감시, 시간을
-    넘기거나 디스크가 모자라면 묶음 전체를 끝냄). -> 받았으면 참(못 받으면 dest를 지운다)"""
+    큰 레포(big)는 내용 없이 받은 뒤 .git/lv-partial을 만든다. timeout초를 넘기면 그만두고 CloneTimedOut을 올린다. 받는 중에 dest
+    디스크의 남은 공간이 DISK_FLOOR 밑으로 내려가면 그만두고 DiskLow를 올린다. run은 시험용 자리(기본은 새 세션 자식 프로세스와
+    디스크 감시, 시간을 넘기거나 디스크가 모자라면 묶음 전체를 끝냄). -> 받았으면 참, 받기가 실패하면 거짓(멈추거나 못 받으면
+    dest를 지운다)"""
     s2 = _s2lib()
     argv = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.file.allow=never', 'clone', '--no-checkout', '--no-tags',
             '--quiet', '--filter=blob:none' if big else '--filter=blob:limit=1m', f'https://github.com/{full_name}.git', dest]
@@ -256,8 +273,12 @@ def clone(full_name, dest, big, timeout, run=None):
         log.warning('레포 받기 멈춤(디스크 여유 모자람) %s', full_name)
         shutil.rmtree(dest, ignore_errors=True)
         raise DiskLow(full_name)
+    if rc is None:
+        log.warning('레포 받기 멈춤(시간 상한) %s', full_name)
+        shutil.rmtree(dest, ignore_errors=True)
+        raise CloneTimedOut(full_name)
     if rc != 0:
-        log.warning('레포 받기 실패 %s: %s', full_name, '시간 초과' if rc is None else err.strip()[-300:])
+        log.warning('레포 받기 실패 %s: %s', full_name, err.strip()[-300:])
         shutil.rmtree(dest, ignore_errors=True)
         return False
     if big:
@@ -276,9 +297,10 @@ def _branches(d):
 
 
 def _clone_all(repos, home, clone_end, progress, clone_fn, notes):
-    """레포를 차례로 받는다. 받기 몫(clone_end까지)이 CLONE_MIN_S초 아래로 남거나 디스크 여유가 모자라면(받기 전: home 디스크의
-    남은 공간 − 예상 크기 < DISK_FLOOR, 받는 중: clone_fn이 DiskLow) 그 레포부터는 받지 않고 notes에 한 줄을 남긴다. 예상 크기는
-    큰 레포면 BIG_REPO_EST, 아니면 GitHub size(KB) × 1024다. -> (people.json의 레포 칸 목록, 받지 못한 수). 하나도 못 받으면 UserError."""
+    """레포를 차례로 받는다. 받기 몫(clone_end까지)이 CLONE_MIN_S초 아래로 남거나(받는 중에 다 되면 clone_fn이 CloneTimedOut)
+    디스크 여유가 모자라면(받기 전: home 디스크의 남은 공간 − 예상 크기 < DISK_FLOOR, 받는 중: clone_fn이 DiskLow) 그 레포부터는
+    받지 않고 notes에 한 줄을 남긴다(받기 실패로 세지 않음). 예상 크기는 큰 레포면 BIG_REPO_EST, 아니면 GitHub size(KB) × 1024다.
+    -> (people.json의 레포 칸 목록, 받기가 실패한 수). 하나도 못 받으면 UserError."""
     os.makedirs(os.path.join(home, 'repos'))
     entries, failed, total = [], 0, len(repos)
     progress('레포 받기', 0, total)
@@ -292,9 +314,9 @@ def _clone_all(repos, home, clone_end, progress, clone_fn, notes):
         if free - est < DISK_FLOOR:
             notes.append(NOTE_DISK_CLONE.format(n=total - i))
             # 작업자 로그(journal)에는 수만 남긴다(경로·레포 이름 없음). DISK_FLOOR를 다시 정할 때 본다
-            log.warning('디스크 여유가 모자라 레포 받기를 멈춤: 레포 %d개 중 %d개 받음, %d개는 받지 않음'
+            log.warning('디스크 여유가 모자라 레포 받기를 멈춤: 레포 %d개 중 %d개 받음, %d개는 받기 실패, %d개는 받지 않음'
                         '(남은 공간 %d MiB, 다음 레포를 받으면 %d MiB < 남길 공간 %d MiB)',
-                        total, len(entries), total - i, free // MIB, (free - est) // MIB, DISK_FLOOR // MIB)
+                        total, len(entries), failed, total - i, free // MIB, (free - est) // MIB, DISK_FLOOR // MIB)
             break
         # 키는 파일·폴더 이름으로 쓴다: 차례 번호(겹치지 않음) + 영문·숫자·._-만 남긴 이름
         key = '%02d-%s' % (i + 1, re.sub(r'[^A-Za-z0-9._-]', '_', r['full_name'].replace('/', '__'))[:80])
@@ -303,6 +325,9 @@ def _clone_all(repos, home, clone_end, progress, clone_fn, notes):
             cloned = clone_fn(r['full_name'], dest, big, left)
         except DiskLow:                      # 받는 중에 모자람: 이 레포와 뒤의 레포는 받지 않음(받기 실패로 세지 않음)
             notes.append(NOTE_DISK_CLONE.format(n=total - i))
+            break
+        except CloneTimedOut:                # 받는 중에 받기 몫이 다 됨: 이 레포와 뒤의 레포는 받지 않음(받기 실패로 세지 않음)
+            notes.append(f'시간 상한에 닿아 레포 {total - i}개는 받지 못함')
             break
         if cloned:
             # PR 목록은 본인 소유·포크 아님·400MB 이하 레포만 받는다(2단계 범위. s2_index는 레포의 PR을 끝까지 받는다)
