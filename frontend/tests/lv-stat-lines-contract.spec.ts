@@ -9,6 +9,7 @@ import type * as LvLines from "@/lib/server/lv-lines";
 import type * as Store from "@/lib/server/store";
 import {
   captureErrors,
+  closeDb,
   registerServerOnlyHook,
 } from "./fixtures/contract-hooks";
 import {
@@ -752,13 +753,6 @@ test.describe("competitors", () => {
   // 이 describe가 바꾸는 환경 변수. 시험마다 처음 값으로 되돌린다.
   const envKeys = ["CAREER_DATA_DIR", "CAREER_PROFILE_NAMESPACE"] as const;
   const savedEnv: Partial<Record<(typeof envKeys)[number], string>> = {};
-
-  // store.ts db()가 globalThis에 둔 SQLite 연결을 닫고 지운다. 다음 db()는 그때의 CAREER_DATA_DIR에 새로 연다.
-  function closeDb() {
-    const shared = globalThis as unknown as { careerDb?: { close(): void } };
-    shared.careerDb?.close();
-    delete shared.careerDb;
-  }
 
   test.beforeAll(async () => {
     competitors = await import("@/lib/server/lv-competitors");

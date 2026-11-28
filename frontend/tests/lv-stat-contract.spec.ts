@@ -36,6 +36,7 @@ import type {
 } from "@/types/lv-stat";
 import {
   captureErrors,
+  closeDb,
   registerServerOnlyHook,
 } from "./fixtures/contract-hooks";
 import {
@@ -1430,13 +1431,6 @@ test.describe("profile levels", () => {
   const pools = globalThis as unknown as {
     careerLevelPool?: { end(): Promise<void> };
   };
-  // store.ts db()가 globalThis에 둔 SQLite 연결(경쟁자 평균이 ★한 회원을 읽는다)을 닫고 지운다. 다음 db()는 그때의
-  // CAREER_DATA_DIR에 새로 연다. 그래서 시험마다 빈 SQLite다.
-  function closeDb() {
-    const shared = globalThis as unknown as { careerDb?: { close(): void } };
-    shared.careerDb?.close();
-    delete shared.careerDb;
-  }
 
   // 가짜 백엔드: 공고 9101의 팀 문장(Spring /api/postings/{id}/skill-categories 모양, 합성 글)을 준다. 분석 결과
   // 답(LV_STAT)은 줄 기록으로 계산하므로 백엔드를 부르지 않는다. 받은 요청은 requests에 쌓인다.

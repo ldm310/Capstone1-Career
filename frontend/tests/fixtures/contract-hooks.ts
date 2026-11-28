@@ -34,3 +34,11 @@ export function captureErrors() {
     },
   };
 }
+
+// store.ts db()가 globalThis에 둔 SQLite 연결(careerDb)을 닫고 지운다. 다음 db()는 그때의 CAREER_DATA_DIR에 새로 연다.
+// 시험 파일의 beforeEach(CAREER_DATA_DIR 값을 바꾸기 전)와 afterEach에서 부르면 시험마다 빈 SQLite다.
+export function closeDb() {
+  const shared = globalThis as unknown as { careerDb?: { close(): void } };
+  shared.careerDb?.close();
+  delete shared.careerDb;
+}
