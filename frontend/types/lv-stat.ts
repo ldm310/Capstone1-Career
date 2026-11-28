@@ -37,14 +37,15 @@ export interface LvProfile {
 // 기술별 계산 2단계(작업자 phase2)의 상태.
 export type LvPhase2 = "done" | "running" | "cut" | "skipped";
 
-// 기술·종류·갈래·언어 하나의 LV(판정 불가면 null), 모름 수, 그 값을 낸 레포 수.
+// 기술·종류·갈래·언어 하나의 LV(판정 불가면 null). 작업자는 모름 수(unknown)와 그 값을 낸 레포 수(repos)도 쓴다(약속 C3).
 export interface LvSubLevel {
   lv: number | null;
-  unknown: number;
-  repos: number;
+  // readProfile이 모양을 보지 않아 타입도 unknown이다. 읽는 쪽이 쓰기 전에 먼저 확인해야 한다.
+  unknown?: unknown;
+  repos?: unknown;
 }
 
-// 변수 하나: 잰 값, 단계(0~5), 모름인지.
+// 작업자가 variables에 쓰는 변수 하나의 모양(약속 C3)을 적어 둔 것이다: 잰 값, 단계(0~5), 모름인지. 웹은 확인하지 않는다.
 export interface LvVariable {
   value: number | null;
   stage: number | null;
@@ -53,8 +54,8 @@ export interface LvVariable {
 
 // 2판 카테고리에 더한 칸: 변수와, 기술·종류·갈래마다 그것만으로 다시 센 LV.
 export interface LvBreakdown {
-  // 웹은 읽지 않아 모양도 보지 않는다(readProfile).
-  variables?: Record<string, LvVariable>;
+  // readProfile이 모양을 보지 않아 타입도 unknown이다. 읽는 쪽이 쓰기 전에 먼저 확인해야 한다(작업자 모양은 LvVariable).
+  variables?: unknown;
   byTech: Record<string, LvSubLevel>;
   byKind: Record<string, LvSubLevel>; // 키는 정의 파일의 종류 이름(backend_framework·rdbms·cloud …)
   byBranch: Record<string, LvSubLevel>;
