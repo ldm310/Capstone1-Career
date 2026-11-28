@@ -11,6 +11,17 @@ export interface SavedPostingLevel {
     "SYNTHETIC_APPLICANTS" | "VERIFIED_APPLICANTS" | "REQUIREMENT" | null;
   evaluationKind: "DEMO" | "CONFIRMED";
   evaluatedAt: string;
+  // 아래 둘은 LV_STAT 2판 행만 준다(공고 줄 점수, lib/lv-stat/lines.ts의 lineRow). 2판 행의 keywordId는 줄 키,
+  // text는 빈 글, categoryCodes는 그 줄에서 재는 카테고리, usedCodes는 그중 값을 낸 카테고리다.
+  // categoryValues: 카테고리마다 그 줄의 값 × 20(0~100 정수, 모름이면 null). unknownCodes: 값이 모름인 카테고리.
+  categoryValues?: Partial<Record<string, number | null>>;
+  unknownCodes?: string[];
+}
+// LV_STAT 2판 공고의 축 하나: 그 카테고리 값을 아는 줄의 평균 × 20(0~100 정수), 아는 줄 수, 모름인 줄 수.
+export interface LvAxis {
+  score: number;
+  lines: number;
+  unknownLines: number;
 }
 export interface PostingLevels {
   jobId: string;

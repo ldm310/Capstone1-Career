@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type * as Lines from "@/lib/lv-stat/lines";
 import type * as LvLines from "@/lib/server/lv-lines";
 import {
   captureErrors,
@@ -12,6 +13,9 @@ import {
   line,
   mappingReport,
   name,
+  sub,
+  v1Profile,
+  v2Profile,
   writeLines,
 } from "./fixtures/lv-stat-v2";
 
@@ -298,5 +302,389 @@ test.describe("line store", () => {
       expect(await lines.postingLines("be:9201")).toEqual(notYet);
     }
     expect(errors.calls).toEqual(broken.flatMap(() => [ignored, ignored]));
+  });
+});
+
+// 줄 점수와 축 값(약속 C4와 웹 보충 W1~W6). 줄의 뜻은 주석에만 쓰고, 기대값은 fixture 값에서 손으로 셌다.
+test.describe("line score", () => {
+  let lineCodes: typeof Lines.lineCodes;
+  let lineValues: typeof Lines.lineValues;
+  let lineRow: typeof Lines.lineRow;
+  let postingAxisCodes: typeof Lines.postingAxisCodes;
+  let postingAxes: typeof Lines.postingAxes;
+
+  // 순수 모듈이지만 위 describe처럼 beforeAll에서 읽는다(모듈이 없으면 이 describe만 실패한다).
+  test.beforeAll(async () => {
+    ({ lineCodes, lineValues, lineRow, postingAxisCodes, postingAxes } =
+      await import("@/lib/lv-stat/lines"));
+  });
+
+  const P = v2Profile();
+  const V1 = v1Profile();
+  const R = {
+    awsBackend: line(1, {
+      categories: ["O", "B"],
+      names: [name("AWS", "cloud", "O")],
+    }), // 'AWS 기반 백엔드 개발'
+    javaSpring: line(2, {
+      categories: ["L", "B"],
+      names: [
+        name("Java", "language", "L"),
+        name("Java", "language", "B"),
+        name("Spring", "backend_framework", "B", "choose"),
+      ],
+    }),
+    mysqlExample: line(3, {
+      categories: ["D"],
+      names: [name("MySQL", "rdbms", "D", "example")],
+    }), // 'MySQL 등 관계형 DB'
+    kafka: line(4, { categories: ["E"], names: [name("Kafka", "mq", "E")] }),
+    aurora: line(5, {
+      categories: ["D"],
+      names: [name("Aurora", "rdbms", "D")],
+    }), // 진짜 정의에서도 잴 수 없는 rdbms 이름(Task A4 UNDETECTABLE)
+    redis: line(6, {
+      categories: ["D", "B"],
+      names: [name("Redis", "nosql", "D"), name("Redis", "nosql", "B")],
+    }),
+    async: line(7, {
+      categories: ["B"],
+      branches: [{ branch: "async", category: "B" }],
+    }),
+    batch: line(8, {
+      categories: ["B"],
+      branches: [{ branch: "batch", category: "B" }],
+    }),
+    cloud: line(9, {
+      categories: ["O"],
+      kinds: [{ kind: "cloud", category: "O" }],
+    }),
+    aiTool: line(10, { categories: ["A"], aiTool: true }),
+    frontend: line(11, { categories: ["F"] }),
+    react: line(12, {
+      categories: ["F"],
+      names: [name("React", "frontend_framework", "F")],
+    }),
+    python: line(13, {
+      categories: ["L"],
+      names: [name("Python", "language", "L")],
+    }),
+    go: line(14, { categories: ["L"], names: [name("Go", "language", "L")] }),
+    qsh: line(15, { status: "excluded", reason: "qsh" }),
+    undecided: line(16, { status: "undecided", categories: ["B"] }),
+    llm: line(17, {
+      categories: ["A"],
+      branches: [{ branch: "llm", category: "A" }],
+    }),
+    plainLWithQ: line(18, { categories: ["L", "Q"] }),
+    fallback: line(19, { categories: ["B"], cause: "no_key" }), // 규칙 대체 답으로 매핑된 줄
+    nosqlKind: line(20, {
+      categories: ["D"],
+      kinds: [{ kind: "nosql", category: "D" }],
+    }),
+    auroraBackend: line(21, {
+      categories: ["D", "B"],
+      names: [name("Aurora", "rdbms", "D")],
+    }),
+    auroraExample: line(22, {
+      categories: ["D"],
+      names: [name("Aurora", "rdbms", "D", "example")],
+    }), // 'Aurora 등 관계형 DB'
+  };
+  test("rule 2: a written name scores only by that name; other categories use rule 5", () => {
+    expect(lineValues(R.awsBackend, P)).toEqual({ O: 1.0, B: 2.4 });
+    expect(lineValues(R.javaSpring, P)).toEqual({ L: 2.5, B: 2.4 });
+    expect(lineValues(R.python, P)).toEqual({ L: 3.5 });
+    expect(lineValues(R.go, P)).toEqual({ L: 0 });
+  });
+  test("rule 4 example: the same kind also counts", () =>
+    expect(lineValues(R.mysqlExample, P)).toEqual({ D: 3.0 }));
+  test("rule 4 example: the kind is a candidate only when its byKind lv is a number (W4)", () => {
+    expect(lineValues(R.auroraExample, P)).toEqual({ D: 3.0 }); // Aurora는 모름, rdbms 3.0
+    const nullKind = v2Profile(
+      undefined,
+      (x) => (x.categories.D.byKind = { rdbms: sub(null) }),
+    );
+    const noKind = v2Profile(undefined, (x) => (x.categories.D.byKind = {}));
+    expect(lineValues(R.auroraExample, nullKind)).toEqual({ D: "unknown" }); // 0이 되지 않는다
+    expect(lineValues(R.auroraExample, noKind)).toEqual({ D: "unknown" });
+  });
+  test("a measurable name I did not use is 0", () =>
+    expect(lineValues(R.kafka, P)).toEqual({ E: 0 }));
+  test("a name the worker cannot measure is unknown, not 0 (Review Focus 2)", () =>
+    expect(lineValues(R.aurora, P)).toEqual({ D: "unknown" }));
+  test("a name I used without a value is unknown", () => {
+    expect(lineValues(R.redis, P)).toEqual({ D: "unknown", B: "unknown" });
+    expect(lineValues(R.react, P)).toEqual({ F: "unknown" });
+  });
+  test("rules 3 and 6: kind and branch lines use only that evidence", () => {
+    expect(lineValues(R.async, P)).toEqual({ B: 1.2 });
+    expect(lineValues(R.batch, P)).toEqual({ B: 0 });
+    expect(lineValues(R.cloud, P)).toEqual({ O: 1.0 });
+    expect(lineValues(R.nosqlKind, P)).toEqual({ D: 0 });
+    expect(lineValues(R.llm, P)).toEqual({ A: 1.0 });
+  });
+  test("until phase 2 is done, a missing branch or kind is unknown", () => {
+    for (const phase2 of ["running", "cut", "skipped"] as const) {
+      const p = v2Profile(undefined, (x) => (x.phase2 = phase2));
+      expect(lineValues(R.batch, p), phase2).toEqual({ B: "unknown" });
+      expect(lineValues(R.nosqlKind, p), phase2).toEqual({ D: "unknown" });
+      expect(lineValues(R.async, p), phase2).toEqual({ B: 1.2 });
+      expect(lineValues(R.kafka, p), phase2).toEqual({ E: 0 });
+    }
+  });
+  test("W6: a branch entry with a null lv is unknown in every phase, never 0", () => {
+    const both = line(23, {
+      categories: ["B"],
+      branches: [
+        { branch: "batch", category: "B" },
+        { branch: "async", category: "B" },
+      ],
+    });
+    for (const phase2 of ["done", "running", "cut", "skipped"] as const) {
+      const p = v2Profile(undefined, (x) => {
+        x.phase2 = phase2;
+        x.categories.B.byBranch = {
+          ...x.categories.B.byBranch,
+          batch: sub(null),
+        };
+      });
+      expect(lineValues(R.batch, p), phase2).toEqual({ B: "unknown" });
+      expect(lineValues(both, p), phase2).toEqual({ B: 1.2 }); // 모름이 아닌 후보(async 1.2)의 최댓값
+    }
+  });
+  test("W6: a kind entry with a null lv is unknown in every phase, never 0", () => {
+    for (const phase2 of ["done", "running", "cut", "skipped"] as const) {
+      const p = v2Profile(undefined, (x) => {
+        x.phase2 = phase2;
+        x.categories.D.byKind = { ...x.categories.D.byKind, nosql: sub(null) };
+      });
+      expect(lineValues(R.nosqlKind, p), phase2).toEqual({ D: "unknown" });
+    }
+  });
+  test("rule 7: AI coding tool lines", () => {
+    expect(lineValues(R.aiTool, P)).toEqual({ A: 0.5 });
+    expect(
+      lineValues(
+        R.aiTool,
+        v2Profile(undefined, (x) => (x.aiTool = { prStage: 3, trace: true })),
+      ),
+    ).toEqual({ A: 3 });
+    expect(
+      lineValues(
+        R.aiTool,
+        v2Profile(undefined, (x) => (x.aiTool = { prStage: 0, trace: false })),
+      ),
+    ).toEqual({ A: 0 });
+  });
+  test("rule 5: no name uses the highest LV of the category; a null category LV is unknown", () => {
+    expect(lineValues(R.plainLWithQ, P)).toEqual({ L: 3.5 });
+    expect(lineValues(R.frontend, P)).toEqual({ F: "unknown" });
+  });
+  test("only mapped lines are scored; a mapped line with a cause scores like any mapped line", () => {
+    expect(lineValues(R.qsh, P)).toEqual({});
+    expect(lineValues(R.undecided, P)).toEqual({});
+    expect(lineValues(R.fallback, P)).toEqual({ B: 2.4 });
+  });
+  test("a v1 profile scores plain lines by the category LV; name, branch, kind and AI-tool lines are unknown (Review Focus 1)", () => {
+    expect(lineValues(R.awsBackend, V1)).toEqual({ O: "unknown", B: 2.0 });
+    expect(lineValues(R.javaSpring, V1)).toEqual({
+      L: "unknown",
+      B: "unknown",
+    });
+    expect(lineValues(R.async, V1)).toEqual({ B: "unknown" });
+    expect(lineValues(R.cloud, V1)).toEqual({ O: "unknown" });
+    expect(lineValues(R.aiTool, V1)).toEqual({ A: "unknown" });
+    expect(lineValues(R.plainLWithQ, V1)).toEqual({ L: 3.5 });
+    expect(lineValues(R.frontend, V1)).toEqual({ F: "unknown" });
+  });
+  test("rows carry the line key, no text, the category values and the unknown codes", () => {
+    expect(lineRow(R.awsBackend, P)).toEqual({
+      keywordId: key(1),
+      text: "",
+      categoryCodes: ["O", "B"],
+      usedCodes: ["O", "B"],
+      score: 34,
+      referenceScore: null,
+      referenceKind: null,
+      evaluationKind: "CONFIRMED",
+      evaluatedAt: "2026-11-28T01:00:00.000Z",
+      categoryValues: { O: 20, B: 48 },
+      unknownCodes: [],
+    });
+    expect(lineRow(R.auroraBackend, P)).toMatchObject({
+      categoryCodes: ["D", "B"],
+      usedCodes: ["B"],
+      unknownCodes: ["D"],
+      score: 48,
+      categoryValues: { D: null, B: 48 },
+    });
+    expect(lineRow(R.redis, P)).toBeNull();
+    expect(lineRow(R.aiTool, P)).toMatchObject({
+      score: 10,
+      categoryValues: { A: 10 },
+    });
+  });
+  test("axis values are the mean of known values × 20; unknown lines are counted; all-unknown categories stand apart", () => {
+    const records = [
+      R.awsBackend,
+      R.javaSpring,
+      R.mysqlExample,
+      R.kafka,
+      R.aurora,
+      R.redis,
+      R.async,
+      R.batch,
+      R.cloud,
+      R.aiTool,
+      R.frontend,
+      R.react,
+      R.python,
+      R.go,
+      R.qsh,
+      R.undecided,
+      R.llm,
+    ];
+    expect(postingAxisCodes(records)).toEqual([
+      "L",
+      "O",
+      "B",
+      "E",
+      "D",
+      "F",
+      "A",
+    ]);
+    expect(postingAxes(records, P)).toEqual({
+      axes: {
+        L: { score: 40, lines: 3, unknownLines: 0 },
+        O: { score: 20, lines: 2, unknownLines: 0 },
+        B: { score: 30, lines: 4, unknownLines: 1 },
+        E: { score: 0, lines: 1, unknownLines: 0 },
+        D: { score: 60, lines: 1, unknownLines: 2 },
+        A: { score: 15, lines: 2, unknownLines: 0 },
+      },
+      unknownAxes: { F: 2 },
+    });
+  });
+  test("an axis value rounds an exact half up and counts a line key once", () => {
+    const L = (n: number, lang: string) =>
+      line(n, { categories: ["L"], names: [name(lang, "language", "L")] });
+    expect(
+      postingAxes(
+        [L(31, "Java"), L(32, "Go"), L(33, "Rust"), L(34, "Kotlin")],
+        P,
+      ).axes.L,
+    ).toEqual({ score: 13, lines: 4, unknownLines: 0 }); // 25 × 2 ÷ 4 = 12.5
+    expect(postingAxes([R.python, R.python], P).axes.L).toEqual({
+      score: 70,
+      lines: 1,
+      unknownLines: 0,
+    });
+  });
+
+  // 아래 넷은 위 시험이 정하지 못하는 약속을 본다: 카테고리마다의 규칙 차례(C4 1~5번), 5번이 보는 칸,
+  // 이름의 칸(languages·byLanguage·byTech, 자기 키만), lineCodes와 행 점수의 반올림.
+  test("per category, the first rule with evidence for it decides: the AI tool flag (A only), then names, then branches, then kinds", () => {
+    const nameAndBranch = line(41, {
+      categories: ["B"],
+      names: [name("Spring", "backend_framework", "B")],
+      branches: [{ branch: "async", category: "B" }],
+    });
+    const branchAndKind = line(42, {
+      categories: ["B"],
+      branches: [{ branch: "async", category: "B" }],
+      kinds: [{ kind: "backend_framework", category: "B" }],
+    });
+    const toolAndName = line(43, {
+      categories: ["A"],
+      aiTool: true,
+      names: [name("LangChain", "llm_framework", "A")],
+    });
+    expect(lineValues(nameAndBranch, P)).toEqual({ B: 2.4 }); // Spring 2.4(async 1.2가 아님)
+    expect(lineValues(branchAndKind, P)).toEqual({ B: 1.2 }); // async 1.2(backend_framework 2.4가 아님)
+    expect(lineValues(toolAndName, P)).toEqual({ A: 0.5 }); // AI 도구 0.5(LangChain 1.0이 아님)
+    // 근거는 제 카테고리만 정한다. 줄의 다른 카테고리는 5번이다(B 2.4, D 3.0).
+    const toolWithB = line(47, { categories: ["A", "B"], aiTool: true });
+    const branchWithD = line(48, {
+      categories: ["B", "D"],
+      branches: [{ branch: "async", category: "B" }],
+    });
+    const kindWithB = line(49, {
+      categories: ["O", "B"],
+      kinds: [{ kind: "cloud", category: "O" }],
+    });
+    expect(lineValues(toolWithB, P)).toEqual({ A: 0.5, B: 2.4 });
+    expect(lineValues(branchWithD, P)).toEqual({ B: 1.2, D: 3.0 });
+    expect(lineValues(kindWithB, P)).toEqual({ O: 1.0, B: 2.4 });
+  });
+  test("rule 5 takes the highest value in every map of the category; L also takes its language values, in v1 too", () => {
+    const plain = line(44, { categories: ["L", "O", "B", "D", "A"] });
+    // 카테고리마다 한 칸만 가장 높다: L languages · O byKind · B byBranch · D byLanguage · A byTech
+    const high = v2Profile(undefined, (x) => {
+      x.categories.L.languages = { ...x.categories.L.languages, Kotlin: 4.1 };
+      x.categories.O.byKind = { cloud: sub(4.2) };
+      x.categories.B.byBranch = { async: sub(4.3) };
+      x.categories.D.byLanguage = { SQL: sub(4.4) };
+      x.categories.A.byTech = { LangChain: sub(4.5) };
+    });
+    expect(lineValues(plain, high)).toEqual({
+      L: 4.1,
+      O: 4.2,
+      B: 4.3,
+      D: 4.4,
+      A: 4.5,
+    });
+    const v1 = v1Profile();
+    v1.categories.L.languages = { Kotlin: 4.1 };
+    expect(lineValues(plain, v1)).toEqual({
+      L: 4.1,
+      O: 1.5,
+      B: 2.0,
+      D: 3.0,
+      A: 1.0,
+    });
+  });
+  test("a name is read from languages (L), byLanguage (a language outside L) or byTech, by its own keys only", () => {
+    const javaBackend = line(50, {
+      categories: ["B"],
+      names: [name("Java", "language", "B")],
+    });
+    expect(lineValues(javaBackend, P)).toEqual({ B: 2.2 }); // byLanguage Java 2.2
+    // constructor·toString·valueOf는 JS 객체에서 읽히는 키지만, 프로필 맵에는 그 칸이 없다.
+    const own = line(45, {
+      categories: ["L", "O", "B", "D", "A"],
+      names: [
+        name("toString", "language", "L"),
+        name("constructor", "cloud", "O"),
+        name("toString", "language", "B"),
+      ],
+      kinds: [{ kind: "valueOf", category: "D" }],
+      branches: [{ branch: "constructor", category: "A" }],
+    });
+    // 없는 칸이라 L 언어·D 종류·A 갈래는 0이고, O·B는 잴 수 있는 이름(detectable)이라 0이다.
+    const p = v2Profile(undefined, (x) => {
+      x.detectable.O = ["constructor"];
+      x.detectable.B = ["toString"];
+    });
+    expect(lineValues(own, p)).toEqual({ L: 0, O: 0, B: 0, D: 0, A: 0 });
+  });
+  test("lineCodes keeps a mapped line's scored categories once each, in record order; a row score rounds an exact half up", () => {
+    const twice = line(46, { categories: ["B", "Q", "L", "B", "S"] });
+    expect(lineCodes(twice)).toEqual(["B", "L"]);
+    expect(lineCodes(R.undecided)).toEqual([]);
+    expect(lineRow(twice, P)).toMatchObject({
+      categoryCodes: ["B", "L"],
+      usedCodes: ["B", "L"],
+      score: 59,
+    }); // (24 + 35) × 2 ÷ 2
+    expect(postingAxes([twice], P).axes).toEqual({
+      L: { score: 70, lines: 1, unknownLines: 0 },
+      B: { score: 48, lines: 1, unknownLines: 0 },
+    });
+    const half = line(51, { categories: ["L", "B", "D", "E"] });
+    expect(lineRow(half, P)).toMatchObject({
+      score: 45, // (35 + 24 + 30 + 0) × 2 ÷ 4 = 44.5
+      categoryValues: { L: 70, B: 48, D: 60, E: 0 },
+    });
   });
 });

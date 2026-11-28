@@ -63,16 +63,33 @@
 - `languages`: 언어 이름(GitHub Linguist 이름: `Java`, `Kotlin`, `Python`, `JavaScript`, `TypeScript`, `Go`, `C`, `C++`, `C#`, `Swift`, `Dart`, `Ruby`, `PHP`, `Rust`, `Scala` 등) → 그 언어의 LV.
 - 팀 카테고리 코드 Q·S·H는 재지 않으므로 칸이 없다.
 
-## 공고 문장 점수 (웹이 읽을 때 계산)
+## 공고 줄 점수 (2판, 웹이 읽을 때 계산)
 
-`score(profile, {text, categoryCodes})`:
+웹(`frontend/lib/lv-stat/lines.ts`)이 공고 줄 기록(`lines/<lineKey>.json`)과 프로필로 그 자리에서 계산한다. 서버와 화면이 같은 함수를 쓰고, 줄 글은 보지 않는다.
 
-1. `categoryCodes`에서 L·B·D·E·O·F·A만 남긴다. 그 카테고리의 `lv`가 `null`이면 뺀다.
-2. 남은 것이 없으면 점수 없음(모름). 그 문장은 차트에 넣지 않는다.
-3. 카테고리마다 값을 정한다. L은 문장에 적힌 언어가 있으면 그 언어들의 `languages` 값 중 가장 높은 것(안 쓴 언어는 0), 없으면 `categories.L.lv`. 나머지는 `categories.<code>.lv`.
-4. 점수 = 값들의 평균 × 20을 반올림한 0~100 정수.
+- 점수를 내는 줄: `status`가 `mapped`인 줄만 낸다(`cause`가 있는 규칙 대체 답도 같다). 그 줄의 `categories` 중 L·O·B·E·D·F·A만 한 번씩, 기록 차례로 본다.
+- 카테고리 c의 값(0~5 또는 모름)은 아래 1~5번 중 처음 맞는 규칙이 정한다. '칸'은 프로필 `categories.<c>`의 맵(`byTech`·`byKind`·`byBranch`·`byLanguage`, L은 `languages`) 항목이고, 맵은 자기 키만 본다(`constructor` 같은 이름도 칸이 없는 것).
+  1. 줄의 `aiTool`이 참이고 c가 A: `aiTool.prStage`가 0보다 크면 그 단계, 아니면 `aiTool.trace`가 참이면 0.5, 거짓이면 0.
+  2. `names`에 category가 c인 이름이 있으면 그 이름들로만 낸다. 이름마다 그 이름의 칸이 후보다: c가 L이면 `languages[이름]`, L 밖에서 kind가 `language`인 이름은 `byLanguage[이름]`, 그 밖은 `byTech[이름]`. relation이 `example`이면 같은 종류 `byKind[kind]`도 후보다(W4). 값은 모름이 아닌 후보의 최댓값이고, 모두 모름이면 모름이다.
+     - 칸이 있으면 그 `lv`이고, null이면 모름이다.
+     - 칸이 없으면: L의 언어는 0(안 쓴 언어). 그 밖은 그 이름이 `usedTechs`에 있으면 모름(W1), `detectable[c]`에 있으면 0, 둘 다 아니면 모름(작업자가 잴 수 없는 이름. 거짓 0을 내지 않는다).
+  3. `branches`에 category가 c인 갈래가 있으면 그 갈래들의 `byBranch[갈래]`로만 낸다. 칸이 있으면 그 `lv`이고 null이면 모름(W6), 칸이 없으면 `phase2`가 `done`일 때 0, 아니면 모름(W2). 여럿이면 2번처럼 최댓값이다.
+  4. `kinds`에 category가 c인 종류가 있으면 3번과 같게 `byKind[종류]`로만 낸다.
+  5. 그 밖: `categories[c].lv`와 c의 `byTech`·`byKind`·`byBranch`·`byLanguage` 값(L은 `languages` 값도) 중 가장 높은 것. `lv`가 null인 칸은 빼고, `categories[c].lv`가 null이면 모름(W3).
+- 1판 프로필(`lv-stat-profile/1`)에는 기술·종류·갈래·AI 도구 값이 없다. 그래서 1~4번이 c를 정할 줄(c가 A인 AI 도구 줄, category가 c인 이름·갈래·종류가 있는 줄)의 c는 모름이고(다시 분석하면 2판 값이 나온다), 아니면 5번을 1판 칸(`categories[c].lv`, L은 `languages`도)으로 낸다.
+- 행(`lineRow`, `GET /api/jobs/my-levels`의 `levels`): `keywordId` = 줄 키, `text` = `""`, `categoryCodes` = 그 줄에서 재는 카테고리, `usedCodes`·`unknownCodes` = 그중 값이 있는 것·모름인 것, `categoryValues[c]` = 값 × 20(0~100 정수, 모름이면 null), `score` = 값이 있는 카테고리의 평균 × 20(0~100 정수), `referenceScore`·`referenceKind` = null, `evaluationKind` = `CONFIRMED`, `evaluatedAt` = 프로필 `analyzedAt`. 값이 하나도 없는 줄은 행이 없다.
+- 축 값(`postingAxes`): 카테고리 c마다 그 공고 줄 중 c 값을 아는 줄의 평균 × 20을 반올림한 0~100 정수(`score`), 아는 줄 수(`lines`), 모름인 줄 수(`unknownLines`). 줄이 모두 모름인 c는 축 값 없이 모름인 줄 수만 둔다(`unknownAxes`). 그 공고의 축은 둘의 키를 합친 것이고(`postingAxisCodes`, 차례 L·O·B·E·D·F·A), 프로필과 관계없이 같다.
 
-비교 값(파란 선)은 넣지 않는다(`referenceScore` = null). 웹의 공고 LV 행에는 점수를 실제로 낸 카테고리(`usedCodes`)를 따로 둔다. 레이더 차트는 그 축에만 값을 놓는다(판정 불가 카테고리의 축에 다른 카테고리 값이 들어가지 않게).
+웹 보충(약속 C4에서 '없음'의 뜻):
+
+- W1: 이름 칸이 없는데 그 이름이 `usedTechs`에 있으면 모름이다. L의 언어는 C4대로 0이다.
+- W2: `phase2`가 `done`이 아니면 없는 `byKind`·`byBranch` 칸은 모름이다.
+- W3: 5번에서 `categories[c].lv`가 null이면 그 줄의 c는 모름이다.
+- W4: `example` 이름의 종류 `byKind[kind]`는 `lv`가 숫자일 때만 후보다. 칸이 없거나 `lv`가 null이면 후보가 아니다(0이 되지 않는다). 그래서 잴 수 없는 이름의 '예시' 줄은 그 종류 값이 있을 때만 값이 나고, 아니면 모름이다.
+- W5: 계산은 0.1 단위 정수로 한다. `t = round(값 × 10)`, `categoryValues[c] = t × 2`, 행 `score` = `round(Σt × 2 ÷ 값이 있는 카테고리 수)`, 축 `score` = `round(Σt × 2 ÷ 아는 줄 수)`. 정확한 .5는 올림한다. 같은 줄 키는 한 번 센다. Q·S·H 등 모르는 코드는 무시한다.
+- W6: `byKind`·`byBranch` 칸이 있는데 `lv`가 null이면(1단계가 null로 씀, 2단계 cut·실패 묶음) 그 후보는 `phase2`와 관계없이 모름이다. 0은 칸이 없고 `phase2`가 `done`일 때만 나온다(3·4번). 후보가 여럿이면 모름이 아닌 후보의 최댓값이고, 모두 모름이면 모름이다.
+
+1판 문장 점수(팀 문장, `lib/lv-stat/score.ts`)는 2판 공고 화면에서 쓰지 않는다. 그 파일은 정의 파일 재료(설계 5.1)라 지우지 않는다.
 
 ## 스테이징 스위치 (웹)
 
