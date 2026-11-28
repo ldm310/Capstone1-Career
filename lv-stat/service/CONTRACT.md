@@ -96,8 +96,21 @@
 작업자는 스테이징에만 있다. 웹의 분석 기능은 서버 설정 `CAREER_LV_STAT`가 정확히 `on`일 때만 켜진다(없거나 다른 값이면 꺼짐). 요청 때마다 읽는다.
 
 - 켜는 곳: `deploy/web/deploy.sh`가 웹 서비스 파일에 `Environment=CAREER_LV_STAT=<값>`을 쓴다. 스테이징(3001번) `on`, 운영(main·3000번) `off`. 같은 이름이 그 환경의 `.env`(EnvironmentFile)에 있으면 그 값이 이긴다(systemd 규칙). 로컬 e2e(`frontend/playwright.config.ts`)와 계약 시험은 켜고 돈다.
-- 꺼져 있으면: `GET`·`POST /api/lv-stat/analysis`는 세션·요청·결과 파일을 읽기 전에 404이고 데이터 폴더에 아무것도 만들지 않는다. `GET /api/jobs/my-levels`는 프로필을 읽지 않고 저장된 LV(RDS)만 읽는다. `/analysis`의 분석 칸은 GET이 404라 그리지 않는다(첫 GET이 답하기 전에도 그리지 않음). 공고 화면은 분석 칸 GET을 읽지 않고, my-levels를 버전 없이도 묻는다(꺼져 있으면 RDS 길이라 버전 없는 물음은 400 → 자료 없음).
+- 꺼져 있으면: `GET`·`POST /api/lv-stat/analysis`는 세션·요청·결과 파일을 읽기 전에 404이고 데이터 폴더에 아무것도 만들지 않는다. `GET /api/lv-stat/mapping`·`/api/lv-stat/mapping/lines`는 세션을 읽기 전에 404다. `GET /api/jobs/my-levels`는 프로필을 읽지 않고 저장된 LV(RDS)만 읽는다. `/analysis`의 분석 칸은 GET이 404라 그리지 않는다(첫 GET이 답하기 전에도 그리지 않음). 공고 화면은 분석 칸 GET을 읽지 않고, my-levels를 버전 없이도 묻는다(꺼져 있으면 RDS 길이라 버전 없는 물음은 400 → 자료 없음).
 - 막는 것: develop→main 병합 때 작업자가 없는 운영에 분석 기능이 나가 요청이 `queued`로 영영 남는 것.
+
+## 매핑 점검 (웹)
+
+공고 줄 매핑의 점검 숫자(`lines/report.json`, 수뿐이고 글은 없다)는 작업자만 쓰고 웹은 읽기만 한다.
+
+- 숫자 API `GET /api/lv-stat/mapping`: 로그인한 회원이 읽는다. 숫자뿐이라 데모 계정도 읽는다. 비로그인·게스트는 401, 스위치가 꺼져 있으면 404(위 절)다. 답은 `{"report": <점검 숫자 또는 null>}`이고 `Cache-Control: private, no-store`다.
+- 옮기는 칸(약속 C2)은 아래 이름뿐이고, 웹(`readMappingReport`)이 새 객체로 옮긴다. 작업자만 쓰는 칸(`mapVersion`·`unknownTeamNames`)과 그 밖의 칸은 옮기지 않는다.
+  - `schema`·`updatedAt`·`postings`·`lines`·`listed`·`listComplete`·`postingsFailed`·`postingsPending`
+  - `byStatus`(`mapped`·`excluded_qsh`·`excluded_none`·`undecided`·`failed`)·`bySource`(`team`·`rule`·`llm`)·`byCategory`(`L`·`O`·`B`·`E`·`D`·`F`·`A`)·`byCause`(이유마다 줄 수, 키는 그대로)·`topNames`(`[이름, 줄 수]` 목록)
+  - `llm`: `calls`·`timeouts`·`inputTokens`·`outputTokens`·`cacheWriteTokens`·`cacheReadTokens`·`usd`·`capUsd`·`capReached`·`byModel`·`pendingLines`·`estimateUsd`. `byModel`은 모델마다 `calls`·`timeouts`·`inputTokens`·`outputTokens`·`cacheWriteTokens`·`cacheReadTokens`·`usd`다. Task D8이 이 API로 `llm.cacheReadTokens > 0`인지와 `llm.timeouts`를 본다.
+  - `run`: `startedAt`·`finishedAt`·`complete`
+- `report`는 파일이 없거나 반쯤 쓴 JSON이면 null이다. 옮기는 칸이 하나라도 없거나 틀려도(`schema`가 `lv-stat-report/1`이 아님, 수가 0 이상 정수가 아님, 금액(`usd`·`capUsd`·`estimateUsd`)이 0 이상 유한수가 아니거나 `capUsd`가 0임, 시각을 날짜로 읽을 수 없음 등) 숫자 전체를 버려 null이고, 서버 기록 `LV mapping report ignored` 한 줄을 남긴다.
+- 세션이나 숫자를 읽다가 그 밖의 오류(DB, 파일 권한, 그 자리가 폴더 등)가 나면 500 `매핑 점검 숫자를 불러오지 못했어요.`이고, 서버 기록 `LV mapping report failed`에는 오류 이름만 남긴다.
 
 ## 작업자 실행
 
@@ -120,7 +133,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 
 사용자가 보는 글의 단일 목록이다. 글을 더하거나 바꾸는 작업은 이 절도 고친다(다른 화면의 글은 그 작업이 하위 절을 더한다). 줄 하나에 글 하나: `` - `글` — 이름(파일) · 언제 ``. `{n}`·`{n.n}`은 그때의 수, `<…>`는 그때의 값이다. 「Claude 임시값」 숫자가 든 글은 그 표시를 붙인다. 공고 글·계정 이름은 넣지 않는다.
 
-줄의 파일: `github-lv-analysis.tsx`는 `frontend/components/analysis/`, `personal-job-comparison.tsx`·`saved-level-radar.tsx`는 `frontend/components/jobs/`, `analysis/route.ts`는 `frontend/app/api/lv-stat/`, `lv-stat.ts`·`store.ts`는 `frontend/lib/server/`, `worker.py`·`analyze.py`·`s2/ghapi.py`·`s2/calc.py`는 `lv-stat/service/` 아래에 있다.
+줄의 파일: `github-lv-analysis.tsx`는 `frontend/components/analysis/`, `personal-job-comparison.tsx`·`saved-level-radar.tsx`는 `frontend/components/jobs/`, `analysis/route.ts`·`mapping/route.ts`는 `frontend/app/api/lv-stat/`, `lv-route.ts`·`lv-stat.ts`·`store.ts`는 `frontend/lib/server/`, `worker.py`·`analyze.py`·`s2/ghapi.py`·`s2/calc.py`는 `lv-stat/service/` 아래에 있다.
 
 ### 분석 칸
 
@@ -152,10 +165,10 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 
 `GET`·`POST /api/lv-stat/analysis`가 `{"error": "<글>"}`로 주는 글이다. 분석 칸은 받은 그대로 보인다(404면 칸을 그리지 않는다).
 
-- `로그인이 필요합니다.` — `signIn`(analysis/route.ts) · GET·POST 401: 로그인하지 않았거나 게스트일 때. 분석 칸은 이 글 뒤에 `로그인, 회원가입`을 보인다
+- `로그인이 필요합니다.` — `signIn`(lv-route.ts) · GET·POST 401: 로그인하지 않았거나 게스트일 때. 분석 칸은 이 글 뒤에 `로그인, 회원가입`을 보인다
 - `GitHub 계정 주소를 넣어 주세요. 예: https://github.com/아이디` — `urlHelp`(analysis/route.ts) · POST 400: 주소가 `https://github.com/<아이디>[/<레포>][/]` 꼴이 아닐 때
 - `요청이 많습니다. 15분 후 다시 시도해 주세요.` — `limited`(analysis/route.ts) · POST 429: 「Claude 임시값」 회원마다 15분에 6번을 넘었을 때(글은 store.ts `rateLimit`이 던진다)
-- `GitHub 분석을 쓸 수 없어요.` — `switchedOff`(analysis/route.ts) · GET·POST 404: 스테이징 스위치(`CAREER_LV_STAT`)가 꺼진 서버. 분석 칸은 그리지 않으므로 보이지 않는다
+- `GitHub 분석을 쓸 수 없어요.` — `switchedOff`(lv-route.ts) · GET·POST 404: 스테이징 스위치(`CAREER_LV_STAT`)가 꺼진 서버. 분석 칸은 그리지 않으므로 보이지 않는다
 - `요청 출처를 확인할 수 없습니다.` — `POST`(analysis/route.ts) · 403: Origin이 없거나 다른 사이트이거나 `null`일 때
 - `데모 계정은 GitHub 분석을 할 수 없어요.` — `POST`(analysis/route.ts) · 403: 여럿이 함께 쓰는 데모 계정일 때
 - `분석 결과를 불러오지 못했어요.` — `GET`(analysis/route.ts `unexpected`) · GET 500: 요청·결과를 읽다 예상하지 못한 오류(파일 권한 등)가 났을 때. 분석 칸의 `resultLost`와 같은 글
@@ -212,3 +225,9 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 - `, 경쟁자 평균 LV {n.n}` — 레이더 설명(saved-level-radar.tsx `description`, svg의 aria-label·desc) · 파란 선이 있을 때 축마다 `<축 이름>: 내 LV {n.n}` 뒤에
 - `, 모름 {n}줄` — 레이더 설명(saved-level-radar.tsx `description`) · 그 축의 `unknownLines`가 1 이상일 때 그 축 설명 끝에
 - ` (경쟁자 평균 {n.n})` — 숫자 줄(saved-level-radar.tsx) · 축이 3개 미만이라 차트 대신 `<축 이름> LV {n.n}`을 보일 때, 파란 선이 있을 조건이면 축마다 그 뒤에
+
+### 매핑 점검
+
+매핑 점검 API(`## 매핑 점검 (웹)`)가 `{"error": "<글>"}`로 주는 글이다. 401·404는 분석 API와 같은 글(위 `로그인이 필요합니다.`·`GitHub 분석을 쓸 수 없어요.`)이다.
+
+- `매핑 점검 숫자를 불러오지 못했어요.` — `GET`(mapping/route.ts `unexpected`) · GET 500: 세션이나 점검 숫자(`lines/report.json`)를 읽다 예상하지 못한 오류(DB, 파일 권한, 그 자리가 폴더 등)가 났을 때

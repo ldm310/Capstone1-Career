@@ -1,7 +1,9 @@
 import { test, expect } from "@playwright/test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type * as MappingRoute from "@/app/api/lv-stat/mapping/route";
 import type * as Lines from "@/lib/lv-stat/lines";
 import type * as DemoAccount from "@/lib/server/demo-account";
 import type * as Competitors from "@/lib/server/lv-competitors";
@@ -1060,5 +1062,217 @@ test.describe("competitors", () => {
         1_000_002,
       ),
     ).toEqual({ kind: "SAVED_MEMBERS", count: 3, axes: { B: 63, D: 61 } });
+  });
+});
+
+// app/api/lv-stat/mapping/route.ts의 GET(공고 줄 매핑의 점검 숫자)을 직접 부른다. route의 store(@/lib/server/store)만
+// 시험용으로 바꾼다(store.ts의 user·isGuest는 Next 요청 안에서만 쿠키를 읽는다). 로그인 사용자와 손님 id는 시험이
+// 정하고, route가 부른 user·isGuest와 인자는 calls에 차례대로 쌓인다. 점검 숫자 파일(lines/report.json)은 진짜로
+// 읽고, 시험마다 새 CAREER_DATA_DIR에 쓴다.
+test.describe("mapping api", () => {
+  let GET: typeof MappingRoute.GET;
+  let demoAccount: typeof DemoAccount.demoAccount;
+  let loginHook: ReturnType<typeof registerHooks> | undefined;
+  let fakeDir: string;
+  let dataDir: string;
+  // 읽지 못하거나 버린 점검 숫자의 서버 기록(시험 출력이 깨끗하게 모은다)
+  let errors: ReturnType<typeof captureErrors>;
+  // 이 describe가 바꾸는 환경 변수. 시험마다 처음 값으로 되돌린다.
+  const envKeys = ["CAREER_DATA_DIR", "CAREER_LV_STAT"] as const;
+  const savedEnv: Partial<Record<(typeof envKeys)[number], string>> = {};
+
+  type Account = { id: string; email: string; name: string };
+  type Double = { user: Account | null; guest?: string; calls: unknown[][] };
+  // route가 부른 store 함수와 인자. 시험마다 비운다.
+  const calls: unknown[][] = [];
+  let double: Double;
+  const as = (user: Account | null, guest?: string) => {
+    double.user = user;
+    double.guest = guest;
+  };
+  const member = (id: string) =>
+    as({ id, email: `${id}@example.invalid`, name: "합성 회원" });
+  const guest = (id: string) =>
+    as({ id, email: `${id}@example.invalid`, name: "손님" }, id);
+  const demo = () =>
+    as({ id: "demo-user", email: demoAccount.email, name: demoAccount.name });
+
+  const reportFile = () =>
+    path.join(dataDir, "lv-stat", "lines", "report.json");
+  // 작업자처럼 lines/ 폴더(빈 공고 색인)를 두고 점검 숫자 파일을 준 그대로 쓴다.
+  async function writeReport(value: unknown) {
+    await writeLines(dataDir, {}, []);
+    await writeFile(reportFile(), JSON.stringify(value));
+  }
+  async function get() {
+    const response = await GET();
+    return {
+      status: response.status,
+      cacheControl: response.headers.get("cache-control"),
+      body: await response.json(),
+    };
+  }
+  const found = (report: unknown) => ({
+    status: 200,
+    cacheControl: "private, no-store",
+    body: { report },
+  });
+
+  test.beforeAll(async () => {
+    fakeDir = await mkdtemp(path.join(tmpdir(), "lv-stat-mapping-login-"));
+    const fakeStore = path.join(fakeDir, "store.cjs");
+    await writeFile(
+      fakeStore,
+      [
+        "// 시험용 store: 시험이 globalThis.lvStatMappingTest에 둔 사람으로 답하고, 부른 함수와 인자를 calls에 남긴다.",
+        "const t = () => globalThis.lvStatMappingTest;",
+        "exports.user = async () => { t().calls.push(['user']); return t().user; };",
+        "exports.isGuest = (id) => { t().calls.push(['isGuest', id]); return t().guest === id; };",
+      ].join("\n"),
+    );
+    loginHook = registerHooks({
+      resolve: (specifier, context, nextResolve) =>
+        nextResolve(
+          specifier === "@/lib/server/store" &&
+            context.parentURL?.endsWith("/app/api/lv-stat/mapping/route.ts")
+            ? fakeStore
+            : specifier,
+          context,
+        ),
+    });
+    ({ demoAccount } = await import("@/lib/server/demo-account"));
+    ({ GET } = await import("@/app/api/lv-stat/mapping/route"));
+  });
+
+  test.afterAll(async () => {
+    loginHook?.deregister();
+    await rm(fakeDir, { recursive: true, force: true });
+  });
+
+  test.beforeEach(async () => {
+    for (const variable of envKeys) savedEnv[variable] = process.env[variable];
+    dataDir = await mkdtemp(path.join(tmpdir(), "lv-stat-mapping-"));
+    process.env.CAREER_DATA_DIR = dataDir;
+    // 스테이징 웹처럼 스위치를 켠다. 꺼진 경우(운영)는 따로 시험한다.
+    process.env.CAREER_LV_STAT = "on";
+    calls.length = 0;
+    double = { user: null, calls };
+    (globalThis as { lvStatMappingTest?: Double }).lvStatMappingTest = double;
+    errors = captureErrors();
+  });
+
+  test.afterEach(async () => {
+    errors.restore();
+    delete (globalThis as { lvStatMappingTest?: Double }).lvStatMappingTest;
+    for (const variable of envKeys) {
+      const value = savedEnv[variable];
+      if (value === undefined) delete process.env[variable];
+      else process.env[variable] = value;
+    }
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  test("with the switch off it is 404 before the session is read", async () => {
+    // 읽으면 던지는 점검 숫자 자리(폴더, 켜면 500: 아래 시험)가 있어도 404다. 세션도 파일도 읽지 않는다.
+    await mkdir(reportFile(), { recursive: true });
+    process.env.CAREER_LV_STAT = "off";
+    member("member-a");
+    expect(await get()).toEqual({
+      status: 404,
+      cacheControl: "private, no-store",
+      body: { error: "GitHub 분석을 쓸 수 없어요." },
+    });
+    expect(calls).toEqual([]);
+    expect(errors.calls).toEqual([]);
+  });
+
+  test("signed-out visitors and guests get 401", async () => {
+    await writeReport(mappingReport()); // 숫자가 있어도 주지 않는다
+    const signIn = {
+      status: 401,
+      cacheControl: "private, no-store",
+      body: { error: "로그인이 필요합니다." },
+    };
+    as(null);
+    expect(await get()).toEqual(signIn);
+    expect(calls.splice(0)).toEqual([["user"]]);
+    guest("synthetic-guest");
+    expect(await get()).toEqual(signIn);
+    expect(calls.splice(0)).toEqual([["user"], ["isGuest", "synthetic-guest"]]);
+  });
+
+  test("a member gets the counts; without a report it is null", async () => {
+    member("member-a");
+    expect(await get()).toEqual(found(null));
+    // 약속 C2의 칸만 옮긴다. 작업자만 쓰는 칸(mapVersion·unknownTeamNames)과 약속에 없는 칸(note)은 답에 없다.
+    await writeReport({
+      ...mappingReport(),
+      note: "합성 메모",
+      mapVersion: "2026-11-28.1/rules-1",
+      unknownTeamNames: 2,
+    });
+    expect(await get()).toEqual(found(mappingReport()));
+    expect(errors.calls).toEqual([]);
+    // 칸 하나가 틀린 숫자는 통째로 버린다(readMappingReport): 500이 아니라 null이고 서버 기록이 한 줄 남는다.
+    await writeReport({ ...mappingReport(), postingsFailed: -1 });
+    expect(await get()).toEqual(found(null));
+    expect(errors.calls).toEqual([
+      ["LV mapping report ignored", { error: "ShapeMismatch" }],
+    ]);
+  });
+
+  test("detail failures, remaining postings, the run and counts by cause come through as written (Review Focus 3)", async () => {
+    member("member-a");
+    const r = mappingReport();
+    const partial = {
+      ...r,
+      listComplete: false,
+      postingsFailed: 5,
+      postingsPending: 3,
+      byCause: { ...r.byCause, api_error: 4 },
+      run: { ...r.run, complete: false },
+    };
+    await writeReport(partial);
+    expect((await get()).body).toEqual({ report: partial });
+  });
+
+  test("the LLM cap, the pending lines and their estimate come through as written (Review Focus 4)", async () => {
+    member("member-a");
+    const r = mappingReport();
+    const capped = {
+      ...r,
+      byStatus: { ...r.byStatus, undecided: 40 },
+      byCause: { ...r.byCause, cap_reached: 33 },
+      llm: {
+        ...r.llm,
+        usd: 10,
+        capReached: true,
+        pendingLines: 43,
+        estimateUsd: 0.2,
+      },
+    };
+    await writeReport(capped);
+    expect((await get()).body).toEqual({ report: capped });
+  });
+
+  test("the demo account may read the counts", async () => {
+    // 분석 결과(분석 API는 데모 계정에 null)와 달리 점검 숫자는 글 없는 수뿐이라 데모 계정도 읽는다.
+    await writeReport(mappingReport());
+    demo();
+    expect(await get()).toEqual(found(mappingReport()));
+  });
+
+  test("an unreadable report is 500 and the log has the error name only", async () => {
+    member("member-a");
+    await mkdir(reportFile(), { recursive: true }); // 읽으면 던진다(EISDIR)
+    expect(await get()).toEqual({
+      status: 500,
+      cacheControl: "private, no-store",
+      body: { error: "매핑 점검 숫자를 불러오지 못했어요." },
+    });
+    // 오류 글(message)의 경로·오류 코드는 남기지 않는다.
+    expect(errors.calls).toEqual([
+      ["LV mapping report failed", { error: "Error" }],
+    ]);
   });
 });

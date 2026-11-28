@@ -1,5 +1,12 @@
 import { demoAccount } from "@/lib/server/demo-account";
 import {
+  refuse,
+  reply,
+  signIn,
+  switchedOff,
+  unexpected,
+} from "@/lib/server/lv-route";
+import {
   createJob,
   latestJob,
   LvStatError,
@@ -22,17 +29,9 @@ import {
 // 스테이징 스위치가 꺼진 서버(운영, 작업자 없음)에서는 둘 다 404다.
 export const runtime = "nodejs";
 
-const headers = { "Cache-Control": "private, no-store" };
-const reply = (status: number, body: object) =>
-  Response.json(body, { status, headers });
-const refuse = (status: number, error: string) => reply(status, { error });
-
-const signIn = "로그인이 필요합니다.";
 const urlHelp = "GitHub 계정 주소를 넣어 주세요. 예: https://github.com/아이디";
 // store.ts rateLimit이 한도를 넘었을 때 던지는 글. 그 밖의 오류(DB 등)는 500으로 간다.
 const limited = "요청이 많습니다. 15분 후 다시 시도해 주세요.";
-// 스테이징 스위치(lvStatEnabled)가 꺼진 서버(운영)의 답. 세션·요청·결과 파일을 읽기 전에 준다.
-const switchedOff = "GitHub 분석을 쓸 수 없어요.";
 
 export async function GET() {
   if (!lvStatEnabled()) return refuse(404, switchedOff);
@@ -108,13 +107,4 @@ async function requestedUrl(req: Request) {
       ? body.url
       : null;
   return typeof url === "string" ? url.trim() : "";
-}
-
-// 예상하지 못한 오류(파일·DB 읽기 등)는 500이다. 오류 글에는 파일 경로나 DB 주소가 들어가므로 서버 기록에는
-// 오류 이름만 남기고, 넣은 주소도 남기지 않는다(my-levels route와 같은 꼴).
-function unexpected(log: string, error: unknown, message: string) {
-  console.error(log, {
-    error: error instanceof Error ? error.name : "UnknownError",
-  });
-  return refuse(500, message);
 }
