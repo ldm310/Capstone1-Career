@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """lv-stat 2단계 백엔드 추출기 A: 게이트 + 로그인·보안(SEC1~7, 상한 C1~C3) + WAS(WAS1~5, 상한 WAS-C1).
 버림용 스파이크(2026-11-26, 제품 코드 아님). 규칙만 쓴다(LLM·네트워크 없음). S5 대상만 표시한다.
+2판 고침 1: WAS4 백그라운드 작업을 정해진 시간 실행(schedule)·비동기(async) 갈래로 남긴다(2026-11-28, 부록 A 49번 '나눠야 함'). 점수·만점·상태는 그대로.
 
 usage: python3 -I cat_backend_a.py P01 P02 ...  → out/<pid>/vars-backend_a.json
 - 「문서」 백엔드 v5 §1·§2·규칙 1~17, 부록 A-2.1~A-2.5·A-2.9, 「사용자 결정」 lv-stat/CLAUDE.md.
@@ -1148,6 +1149,8 @@ BG = {
     'django': (re.compile(r'@shared_task|@app\.task|@celery_app\.task|@\w+\.task\s*\(|\.delay\s*\(|\.apply_async\s*\(|BackgroundScheduler|BlockingScheduler|add_job\s*\(|@periodic_task|CELERY_BEAT_SCHEDULE|beat_schedule'), re.compile(r'Celery\s*\(|CELERY_|beat_schedule|scheduler\s*\.\s*start\s*\(|\.delay\s*\(|\.apply_async\s*\(')),
     'fastapi': (re.compile(r'BackgroundTasks|\.add_task\s*\(|@shared_task|@\w+\.task\s*\(|\.delay\s*\(|AsyncIOScheduler|BackgroundScheduler|add_job\s*\(|@repeat_every'), re.compile(r'\.add_task\s*\(|Celery\s*\(|scheduler\s*\.\s*start\s*\(|\.delay\s*\(|@repeat_every|BackgroundTasks')),
 }
+# 2판 고침 1(부록 A 49번): 작업 등록 글(BG 등록 정규식에 맞은 글)이 이것에 맞으면 정해진 시간 실행('schedule'), 아니면 비동기('async')
+BG_SCHEDULE = re.compile(r'@Scheduled|TaskScheduler|@Cron|@Interval|@Timeout|cron\s*\.\s*schedule|CronJob|scheduleJob|agenda\s*\.\s*(define|every)|setInterval|BackgroundScheduler|BlockingScheduler|AsyncIOScheduler|add_job|@periodic_task|CELERY_BEAT_SCHEDULE|beat_schedule|@repeat_every')
 FAIL_HANDLE = re.compile(r'(?i)\bcatch\s*\(|\bexcept\b|\.catch\s*\(|@Retryable|autoretry_for|max_retries|retry_backoff|self\.retry\s*\(|attempts\s*:|backoff\s*:|retry\s*=|onFailure|on_failure|\.on\s*\(\s*[\'"]failed')
 
 
@@ -1170,6 +1173,9 @@ def was4(b):
     if regs and acts and good:
         res.update(score=1, state='value_rule', ev=[b.ev(good[0][0], good[0][1], f'backend.was.WAS4.{b.fw}.job@1'), b.ev(acts[0][0], acts[0][1], f'backend.was.WAS4.{b.fw}.enable@1'),
                                                    b.ev(good[0][0], good[0][2], f'backend.was.WAS4.{b.fw}.failure-handling@1')])
+        # 2판 고침 1: 실패 처리까지 한 등록의 갈래(정렬). 점수 0이면 칸이 없다
+        good_at = {(g[0], g[1]) for g in good}
+        res['branches'] = sorted({'schedule' if BG_SCHEDULE.search(mo.group(0)) else 'async' for p, ln, m, mo in regs if (p, ln) in good_at})
     else:
         res.update(score=0, state='value_rule' if regs else 'zero_unused', ev=[],
                    note=('작업은 있으나 ' + ('활성화 없음' if not acts else '실패 처리가 내 코드에 없음')) if regs else None)
@@ -1696,7 +1702,7 @@ def build(person, raw, info, gate_targets, answers):
         extra = {}
         for rk, x in per.items():
             for k in ('alt', 'parts', 'flags', 'found_tree', 'found_hist', 'env_commits', 'dev_defaults', 'env_ignored', 'env_read', 'purposes', 'components', 'candidates', 'jobs', 'activation', 'envs',
-                      'note', 'num', 'den', 'tests', 'cand_other', 'run_files', 'cmds', 'prod_mode', 'single_profile', 'trace'):
+                      'note', 'num', 'den', 'tests', 'cand_other', 'run_files', 'cmds', 'prod_mode', 'single_profile', 'trace', 'branches'):
                 if k in x and x[k] not in (None, [], {}):
                     extra.setdefault(rk, {})[k] = x[k]
         if extra:

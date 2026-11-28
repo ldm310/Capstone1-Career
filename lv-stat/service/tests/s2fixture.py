@@ -186,3 +186,28 @@ def rn_app(prefix="app", date="2026-02-02", folder=""):
     if folder:
         files = {"%s/%s" % (folder, p): t for p, t in files.items()}
     return [(OWN, "%s init" % prefix, files, date)]
+
+
+EXPRESS_PKG = '{"dependencies": {"express": "4.19.2", "mongoose": "8.4.0", "node-cron": "3.0.3", "bull": "4.12.9"}}\n'
+
+
+def express_api(prefix="api", date="2026-02-03", routes=60, schedule=True, queue=True, fail=True, folder=""):
+    """Express·Mongoose API 레포: package.json(express·mongoose·node-cron·bull 의존성)과 server.js를 내 커밋 하나로 넣는다.
+    server.js는 GET 라우트 routes개(/items0, /items1, …)를 두고, 핸들러마다 Item.find로 DB까지 이어진다(routes 60이면 내 백엔드 코드 50줄 이상).
+    schedule이면 node-cron 정해진 시간 작업(cron.schedule), queue면 bull 큐 작업(new Queue + q.process)을 그 뒤에 둔다.
+    작업 몸통은 Item.deleteMany이고, fail이면 try/catch(console.error)로 감싼다(줄을 나눠). 끝은 app.listen(3000)이다.
+    -> 커밋 목록 [(OWN, "<prefix> init", {경로: 글}, date)]"""
+    body = (["  try {", "    await Item.deleteMany({ old: true });", "  } catch (e) {", "    console.error(e);", "  }"] if fail
+            else ["  await Item.deleteMany({ old: true });"])
+    lines = ["const express = require('express')", "const mongoose = require('mongoose')", "const cron = require('node-cron')",
+             "const Queue = require('bull')", "const Item = mongoose.model('Item', new mongoose.Schema({ name: String }))", "const app = express()"]
+    lines += ["app.get('/items%d', async (req, res) => { const rows = await Item.find(); res.json(rows); });" % i for i in range(routes)]
+    if schedule:
+        lines += ["cron.schedule('0 * * * *', async () => {", *body, "});"]
+    if queue:
+        lines += ["const q = new Queue('mail');", "q.process(async (job) => {", *body, "});"]
+    lines.append("app.listen(3000);")
+    files = {"package.json": EXPRESS_PKG, "server.js": "\n".join(lines) + "\n"}
+    if folder:
+        files = {"%s/%s" % (folder, p): t for p, t in files.items()}
+    return [(OWN, "%s init" % prefix, files, date)]
