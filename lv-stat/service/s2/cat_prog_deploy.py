@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """lv-stat 2단계 카테고리 추출기: 프로그래밍 활용(prog) + 운영 배포(deploy). 버림용 스파이크(2026-11-26, 제품 코드 아님).
+2판 고침 2(2026-11-28): 기간 변수에 레포별 날짜(dates_by_repo)를 남긴다. 값은 그대로.
 
 usage: python3 -I cat_prog_deploy.py P01 [P02 ...]  → out/<pid>/vars-prog.json, vars-deploy.json
 - extract(person): 규칙만(LLM·네트워크 없음). 받은 레포는 git plumbing으로 읽기만 한다(cat-file·blame).
@@ -318,7 +319,7 @@ class RepoCtx:
 
 # ======================================================================= 프로그래밍 활용
 def _new_lang():
-    return dict(commits=set(), commits_nobulk=set(), lines=0, lines_nobulk=0, dates=set(), by_repo_c=collections.Counter(),
+    return dict(commits=set(), commits_nobulk=set(), lines=0, lines_nobulk=0, dates=set(), dates_by_repo=collections.defaultdict(set), by_repo_c=collections.Counter(),
                 by_repo_l=collections.Counter(), by_repo_l2=collections.Counter(), by_repo_rem=collections.Counter(),
                 rem=0, rem_nbnc=0, rem_nontest=0, defs=0, defs_unknown=False, def_parsers=set(), files=[], cinst=[], flagged=0,
                 ai_co=0, bulk_lines=0, web_lines=0, unblamed=0)
@@ -382,6 +383,7 @@ def extract_prog(person, ctxs):
                 rec['commits'].add(c['sha'])
                 rec['lines'] += a + dl
                 rec['dates'].add(c['date_kst'])
+                rec['dates_by_repo'][repo.key].add(c['date_kst'])
                 rec['by_repo_c'][repo.key] += 1
                 rec['by_repo_l'][repo.key] += a + dl
                 if c.get('ai_coauthor'):
@@ -481,6 +483,7 @@ def extract_prog(person, ctxs):
                             by_repo_nobulk=dict(rec['by_repo_l2']), by_repo_remaining=dict(rec['by_repo_rem'])))
         variables[f'prog.period:{lg}'] = dict(
             base, name=f'기간({lg})', role='period', unit='days', value=period, by_repo=None,
+            dates_by_repo={k: sorted(v) for k, v in sorted(rec['dates_by_repo'].items())},
             instances=[dict(repo=None, path=None, line=None, what=f"{a}~{b} {n}일(날짜 {k}개)", status='counted') for a, b, n, k in segs][:MAX_INST],
             evidence=ev_c[:5],
             definition='「문서」 lv-calc 규칙 6(유통기한 1달): 그 언어의 내 커밋 작성일(한국 시간)을 모아 같은 날은 하나, 날짜 차 31일 이상이면 끊고 구간마다 양 끝 포함 일수를 더함(s2lib.duration_days, [B-18] 제안).',

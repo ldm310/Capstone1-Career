@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """lv-stat 2단계(공개 레포 변수 점검) 버림용 스파이크 — 데이터베이스 카테고리 추출기. 2026-11-26.
+2판 고침 2(2026-11-28): 기간 변수에 레포별 날짜(dates_by_repo)를 남긴다. 값은 그대로.
 
 usage: python3 -I cat_db.py P01 [P02 ...]   → out/<pid>/vars-db.json
 
@@ -687,6 +688,7 @@ def extract(person):
                                    'CloudFormation DynamoDB Table. (프로젝트, 정규화한 이름)으로 한 번. 뷰·CTAS·자동 생성 마이그레이션(Django·Alembic autogenerate·prisma/migrations)·테스트 경로 제외.'),
                        notes=[f'스택별(센 것): {dict(tab_count_by_stack)}', f'관계 있는 내 테이블: {len(rel_tables)}']),
         V_PERIOD: dict(name='기간', role='period', value=p_val, state=p_state, unit='일(유통기한 30일, 공통 규칙 6)', by_repo=period_by_repo, instances=[], evidence=[],
+                       dates_by_repo={rk: sorted(str(x) for x in ds) for rk, ds in sorted(pdates['A'][1].items())},
                        basis=dict(commits=pdates['A'][2], days_with_commit=len(pdates['A'][0]), first=str(min(pdates['A'][0])) if pdates['A'][0] else None,
                                   last=str(max(pdates['A'][0])) if pdates['A'][0] else None),
                        definition=('데이터베이스 카테고리 파일(B-23 후보 A: 스키마·마이그레이션(.sql·.prisma·migrations/ 등, 자동 생성 제외)·테이블 정의 파일·리포지토리·DAO·mapper·DB 연결 설정)을 '

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """lv-stat 2단계 · 데이터 엔지니어(dataeng) 변수 추출기. 버림용 스파이크(2026-11-26, 제품 코드 아님).
+2판 고침 2(2026-11-28): 기간 변수에 레포별 날짜(dates_by_repo)를 남긴다. 값은 그대로.
 
 usage: python3 -I cat_de.py P01 [P02 ...]   → out/<pid>/vars-de.json
 
@@ -1263,7 +1264,8 @@ def extract(person):
 
     # ============ 2) 기간 ============
     def period_of(fileset):
-        dates, by_repo, ncommit = [], {}, 0
+        """-> (일수, 레포별 일수, 내 커밋 수, 레포별 날짜 {레포: ["YYYY-MM-DD", ...](정렬, 중복 없음)})"""
+        dates, by_repo, ncommit, dates_by_repo = [], {}, 0, {}
         for sc in scans:
             if sc is None:
                 continue
@@ -1274,12 +1276,13 @@ def extract(person):
                     ncommit += 1
             if ds:
                 by_repo[sc.r.key] = L.duration_days(ds)
+                dates_by_repo[sc.r.key] = sorted({str(d) for d in ds})
             dates += ds
-        return L.duration_days(dates), by_repo, ncommit
+        return L.duration_days(dates), by_repo, ncommit, dict(sorted(dates_by_repo.items()))
 
-    p1, p1_by, p1_n = period_of(set(de_files))
-    p2, p2_by, p2_n = period_of(c2_files)
-    p3, p3_by, p3_n = period_of(path_only)
+    p1, p1_by, p1_n, p1_dates = period_of(set(de_files))
+    p2, p2_by, p2_n, p2_dates = period_of(c2_files)
+    p3, p3_by, p3_n, p3_dates = period_of(path_only)
 
     # ============ 3) DAG 수 ============
     dag_inst, dag_ev = [], []
@@ -1705,7 +1708,7 @@ def extract(person):
         f'{CAT}.period': dict(
             name='기간', role='period', value=p1,
             state='value_rule' if p1 > 0 else 'zero_unused', unit='일',
-            by_repo=p1_by, instances=period_inst[:MAX_INST],
+            by_repo=p1_by, dates_by_repo=p1_dates, instances=period_inst[:MAX_INST],
             evidence=[L.evidence(next(s for s in scans if s and s.r.key == rk).r, path=p, rule=f'{CAT}.period.de-file@1')
                       for (rk, p) in sorted(de_files)[:100]],
             definition='「문서」 데이터 엔지니어 파일을 바꾼 내 커밋 날짜(작성일, 한국 시간)에 유통기한 1달(30일 넘게 비면 끊음, 구간마다 양 끝 포함). '
