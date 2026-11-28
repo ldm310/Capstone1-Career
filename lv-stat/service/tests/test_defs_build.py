@@ -2,10 +2,11 @@
 
 - 만든 파일(defs/techs.json)을 보는 시험은 팀 사전 없이도 돈다.
 - 팀 사전(job-skill/db/seed_dictionary.sql)이 있어야 하는 시험은 그 파일이 없는 사본에서 건너뛴다.
-- 팀 사전 내용에 기대는 시험(팀 사전을 읽는 시험)은 정의 파일에 적힌 팀 사전 해시(source.seedSha256)가 지금 파일과 다르면
-  건너뛴다. build()를 부르는 시험은 lv_dict 해시(source.lvDictSha256)도 지금 파일과 같아야 돈다. 건너뛸 때의 글은
-  test_committed_file_matches_build와 같다. 팀이 사전을 다시 내려받아도 상관없는 lv-stat PR의 CI가 빨개지지 않게 하려는
-  것이다(정의 파일은 그때 다시 만든다).
+- 팀 사전 내용에 기대는 시험(팀 사전을 읽는 시험)과 build()를 부르는 시험은 정의 파일에 적힌 팀 사전 해시
+  (source.seedSha256)가 지금 파일과 다르면 건너뛴다. 팀 사전은 lv-stat 밖에서 바뀌므로, 팀이 사전을 다시 내려받아도
+  상관없는 lv-stat PR의 CI가 빨개지지 않게 하려는 것이다(정의 파일은 그때 다시 만든다).
+- lv_dict(lv-stat/pipeline/lv_dict.py)는 lv-stat 파일이라 건너뛰지 않는다. 고치고 정의 파일을 다시 만들지 않으면
+  test_committed_file_matches_lv_dict가 다시 만드는 명령을 알리며 실패하고, build()를 부르는 시험도 실패한다.
 - 생성기를 돌리는 시험도 저장소의 정의 파일은 고치지 않는다(쓰는 시험은 임시 폴더에 쓴다). 네트워크는 쓰지 않는다.
 """
 import contextlib
@@ -31,8 +32,9 @@ import defs  # noqa: E402
 import defs_build  # noqa: E402
 
 NO_SEED = '팀 사전이 없는 사본'
-STALE = '팀 사전이나 lv_dict가 바뀜: python3 -I lv-stat/service/defs_build.py로 다시 만들고 DICT_VERSION을 올린다'
 REBUILD = 'python3 -I lv-stat/service/defs_build.py'
+STALE = f'팀 사전이 바뀜: {REBUILD}로 다시 만들고 DICT_VERSION을 올린다'
+LV_DICT_STALE = f'lv_dict.py가 바뀜: {REBUILD}로 다시 만들고 DICT_VERSION을 올린다'
 needs_seed = unittest.skipUnless(os.path.isfile(SEED), NO_SEED)
 
 # 부록 A '종류' 표의 이름 30개(C2의 kind 값)
@@ -137,6 +139,46 @@ LVDICT_RENAMED = {
     'Spring Mail': 'Spring', 'Spring Retry': 'Spring', 'Spring Cloud Gateway': 'Spring Cloud',
     'Spring Cloud Stream': 'Spring Cloud', 'Eureka': 'Spring Cloud', 'OpenFeign': 'Spring Cloud', '포트원': 'PortOne',
     '아임포트': 'PortOne', 'Iamport': 'PortOne'}
+# lv_dict 키에 그 키의 도구(LVDICT_NAME_MAP[lookup(키)]) 말고도 맞아도 되는 (기술, detect 줄). lv_dict lookup()은 가장 긴 접두어
+# 하나만 고르지만(첫 맞춤) C1 detect는 맞는 줄을 모두 센다. 여기 없는 기술이 lv_dict 키에 맞으면 넓은 줄이 lv_dict의 첫 맞춤을
+# 잃은 것이다(Task 8 수정 1회 F2: java:org.hibernate가 org.hibernate.validator를 JPA로, java:com.nimbusds가 com.nimbusds.oauth2를
+# JWT로 셌다).
+LVDICT_OVERLAP_OK = {
+    # 같은 생태계의 부모: 키의 도구를 쓴 코드는 부모도 쓴 것이다
+    ('Spring', 'java:org.springframework'), ('Spring', 'java:org.springframework.data'),   # org.springframework.* 키(Kafka·JPA …)
+    ('Spring Boot', 'java:org.springframework.boot'),                   # org.springframework.boot.test(lv_dict Spring)
+    ('Spring Security', 'java:org.springframework.security'),           # org.springframework.security.oauth2.jwt(lv_dict JWT)
+    ('OAuth', 'java:org.springframework.security.oauth2'),              # Spring Security OAuth2의 client·server·jwt 키
+    ('NestJS', 'npm:@nestjs/'), ('NestJS', 'js:@nestjs/'),              # @nestjs/* 키(TypeORM·GraphQL·JWT·WebSocket …)
+    ('Hono', 'npm:@hono/'), ('Hono', 'js:@hono/'),                      # @hono/node-ws(lv_dict WebSocket)
+    ('Node.js', 'npm:express'), ('Node.js', 'js:express'), ('Node.js', 'npm:koa'), ('Node.js', 'npm:fastify'),
+    ('Node.js', 'npm:hono'),                                            # Node.js에서 도는 서버 프레임워크(Task 8 사전 판정)
+    ('REST API', 'js:express'), ('REST API', 'py:fastapi'), ('REST API', 'py:rest_framework'),   # REST API를 내는 웹 프레임워크
+    ('RAG', 'py:llama_index'),                                          # 검색 증강 라이브러리(lv_dict LlamaIndex)
+    # lv_dict 도구가 정의에 없는 키(None·Authlib·묶은 이름 '벡터 DB'): 계획 A4의 DETECT_EXTRA가 기술을 준다
+    ('OAuth', 'js:@react-oauth/google'), ('OAuth', 'py:authlib'), ('RAG', 'py:chromadb'), ('RAG', 'py:faiss'),
+    ('Chroma', 'py:chromadb'), ('Qdrant', 'py:qdrant_client'), ('Milvus', 'py:pymilvus'), ('Pinecone', 'py:pinecone'),
+    # lv_dict는 keras를 TensorFlow로 센다. Keras 줄도 keras import로 잰다(Task 8 수정 1회 판정 F4)
+    ('Keras', 'py:keras'),
+}
+# (생태계, import·의존성 이름, 정의의 detect가 맞추는 기술 전부). C1 맞춤이다. npm은 deps, 나머지는 imports 줄을 본다.
+DETECT_EXAMPLES = [
+    ('java', 'org.hibernate.validator.constraints.Length', set()),       # Hibernate Validator(lv_dict Bean Validation → None)
+    ('java', 'org.hibernate.annotations.CreationTimestamp', {'Hibernate'}), ('java', 'org.hibernate.Session', {'Hibernate'}),
+    ('java', 'jakarta.persistence.Entity', {'JPA'}), ('java', 'javax.persistence.Id', {'JPA'}),
+    ('java', 'org.springframework.data.jpa.repository.JpaRepository', {'JPA', 'Spring'}),
+    ('java', 'com.nimbusds.oauth2.sdk.TokenRequest', set()),             # lv_dict com.nimbusds.oauth2: 도구 없음
+    ('java', 'com.nimbusds.jose.JWSAlgorithm', {'JWT'}), ('java', 'com.nimbusds.jwt.SignedJWT', {'JWT'}),
+    ('java', 'com.google.ai.client.generativeai.GenerativeModel', {'Gemini API'}),
+    ('js', '@google/genai', {'Gemini API'}), ('js', '@google/generative-ai', {'Gemini API'}),
+    ('js', '@langchain/google-genai', {'Gemini API', 'LangChain'}), ('npm', '@google/generative-ai', {'Gemini API'}),
+    ('py', 'keras.layers', {'Keras', 'TensorFlow'}), ('py', 'tensorflow.keras.layers', {'Keras', 'TensorFlow'}),
+    ('java', 'com.datastax.oss.driver.api.core.CqlSession', {'Cassandra'}),
+    ('java', 'org.springframework.data.cassandra.core.CassandraTemplate', {'Cassandra', 'Spring'}),
+    ('py', 'cassandra.cluster', {'Cassandra'}), ('js', 'cassandra-driver', {'Cassandra'}),
+    ('java', 'software.amazon.awssdk.services.dynamodb.DynamoDbClient', {'DynamoDB'}),
+    ('java', 'com.amazonaws.services.dynamodbv2.AmazonDynamoDB', {'DynamoDB'}), ('js', '@aws-sdk/lib-dynamodb', {'DynamoDB'}),
+]
 
 # 여섯 구역이 다 있는 합성 사전. '' 는 ' 로 읽고, 능력 상위 줄(UPDATE capability)은 기술 상위로 읽지 않는다.
 SYNTHETIC_SQL = """-- 합성 사전(시험용)
@@ -188,23 +230,35 @@ def file_sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def c1_match(entry, eco, name):
+    """C1 'detect 꼴'의 맞춤(B7 depnames.match와 같은 뜻. 이 시험이 쓰는 java·py·js·npm만): 생태계가 같고, 소문자로 같거나,
+    import의 하위 모듈(java·py는 '.', js는 '/')이거나, 끝이 '/'·'*'인 접두사 줄이면 그 앞으로 시작한다."""
+    prefix, _, body = entry.partition(':')
+    if prefix != eco:
+        return False
+    is_prefix = body.endswith(('/', '*'))
+    body, name = body.removesuffix('*').lower(), name.lower()
+    sep = {'java': '.', 'py': '.', 'js': '/'}.get(eco)
+    return name == body or (is_prefix and name.startswith(body)) or (sep is not None and name.startswith(body + sep))
+
+
 class DefsBuildTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.d = defs.load()
         cls.fresh = os.path.isfile(SEED) and file_sha256(SEED) == cls.d.source.get('seedSha256')
-        cls.fresh_lv = file_sha256(LV_DICT) == cls.d.source.get('lvDictSha256')
         cls.seed = defs_build.parse_seed(read(SEED)) if cls.fresh else None
 
     def skip_if_seed_changed(self):
-        """팀 사전 내용에 기대는 시험: 정의 파일을 만든 뒤 팀 사전이 바뀌었으면 건너뛴다."""
+        """팀 사전 내용에 기대는 시험과 build()를 부르는 시험: 정의 파일을 만든 뒤 팀 사전이 바뀌었으면 건너뛴다.
+        lv_dict가 바뀐 것으로는 건너뛰지 않는다(test_committed_file_matches_lv_dict)."""
         if not self.fresh:
             self.skipTest(STALE)
 
-    def skip_if_sources_changed(self):
-        """build()를 부르는 시험: 정의 파일을 만든 뒤 팀 사전이나 lv_dict가 바뀌었으면 건너뛴다."""
-        if not (self.fresh and self.fresh_lv):
-            self.skipTest(STALE)
+    def techs_matching(self, eco, name):
+        """정의의 detect 줄(npm은 deps, 나머지는 imports) 중 (eco, name)에 C1로 맞는 기술 이름."""
+        field = 'deps' if eco == 'npm' else 'imports'
+        return {n for n, t in self.d.techs.items() if any(c1_match(e, eco, name) for e in t['detect'][field])}
 
     def tmpdir(self):
         path = tempfile.mkdtemp(prefix='lv-defs-build-')
@@ -256,6 +310,9 @@ class DefsBuildTest(unittest.TestCase):
         self.assertEqual(os.path.realpath(defs_build.OUT), os.path.realpath(defs.DEFAULT_PATH))   # 만드는 파일 = 읽는 파일
         self.assertEqual(os.path.realpath(defs_build.SEED), SEED)
         self.assertEqual(os.path.realpath(defs_build.LV_DICT), LV_DICT)
+
+    def test_committed_file_matches_lv_dict(self):   # lv_dict는 lv-stat 파일이다: 고치고 정의 파일을 다시 만들지 않으면 실패(건너뛰지 않음)
+        self.assertEqual(self.d.source.get('lvDictSha256'), file_sha256(LV_DICT), LV_DICT_STALE)
 
     @needs_seed
     def test_capabilities_follow_appendix_a(self):
@@ -381,7 +438,7 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_fcm_kind_is_other_when_built(self):   # 생성기가 만든 FCM 줄도 같다(손으로 고친 정의 파일이 아님)
-        self.skip_if_sources_changed()
+        self.skip_if_seed_changed()
         t = next(x for x in defs_build.build()['techs'] if x['name'] == 'FCM')
         self.assertEqual((t['kind'], t['categories'], t['detectable']), ('other', ['F'], False))
 
@@ -466,6 +523,15 @@ class DefsBuildTest(unittest.TestCase):
         self.assertEqual(t['AWS']['detect']['imports'], [])
         self.assertIn('pub:flutter', t['Flutter']['detect']['deps'])
         self.assertIn('pub:supabase_flutter', t['Supabase']['detect']['imports'])
+        # Gemini API: lv_dict의 Python·Java 줄 + s2(cat_ai_rules)가 Gemini로 세는 JS·Android·Dart SDK(수정 1회 판정 F1).
+        # lv_dict는 @google/…를 'Google API'(None)로, @langchain/google-genai를 LangChain으로만 센다
+        self.assertEqual(t['Gemini API']['detect'], {
+            'deps': ['npm:@google/genai', 'npm:@google/generative-ai', 'npm:@langchain/google-genai', 'pub:google_generative_ai',
+                     'pypi:google-genai', 'pypi:google-generativeai'],
+            'imports': ['java:com.google.ai.client.generativeai', 'java:com.google.genai', 'js:@google/genai',
+                        'js:@google/generative-ai', 'js:@langchain/google-genai', 'pub:google_generative_ai', 'py:google.genai',
+                        'py:google.generativeai'],
+            'files': [], 'configs': []})
 
     def test_detect_ports_every_lv_dict_table(self):   # JAVA·PY·NPM·NPM_EXACT·NPM_SCOPE를 바꾼 이름으로 옮기고, None은 옮기지 않는다
         t = self.d.techs
@@ -484,6 +550,65 @@ class DefsBuildTest(unittest.TestCase):
         for gone in ('java:software.amazon.awssdk', 'npm:@aws-sdk/', 'py:boto3', 'js:@azure/', 'java:com.azure',
                      'py:google.cloud', 'npm:zustand', 'java:lombok', 'py:requests', 'npm:axios'):
             self.assertNotIn(gone, ported, gone)   # AWS SDK·Azure·Google Cloud·상태 관리·유틸·HTTP 도구(None)는 옮기지 않는다
+
+    def test_detect_keeps_lv_dict_first_match(self):   # lv_dict 키마다: detect가 맞추는 기술 ⊆ {키의 도구} + LVDICT_OVERLAP_OK
+        # JAVA·PY 키는 imports(java:·py:), NPM·NPM_EXACT·NPM_SCOPE 키는 imports(js:)와 deps(npm:)를 C1로 맞춘다
+        lv = defs_build.load_lv_dict()
+        probes = ([('java', key, (('imports', 'java'),)) for key, _, _ in lv.JAVA]
+                  + [('py', key, (('imports', 'py'),)) for key in lv.PY]
+                  + [('npm', key, (('imports', 'js'), ('deps', 'npm')))
+                     for key in (*lv.NPM, *lv.NPM_EXACT, *(prefix for prefix, _, _ in lv.NPM_SCOPE))])
+        lost, used = [], set()
+        for eco, key, fields in probes:
+            hit = lv.lookup(eco, key)
+            tool = hit[0] if hit else None
+            want = defs_build.LVDICT_NAME_MAP.get(tool) if tool else None
+            for field, entry_eco in fields:
+                for name, t in self.d.techs.items():
+                    for entry in t['detect'][field]:
+                        if name != want and c1_match(entry, entry_eco, key):
+                            if (name, entry) in LVDICT_OVERLAP_OK:
+                                used.add((name, entry))
+                            else:
+                                lost.append(f'{key} → {name}({entry}), lv_dict {tool}')
+        self.assertEqual(sorted(lost), [])
+        self.assertEqual(used, LVDICT_OVERLAP_OK)   # 허용 목록에는 lv_dict 키가 실제로 겹치는 줄만 둔다
+
+    def test_detect_examples(self):   # import·의존성 하나를 정의의 detect로 기술에 잇는다(C1). Hibernate Validator는 JPA·Hibernate 아님
+        self.maxDiff = None             # 틀린 예를 모두 보인다(작은 목록)
+        wrong = []
+        for eco, name, want in DETECT_EXAMPLES:
+            got = self.techs_matching(eco, name)
+            if got != want:
+                wrong.append(f'{eco}:{name} → {sorted(got)}, 기대 {sorted(want)}')
+        self.assertEqual(wrong, [])
+
+    def test_appendix_a_measurable_techs(self):   # 부록 A가 잴 수 있다고 본 팀 기술 넷의 '썼다' 규칙(수정 1회 판정 F4)
+        want = {
+            'Hibernate': ('orm', ['D'], {
+                'deps': ['maven:org.hibernate.orm:hibernate-core', 'maven:org.hibernate:hibernate-core'],
+                'imports': ['java:org.hibernate.annotations', 'java:org.hibernate.cfg', 'java:org.hibernate.criterion',
+                            'java:org.hibernate.orm', 'java:org.hibernate.query', 'java:org.hibernate.Session',
+                            'java:org.hibernate.SessionFactory'],
+                'files': [], 'configs': []}),
+            'Keras': ('ml_framework', ['A'], {
+                'deps': ['pypi:keras'], 'imports': ['py:keras', 'py:tensorflow.keras'], 'files': [], 'configs': []}),
+            'Cassandra': ('nosql', ['D'], {
+                'deps': ['maven:com.datastax.oss:java-driver-core', 'maven:org.springframework.data:spring-data-cassandra',
+                         'npm:cassandra-driver', 'pypi:cassandra-driver'],
+                'imports': ['java:com.datastax.driver', 'java:com.datastax.oss.driver', 'java:org.springframework.data.cassandra',
+                            'js:cassandra-driver', 'py:cassandra'],
+                'files': [], 'configs': []}),
+            'DynamoDB': ('nosql', ['D'], {
+                'deps': ['maven:com.amazonaws:aws-java-sdk-dynamodb', 'maven:software.amazon.awssdk:dynamodb',
+                         'npm:@aws-sdk/client-dynamodb', 'npm:@aws-sdk/lib-dynamodb'],
+                'imports': ['java:com.amazonaws.services.dynamodbv2', 'java:software.amazon.awssdk.services.dynamodb',
+                            'js:@aws-sdk/client-dynamodb', 'js:@aws-sdk/lib-dynamodb'],
+                'files': [], 'configs': []})}
+        t = self.d.techs
+        self.maxDiff = None             # 다른 칸을 모두 보인다(기술 넷)
+        self.assertEqual({n: (t[n]['kind'], t[n]['categories'], t[n]['detect']) for n in want}, want)
+        self.assertEqual([n for n in want if not t[n]['detectable']], [])    # 이 이름이 적힌 줄은 「모름」이 아니라 잰다
 
     def test_aliases(self):   # (글, 정규 이름) 표 전부 self.d.canonical(글) == 이름
         for text, name in ALIASES:
@@ -553,7 +678,7 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_detectable_rule_when_built(self):   # 생성기가 규칙으로 정한다(목록을 손으로 적은 것이 아님)
-        self.skip_if_sources_changed()
+        self.skip_if_seed_changed()
 
         def detectable(patch, *names):
             with patch:
@@ -571,7 +696,7 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_build_is_deterministic(self):   # 두 번 만들어도 같다(만들기가 표를 고치지 않는다). 다른 해시 시드는 격리 실행 시험이 본다
-        self.skip_if_sources_changed()
+        self.skip_if_seed_changed()
         self.assertEqual(defs_build.dump(defs_build.build()), defs_build.dump(defs_build.build()))
 
     # 능력 말
@@ -590,7 +715,7 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_capability_word_rules(self):   # 멈춤 말·1자 글·앞선 표의 말(검사 13과 같은 키)은 빠지고, 앞 능력이 이긴다
-        self.skip_if_sources_changed()
+        self.skip_if_seed_changed()
         self.assertEqual(defs_build.CAP_WORD_STOP,
                          {w for kind, w in self.seed['exclude_words'] if kind == '일반 낱말'} | {'API', '프론트엔드', '모바일', '기타'})
         head = "('데이터 플랫폼', '데이터', ARRAY["
@@ -639,7 +764,7 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_build_refuses_tables_that_do_not_fit(self):   # 표의 틀린 이름은 조용히 무시되지 않고 멈춘다
-        self.skip_if_sources_changed()
+        self.skip_if_seed_changed()
         text = read(SEED)
         last_cap = "            ('기타', NULL, '{}'::text[], true);"
         drop_cap = "            ('가상화', '인프라', ARRAY['Virtualization']::text[], true),\n"
@@ -682,7 +807,11 @@ class DefsBuildTest(unittest.TestCase):
             ('Kafka', mock.patch.object(defs_build, 'EXTRA_TECHS', extra + (('mq', ('E',), False, (('Kafka',),)),))),
             ('Dart', mock.patch.object(defs_build, 'EXTRA_TECHS', extra + (('language', ('L',), False, (('Dart',),)),))),
             ("'framework'", mock.patch.object(defs_build, 'EXTRA_TECHS',
-                                              extra + (('framework', ('B',), False, (('Nuxt',),)),)))]   # 없는 종류
+                                              extra + (('framework', ('B',), False, (('Nuxt',),)),))),   # 없는 종류
+            # 옮기지 않는 lv_dict 줄(DETECT_DROP): 정의에 없는 기술, lv_dict가 그 기술에 주지 않는 줄, DETECT_EXTRA가 다시 더한 줄
+            ("'JPAA java:org.hibernate'", mock.patch.dict(defs_build.DETECT_DROP, {'JPAA': ('java:org.hibernate',)})),
+            ("'JPA java:org.hibernat'", mock.patch.dict(defs_build.DETECT_DROP, {'JPA': ('java:org.hibernat',)})),
+            ("'JWT java:com.nimbusds'", mock.patch.dict(defs_build.DETECT_EXTRA, {'JWT': {'imports': ['java:com.nimbusds']}}))]
         for word, patch in patches:
             with self.subTest(word=word):
                 with patch, self.assertRaisesRegex(ValueError, word):
@@ -690,7 +819,7 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_categories_written_in_codes_order(self):   # 표에 적은 차례와 관계없이 CODES 차례로 쓴다
-        self.skip_if_sources_changed()
+        self.skip_if_seed_changed()
         with mock.patch.dict(defs_build.CATEGORY_OVERRIDES, {'S3': ['B', 'O']}), \
                 mock.patch.dict(defs_build.KINDS, {'mq': (('E', 'B'), defs_build.KINDS['mq'][1])}):
             data = defs_build.build()
@@ -702,9 +831,9 @@ class DefsBuildTest(unittest.TestCase):
         try:
             from_file, from_text = defs_build.build(), defs_build.build(read(SEED))
         except ValueError:
-            if self.fresh and self.fresh_lv:
-                raise
-            self.skipTest(STALE)        # 바뀐 팀 사전·lv_dict에 생성기가 아직 맞지 않음
+            if self.fresh:
+                raise                   # lv_dict가 바뀌어 생성기가 맞지 않으면 실패다(lv-stat 파일)
+            self.skipTest(STALE)        # 바뀐 팀 사전에 생성기가 아직 맞지 않음
         want = {'seedSha256': file_sha256(SEED), 'lvDictSha256': file_sha256(LV_DICT)}
         self.assertEqual((from_file['source'], from_text['source']), (want, want))
 
@@ -713,14 +842,14 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_committed_file_matches_build(self):   # source의 두 해시가 지금 파일과 같을 때만 dump(build()) == OUT 파일 글
-        self.skip_if_sources_changed()
+        self.skip_if_seed_changed()
         text = read(defs_build.OUT)
         self.assertEqual(defs_build.dump(defs_build.build()), text)
         self.assertEqual(defs_build.dump(defs_build.build(read(SEED))), text)   # 글로 받아도 같은 결과(같은 해시)
 
     @needs_seed
     def test_check_cli(self):   # main(['--check']) == 0, 한 글자 바꾼 임시 사본으로 main(['--check', '--out', tmp]) == 1
-        self.skip_if_sources_changed()
+        self.skip_if_seed_changed()
         tmp = self.tmpdir()
         copy = os.path.join(tmp, 'techs.json')
         text = read(defs_build.OUT)
@@ -741,7 +870,7 @@ class DefsBuildTest(unittest.TestCase):
 
     @needs_seed
     def test_check_runs_as_isolated_script(self):   # 안내 글의 명령(python3 -I …)이 그대로 돈다. -I는 스크립트 폴더를 sys.path에 넣지 않는다
-        self.skip_if_sources_changed()
+        self.skip_if_seed_changed()
         r = subprocess.run([sys.executable, '-I', 'lv-stat/service/defs_build.py', '--check'], cwd=REPO,
                            capture_output=True, encoding='utf-8', errors='replace', timeout=120)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, 'OK\n', ''))

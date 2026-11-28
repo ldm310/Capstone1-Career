@@ -457,7 +457,8 @@ DETECT_EXTRA = {
     'REST API': {'imports': ['java:org.springframework.web.bind.annotation', 'py:fastapi', 'py:rest_framework', 'js:express',
                              'js:@nestjs/common']},
     'JWT': {'deps': ['npm:jsonwebtoken', 'pypi:pyjwt', 'maven:io.jsonwebtoken:*'],
-            'imports': ['java:io.jsonwebtoken', 'java:com.auth0.jwt', 'py:jwt', 'js:jsonwebtoken', 'js:jose']},
+            'imports': ['java:io.jsonwebtoken', 'java:com.auth0.jwt', 'py:jwt', 'js:jsonwebtoken', 'js:jose',
+                        'java:com.nimbusds.jose', 'java:com.nimbusds.jwt']},     # lv_dict의 com.nimbusds 대신(DETECT_DROP)
     'OAuth': {'imports': ['java:org.springframework.security.oauth2', 'py:authlib', 'js:passport-google-oauth20',
                           'js:@react-oauth/google']},
     'Swagger': {'deps': ['maven:org.springdoc:*', 'maven:io.springfox:*']},
@@ -539,7 +540,38 @@ DETECT_EXTRA = {
     'HTML': {'files': ['*.html', '**/*.html']},
     'CSS': {'files': ['*.css', '**/*.css', '**/*.scss']},
     'RAG': {'imports': ['py:langchain.retrievers', 'py:llama_index', 'py:chromadb', 'py:faiss']},
+    # Task 8 수정 1회 판정
+    # - F1 Gemini API: s2(cat_ai_rules)가 Gemini로 세는 JS·Android·Dart·Python SDK. lv_dict는 @google/…를 'Google API'(None)로,
+    #   @langchain/google-genai를 LangChain으로만 세고 Android·Dart SDK 규칙이 없어, 그 앱에서 Gemini를 쓴 회원이 0이 됐다.
+    'Gemini API': {'deps': ['npm:@google/genai', 'npm:@google/generative-ai', 'npm:@langchain/google-genai',
+                            'pub:google_generative_ai', 'pypi:google-genai', 'pypi:google-generativeai'],
+                   'imports': ['js:@google/genai', 'js:@google/generative-ai', 'js:@langchain/google-genai',
+                               'java:com.google.ai.client.generativeai', 'pub:google_generative_ai']},
+    # - F4: 부록 A가 잴 수 있다고 본 팀 기술 넷. 규칙이 없으면 이 이름이 적힌 줄은 늘 「모름」이었다.
+    #   Hibernate는 Hibernate ORM만이다(org.hibernate.validator 아래는 Bean Validation이라 넣지 않는다).
+    'Hibernate': {'deps': ['maven:org.hibernate.orm:hibernate-core', 'maven:org.hibernate:hibernate-core'],
+                  'imports': ['java:org.hibernate.annotations', 'java:org.hibernate.query', 'java:org.hibernate.Session',
+                              'java:org.hibernate.SessionFactory', 'java:org.hibernate.cfg', 'java:org.hibernate.criterion',
+                              'java:org.hibernate.orm']},
+    'Keras': {'deps': ['pypi:keras'], 'imports': ['py:keras', 'py:tensorflow.keras']},
+    'Cassandra': {'deps': ['maven:com.datastax.oss:java-driver-core', 'npm:cassandra-driver', 'pypi:cassandra-driver',
+                           'maven:org.springframework.data:spring-data-cassandra'],
+                  'imports': ['java:com.datastax.oss.driver', 'java:com.datastax.driver', 'js:cassandra-driver', 'py:cassandra',
+                              'java:org.springframework.data.cassandra']},
+    'DynamoDB': {'deps': ['npm:@aws-sdk/client-dynamodb', 'npm:@aws-sdk/lib-dynamodb', 'maven:software.amazon.awssdk:dynamodb',
+                          'maven:com.amazonaws:aws-java-sdk-dynamodb'],
+                 'imports': ['js:@aws-sdk/client-dynamodb', 'js:@aws-sdk/lib-dynamodb',
+                             'java:software.amazon.awssdk.services.dynamodb', 'java:com.amazonaws.services.dynamodbv2']},
 }
+
+# lv_dict에서 옮기지 않는 detect 줄: 기술 → 줄(Task 8 수정 1회 판정 F2). lv_dict lookup()은 가장 긴 접두어 하나만 고르지만
+# (첫 맞춤) C1 detect는 맞는 줄을 모두 센다. 그래서 더 긴 키가 다른 도구(None 포함)로 가는 넓은 접두어를 그대로 옮기면, 그 긴
+# 키의 import도 넓은 쪽 기술로 센다. 줄마다 lv_dict가 그 기술에 주는 줄이어야 하고, DETECT_EXTRA가 다시 더하면 안 된다.
+# - JPA의 java:org.hibernate: org.hibernate.validator(lv_dict Bean Validation)까지 JPA로 셌다. JPA는 jakarta.persistence·
+#   javax.persistence·Spring Data JPA로 잰다. Hibernate ORM은 Hibernate(DETECT_EXTRA)가 잰다.
+# - JWT의 java:com.nimbusds: com.nimbusds.oauth2(lv_dict 도구 없음)까지 JWT로 셌다. JWT는 DETECT_EXTRA의 com.nimbusds.jose·
+#   com.nimbusds.jwt로 잰다.
+DETECT_DROP = {'JPA': ('java:org.hibernate',), 'JWT': ('java:com.nimbusds',)}
 
 # 잴 수 없는 이름: 부록 A의 「모름」과, '썼다' 규칙을 주지 않은 「꼬리표」. 이 이름이 적힌 줄은 0이 아니라 '모름'이다
 # (Review Focus 2: 거짓 0 금지). Tomcat·Tibero는 DETECT_EXTRA가 '썼다' 규칙을 주므로 잴 수 있다.
@@ -713,6 +745,15 @@ def _check_tables(seed, lv):
     unknown('LVDICT_NAME_MAP에 없는 lv_dict 이름', lv_names, LVDICT_NAME_MAP)
     unknown('lv_dict에 없는 이름(LVDICT_NAME_MAP)', LVDICT_NAME_MAP, lv_names)
     unknown('정의에 없는 기술(LVDICT_NAME_MAP의 값)', [v for v in LVDICT_NAME_MAP.values() if v is not None], names)
+    # DETECT_DROP의 줄은 lv_dict가 그 기술에 주는 줄이다(없는 기술·틀린 줄이면 아무것도 빼지 못한다). DETECT_EXTRA가 같은
+    # 기술에 다시 더하면 뺀 것이 무른다.
+    found = _lv_dict_detect(lv)
+    drops = [(name, entry) for name, entries in DETECT_DROP.items() for entry in entries]
+    unknown('lv_dict가 그 기술에 주지 않는 줄(DETECT_DROP)', [f'{n} {e}' for n, e in drops],
+            [f'{n} {e}' for n, row in found.items() for e in (*row['deps'], *row['imports'])])
+    readded = [f'{n} {e}' for n, e in drops if any(e in DETECT_EXTRA.get(n, {}).get(key, ()) for key in _DETECT_FIELDS)]
+    if readded:
+        problems.append(f'DETECT_EXTRA가 다시 더한 줄(DETECT_DROP): {sorted(readded, key=_sort_key)}')
     if problems:
         raise ValueError('표가 팀 사전·lv_dict와 맞지 않습니다: ' + '; '.join(problems))
 
@@ -730,7 +771,8 @@ def _detectable(name, kind, categories, detect):
 
 
 def _techs(seed, lv):
-    """기술 줄: 팀 사전(MERGE한 이름은 대상 기술의 별칭)과 EXTRA_TECHS. detect는 lv_dict에서 옮긴 줄 + DETECT_EXTRA. 이름 차례."""
+    """기술 줄: 팀 사전(MERGE한 이름은 대상 기술의 별칭)과 EXTRA_TECHS. detect는 lv_dict에서 옮긴 줄 - DETECT_DROP + DETECT_EXTRA.
+    이름 차례."""
     aliases = {name: list(team) for name, team in seed['techs'] if name not in MERGE}
     for name, team in seed['techs']:
         if name in MERGE:
@@ -756,7 +798,8 @@ def _techs(seed, lv):
     for row in sorted(rows, key=lambda r: _sort_key(r['name'])):
         name, categories = row['name'], row['categories']
         kind = row['kind'] if categories else 'other'             # categories가 비면 언제나 other
-        detect = {key: _words([*found.get(name, {}).get(key, ()), *DETECT_EXTRA.get(name, {}).get(key, ())])
+        detect = {key: _words([*(e for e in found.get(name, {}).get(key, ()) if e not in DETECT_DROP.get(name, ())),
+                               *DETECT_EXTRA.get(name, {}).get(key, ())])
                   for key in _DETECT_FIELDS}
         out.append({'name': name,
                     'aliases': _words(a for a in (*row['aliases'], *EXTRA_ALIASES.get(name, ())) if a not in DROP_ALIASES),

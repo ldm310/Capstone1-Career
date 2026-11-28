@@ -566,12 +566,23 @@
     "D"
    ],
    "detect": {
-    "deps": [],
-    "imports": [],
+    "deps": [
+     "maven:com.datastax.oss:java-driver-core",
+     "maven:org.springframework.data:spring-data-cassandra",
+     "npm:cassandra-driver",
+     "pypi:cassandra-driver"
+    ],
+    "imports": [
+     "java:com.datastax.driver",
+     "java:com.datastax.oss.driver",
+     "java:org.springframework.data.cassandra",
+     "js:cassandra-driver",
+     "py:cassandra"
+    ],
     "files": [],
     "configs": []
    },
-   "detectable": false,
+   "detectable": true,
    "qsh": false,
    "noScan": [],
    "caseSensitive": []
@@ -1155,12 +1166,22 @@
     "D"
    ],
    "detect": {
-    "deps": [],
-    "imports": [],
+    "deps": [
+     "maven:com.amazonaws:aws-java-sdk-dynamodb",
+     "maven:software.amazon.awssdk:dynamodb",
+     "npm:@aws-sdk/client-dynamodb",
+     "npm:@aws-sdk/lib-dynamodb"
+    ],
+    "imports": [
+     "java:com.amazonaws.services.dynamodbv2",
+     "java:software.amazon.awssdk.services.dynamodb",
+     "js:@aws-sdk/client-dynamodb",
+     "js:@aws-sdk/lib-dynamodb"
+    ],
     "files": [],
     "configs": []
    },
-   "detectable": false,
+   "detectable": true,
    "qsh": false,
    "noScan": [],
    "caseSensitive": []
@@ -1742,9 +1763,21 @@
     "A"
    ],
    "detect": {
-    "deps": [],
+    "deps": [
+     "npm:@google/genai",
+     "npm:@google/generative-ai",
+     "npm:@langchain/google-genai",
+     "pub:google_generative_ai",
+     "pypi:google-genai",
+     "pypi:google-generativeai"
+    ],
     "imports": [
+     "java:com.google.ai.client.generativeai",
      "java:com.google.genai",
+     "js:@google/genai",
+     "js:@google/generative-ai",
+     "js:@langchain/google-genai",
+     "pub:google_generative_ai",
      "py:google.genai",
      "py:google.generativeai"
     ],
@@ -2091,12 +2124,23 @@
     "D"
    ],
    "detect": {
-    "deps": [],
-    "imports": [],
+    "deps": [
+     "maven:org.hibernate.orm:hibernate-core",
+     "maven:org.hibernate:hibernate-core"
+    ],
+    "imports": [
+     "java:org.hibernate.annotations",
+     "java:org.hibernate.cfg",
+     "java:org.hibernate.criterion",
+     "java:org.hibernate.orm",
+     "java:org.hibernate.query",
+     "java:org.hibernate.Session",
+     "java:org.hibernate.SessionFactory"
+    ],
     "files": [],
     "configs": []
    },
-   "detectable": false,
+   "detectable": true,
    "qsh": false,
    "noScan": [],
    "caseSensitive": []
@@ -2388,7 +2432,6 @@
      "java:com.linecorp.kotlinjdsl",
      "java:jakarta.persistence",
      "java:javax.persistence",
-     "java:org.hibernate",
      "java:org.springframework.data.jpa"
     ],
     "files": [],
@@ -2437,7 +2480,8 @@
     ],
     "imports": [
      "java:com.auth0.jwt",
-     "java:com.nimbusds",
+     "java:com.nimbusds.jose",
+     "java:com.nimbusds.jwt",
      "java:io.jsonwebtoken",
      "java:org.springframework.security.oauth2.jwt",
      "js:@nestjs/jwt",
@@ -2515,12 +2559,17 @@
     "A"
    ],
    "detect": {
-    "deps": [],
-    "imports": [],
+    "deps": [
+     "pypi:keras"
+    ],
+    "imports": [
+     "py:keras",
+     "py:tensorflow.keras"
+    ],
     "files": [],
     "configs": []
    },
-   "detectable": false,
+   "detectable": true,
    "qsh": false,
    "noScan": [],
    "caseSensitive": []
