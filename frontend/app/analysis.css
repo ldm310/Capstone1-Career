@@ -445,10 +445,17 @@
   letter-spacing: -0.025em;
 }
 .github-lv-guide {
-  margin: 0 0 20px;
+  margin: 0;
   color: #536c80;
   font-size: 14px;
   line-height: 1.8;
+}
+/* 안내 바로 아래의 경쟁자 안내 한 줄. 입력 칸·로그인 안내와의 간격은 이 줄이 둔다. */
+.github-lv-notice {
+  margin: 2px 0 20px;
+  color: #536c80;
+  font-size: 13px;
+  line-height: 1.6;
 }
 .github-lv-form {
   display: flex;
@@ -573,6 +580,13 @@
   margin: 12px 0 0;
   color: #536c80;
   font-size: 13px;
+}
+/* 라벨 줄 아래의 안내(1판 결과·기술별 계산 중·새로 고침). */
+.github-lv-hint {
+  margin: 4px 0 0;
+  color: #43566d;
+  font-size: 13px;
+  line-height: 1.6;
 }
 @media (max-width: 680px) {
   .github-lv-analysis {

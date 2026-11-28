@@ -13,9 +13,9 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { demoAccount } from "@/lib/server/demo-account";
 import examples from "@/mock/reviewed-keyword-examples.json";
-import type { LvJob, LvProfile } from "@/types/lv-stat";
+import type { LvAnyProfile, LvJob, LvPhase2, LvProfile } from "@/types/lv-stat";
 import type { PostingLevels } from "@/types/posting-level";
-import { key } from "./fixtures/lv-stat-v2";
+import { key, v2Profile } from "./fixtures/lv-stat-v2";
 
 // GitHub 계정 LV 분석 요청 API(/api/lv-stat/analysis)를 dev 서버로 시험한다. 로그인은 다른 e2e 시험처럼
 // /api/account 가입·로그인이다. 분석 작업자는 돌지 않는다(요청은 queued로 남고 GitHub에 가지 않는다).
@@ -402,7 +402,7 @@ test.describe("analysis screen", () => {
   }
   const reading = (
     fields: Partial<LvJob>,
-    profile: LvProfile | null = null,
+    profile: LvAnyProfile | null = null,
   ) => ({
     status: 200,
     json: { job: job(fields), profile },
@@ -599,7 +599,7 @@ test.describe("analysis screen", () => {
   }
 
   // 끝난 요청인데 결과가 그 요청의 것이 아니면(다른 분석의 결과이거나 없음) 아직 끝나지 않은 것으로 보고 같은 간격으로 더 읽는다.
-  async function startedThenDone(page: Page, stale: LvProfile | null) {
+  async function startedThenDone(page: Page, stale: LvAnyProfile | null) {
     const { api, block, start, first, readAgain } = await started(page);
     api.answerGet(reading({ status: "done", stage: "끝" }, stale));
     await start.click();
@@ -952,6 +952,193 @@ test.describe("analysis screen", () => {
     await runFor60s(page);
     expect(api.calls.get).toBe(first + 4);
     await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    await expect(block.getByRole("listitem")).toHaveCount(0);
+  });
+
+  // 분석 칸의 경쟁자 안내와 2판 결과 표시. 안내 줄은 칸을 그릴 때 늘 있다(로그인 안내와 입력 칸 모두).
+  const notice = "★한 공고의 경쟁자 평균에 이름 없이 들어갑니다(3명 이상일 때)";
+  test("the block says starred postings use the result without names, for visitors and members", async ({
+    page,
+  }) => {
+    await account(page, false);
+    const api = await analysisApi(page);
+    api.answerGet({ status: 401, json: { error: "로그인이 필요합니다." } });
+    await page.goto("/analysis");
+    const block = page.getByRole("region", { name: title });
+    await expect(
+      block.getByRole("link", { name: "로그인, 회원가입" }),
+    ).toBeVisible();
+    await expect(block).toContainText(notice);
+    api.answerGet({ status: 200, json: { job: null, profile: null } });
+    await page.reload();
+    await expect(
+      block.getByPlaceholder("https://github.com/아이디"),
+    ).toBeVisible();
+    await expect(block).toContainText(notice);
+  });
+
+  test("a v1 result shows the re-analyse hint under the summary (Review Focus 1)", async ({
+    page,
+  }) => {
+    await account(page, true);
+    const api = await analysisApi(page);
+    api.answerGet(
+      reading(
+        { status: "done", stage: "끝" },
+        syntheticProfile("screen-member", screenJobId),
+      ),
+    );
+    await page.goto("/analysis");
+    const block = page.getByRole("region", { name: title });
+    await expect(block.getByRole("listitem")).toHaveText(summary);
+    await expect(block).toContainText("다시 분석하면 기술별 역량이 나옵니다");
+    await expect(block).not.toContainText("기술별 계산 중");
+  });
+
+  // 2판 결과(합성 v2Profile)를 이 화면의 요청(screenJobId)이 낸 것으로 두고 기술별 계산(phase2) 상태만 바꾼다.
+  const inPhase2 = (phase2: LvPhase2) =>
+    v2Profile("screen-member", (p) => {
+      p.jobId = screenJobId;
+      p.phase2 = phase2;
+    });
+  // 분석을 요청하고, 다음 읽기에서 끝난 요청과 아직 2단계(phase2 running)인 2판 결과를 받는다. first는 그 읽기까지 읽은
+  // 수다. 시계는 started가 걸린 읽기가 없을 때 멈춘다(pauseAt이 걸린 타이머를 한 번 쏘지 않게).
+  async function inPhase2Wait(page: Page) {
+    const { api, block, start, first, readAgain } = await started(page);
+    await start.click();
+    await expect(block.getByRole("status")).toHaveText("대기");
+    api.answerGet(
+      reading({ status: "done", stage: "끝" }, inPhase2("running")),
+    );
+    await readAgain(1);
+    await expect(block).toContainText("기술별 계산 중");
+    return { api, block, first: first + 1 };
+  }
+  // 2단계를 24번(「Claude 임시값」 phase2Reads) 더 읽어도 끝나지 않아 읽기를 멈췄을 때의 안내.
+  const refresh = "새로 고치면 다시 확인합니다";
+
+  test("a result still in phase 2 shows its summary with 기술별 계산 중 and reads every 30 seconds until phase 2 is done", async ({
+    page,
+  }) => {
+    const { api, block, first } = await inPhase2Wait(page);
+    await expect(block.getByRole("listitem")).toHaveCount(7); // 2판 결과도 읽는다
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    await expect(block).not.toContainText(
+      "다시 분석하면 기술별 역량이 나옵니다",
+    );
+    await page.clock.runFor(29900);
+    await settle(page);
+    expect(api.calls.get).toBe(first);
+    api.answerGet(reading({ status: "done", stage: "끝" }, inPhase2("done")));
+    await page.clock.runFor(100);
+    await expect.poll(() => api.calls.get).toBe(first + 1);
+    await expect(block).not.toContainText("기술별 계산 중");
+    await page.clock.runFor(60000);
+    await settle(page);
+    expect(api.calls.get).toBe(first + 1);
+    await expect(block.getByRole("listitem")).toHaveCount(7);
+    await expect(block).not.toContainText(refresh);
+    await expect(block).not.toContainText(
+      "다시 분석하면 기술별 역량이 나옵니다",
+    );
+  });
+
+  test("phase 2 that never ends stops reading after 24 more reads and says a refresh checks again", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const { api, block, first } = await inPhase2Wait(page);
+    for (let count = 1; count <= 24; count++) {
+      // 읽는 동안에는 새로 고침 안내가 없다(24번째 읽기 바로 전까지).
+      await expect(block).not.toContainText(refresh);
+      await page.clock.runFor(30000);
+      await expect.poll(() => api.calls.get).toBe(first + count);
+      await settle(page);
+    }
+    await page.clock.runFor(120000);
+    await settle(page);
+    expect(api.calls.get).toBe(first + 24);
+    await expect(block.getByRole("listitem")).toHaveCount(7);
+    await expect(block).toContainText("기술별 계산 중");
+    await expect(block).toContainText(refresh);
+    await expect(block.getByRole("alert")).toHaveCount(0);
+  });
+
+  for (const { answer, what, error } of [
+    {
+      answer: { status: 500, json: { error: "합성 서버 오류" } } as Answer,
+      what: "a 500",
+      error: "합성 서버 오류",
+    },
+    {
+      answer: "lost" as Answer,
+      what: "a lost connection",
+      error: "연결을 확인해 주세요.",
+    },
+  ]) {
+    test(`during the phase-2 wait, ${what} counts as one of the 24 reads: its error shows, the result stays and reading goes on`, async ({
+      page,
+    }) => {
+      test.setTimeout(90_000);
+      const { api, block, first } = await inPhase2Wait(page);
+      api.answerGet(answer);
+      await page.clock.runFor(30000);
+      await expect.poll(() => api.calls.get).toBe(first + 1);
+      await expect(block.getByRole("alert")).toHaveText(error);
+      await expect(block).toContainText("기술별 계산 중");
+      await expect(block.getByRole("listitem")).toHaveCount(7);
+      await settle(page);
+      for (let count = 2; count <= 24; count++) {
+        await page.clock.runFor(30000);
+        await expect.poll(() => api.calls.get).toBe(first + count);
+        await settle(page);
+      }
+      await page.clock.runFor(120000);
+      await settle(page);
+      expect(api.calls.get).toBe(first + 24);
+      // 실패한 읽기는 결과를 바꾸지 않는다: 그 글·결과·기술별 계산 중이 남고, 읽기를 멈췄으니 새로 고침 안내가 더해진다.
+      await expect(block.getByRole("alert")).toHaveText(error);
+      await expect(block.getByRole("listitem")).toHaveCount(7);
+      await expect(block).toContainText("기술별 계산 중");
+      await expect(block).toContainText(refresh);
+    });
+  }
+
+  // 결과를 기다릴 때처럼 waitEnders(401·404)만 2단계 기다림도 바로 끝낸다.
+  for (const { answer, what, then, check } of waitEnders) {
+    test(`during the phase-2 wait, ${what} ends the wait: the block ${then} and reading stops`, async ({
+      page,
+    }) => {
+      const { api, block, first } = await inPhase2Wait(page);
+      api.answerGet(answer);
+      await page.clock.runFor(30000);
+      await expect.poll(() => api.calls.get).toBe(first + 1);
+      await settle(page);
+      await page.clock.runFor(120000);
+      await settle(page);
+      expect(api.calls.get).toBe(first + 1);
+      await check(page, block);
+      await expect(block.getByRole("listitem")).toHaveCount(0);
+    });
+  }
+
+  test("a done job whose result is another analysis's, still in phase 2, gets only the 3 extra reads, not the phase-2 wait", async ({
+    page,
+  }) => {
+    // 2단계 기다림은 그 요청의 결과일 때만이다. 다른 분석(fixture의 jobId)의 2판 결과는 아직 2단계여도 그 요청의 결과를
+    // 기다리는 3번만 더 읽는다.
+    const { api, block, first, readAgain } = await startedThenDone(
+      page,
+      v2Profile("screen-member", (p) => {
+        p.phase2 = "running";
+      }),
+    );
+    for (let count = 1; count <= 4; count++) await readAgain(count);
+    await runFor60s(page);
+    expect(api.calls.get).toBe(first + 4);
+    await expect(block.getByRole("alert")).toHaveText(
+      "분석 결과를 불러오지 못했어요.",
+    );
     await expect(block.getByRole("listitem")).toHaveCount(0);
   });
 
