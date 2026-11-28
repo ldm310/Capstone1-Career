@@ -164,3 +164,25 @@ def react_web(prefix="web", date="2026-02-01", folder=""):
     if folder:
         files = {"%s/%s" % (folder, p): t for p, t in files.items()}
     return [(OWN, "%s init" % prefix, files, date)]
+
+
+RN_PKG = '{"dependencies": {"react-native": "0.74.0", "expo": "51.0.0"}}\n'
+RN_APP_JSON = '{"expo": {"name": "app"}}\n'
+RN_APP = """import React from 'react';
+import { Button } from 'react-native';
+
+export default function App() {
+  const go = () => fetch('/v1/items');
+  return <Button onPress={go} title="go" />;
+}
+"""
+
+
+def rn_app(prefix="app", date="2026-02-02", folder=""):
+    """Expo·React Native 앱 레포: package.json(react-native·expo 의존성)·app.json(expo 설정)과 화면 App.js를 내 커밋 하나로 넣는다.
+    App은 /v1/items를 부르는 이름 있는 처리 함수 go를 버튼 onPress 하나에 붙인다(로딩 표시·실패 처리 없음).
+    -> 커밋 목록 [(OWN, "<prefix> init", {경로: 글}, date)]"""
+    files = {"package.json": RN_PKG, "app.json": RN_APP_JSON, "App.js": RN_APP}
+    if folder:
+        files = {"%s/%s" % (folder, p): t for p, t in files.items()}
+    return [(OWN, "%s init" % prefix, files, date)]
