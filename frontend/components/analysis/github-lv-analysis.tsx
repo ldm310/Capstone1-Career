@@ -15,8 +15,8 @@ import type {
 // 스테이징 스위치가 꺼진 서버(운영)는 GET이 404라 칸을 그리지 않는다. 첫 GET이 답하기 전에도 그리지 않는다
 // (운영에서 칸이 잠깐 보였다 사라지지 않게).
 // 읽기 규칙(CONTRACT '읽는 차례'): 결과를 기다리는 동안 401·404만 기다림을 끝내고, 그 밖의 실패한 읽기(200이 아닌 답,
-// 모양이 맞지 않는 200, 연결 끊김)는 그 글을 보이며 더 읽는 횟수 하나로 센다. 분석 요청이 409(이미 분석 중)면 곧바로 한 번
-// 읽어 진행 중인 요청을 따라간다.
+// 모양이 맞지 않는 200, 연결 끊김)는 그 글을 보이며 더 읽는 횟수 하나로 센다. 분석 요청이 409(이미 분석 중)면 그 글을 보이고
+// 곧바로 한 번 읽어 진행 중인 요청을 따라간다. 그 글은 그 요청이 끝나거나 실패한 읽기의 글이 보이면 지운다.
 
 const route = "/api/lv-stat/analysis";
 // 요청이 대기·진행 중일 때만 이 간격으로 다시 읽는다.
@@ -42,6 +42,9 @@ interface State {
   // 실패한 읽기의 글: 200·401·404가 아닌 답이면 그 오류 글, 모양이 맞지 않는 200(JSON이 아님 등)과 결과를 기다리는 중의
   // 연결 끊김이면 offline. 다음 맞는 200이 지운다.
   readError: string;
+  // 분석 요청이 409(이미 분석 중)였을 때 그 글. 곧바로 읽어 따라가는 요청이 진행 중인 동안 보이고, 그 요청이 끝나거나
+  // 실패한 읽기의 글이 보이면 received가 지운다(그 뒤의 글을 가리지 않게). 다음 분석 요청도 지운다.
+  busyNote: string;
   // 끝난 GET 수. 진행 중이면 GET이 끝날 때마다 다음 읽기를 잡는다.
   reads: number;
   // 결과를 기다리며 읽은 횟수(기다리지 않으면 0). done인 요청과 그 요청의 것이 아닌 결과를 받으면 하나 올리고, 그사이 실패한
@@ -94,13 +97,21 @@ const active = (status: LvJobStatus | undefined) =>
 // - 기다리는 중이 아닐 때 연결이 끊기면 글 없이 넘어간다: 진행 중이면 다음 차례에 다시 읽고, 첫 읽기였으면 입력 칸을 연다
 //   (로그인이 안 됐으면 POST가 401로 알려 준다).
 // - 맞는 200은 요청과 결과를 넣고 글을 지운다. 요청이 done인데 결과가 그 요청의 것이 아니면 stale을 하나 올리고, 아니면 0이다.
+// - 409의 글(busyNote)은 요청이 done·failed로 읽히거나, 읽기가 실패해 그 글을 보이거나, 401·404면 지운다. 요청이
+//   queued·running이거나 없다고 읽히거나, 기다리는 중이 아닐 때 연결이 끊기면(보일 글이 없음) 그대로 둔다.
 function received(state: State, reply: Reply | null): State {
   const reads = state.reads + 1;
-  const ended = { job: null, profile: null, stale: 0 };
+  const ended = { job: null, profile: null, stale: 0, busyNote: "" };
   const waiting = state.stale > 0;
   if (!reply)
     return waiting
-      ? { ...state, reads, readError: offline, stale: state.stale + 1 }
+      ? {
+          ...state,
+          reads,
+          readError: offline,
+          stale: state.stale + 1,
+          busyNote: "",
+        }
       : { ...state, reads, signedIn: state.signedIn ?? true };
   if (reply.status === 404) return { ...state, reads, off: true, ...ended };
   if (reply.status === 401)
@@ -118,6 +129,7 @@ function received(state: State, reply: Reply | null): State {
       signedIn: true,
       readError: reply.status === 200 ? offline : errorText(reply.body),
       stale: waiting ? state.stale + 1 : 0,
+      busyNote: "",
     };
   const { job, profile } = reply.body;
   const stale = job?.status === "done" && profile?.jobId !== job.id;
@@ -129,6 +141,7 @@ function received(state: State, reply: Reply | null): State {
     job,
     profile,
     stale: stale ? state.stale + 1 : 0,
+    busyNote: job && !active(job.status) ? "" : state.busyNote,
   };
 }
 
@@ -160,6 +173,7 @@ export function GithubLvAnalysis() {
     job: null,
     profile: null,
     readError: "",
+    busyNote: "",
     reads: 0,
     stale: 0,
   });
@@ -203,6 +217,7 @@ export function GithubLvAnalysis() {
     lock.current = true;
     setSending(true);
     setSendError("");
+    setState((current) => ({ ...current, busyNote: "" }));
     try {
       const reply = await call({
         method: "POST",
@@ -221,14 +236,14 @@ export function GithubLvAnalysis() {
           profile: null,
           stale: 0,
         }));
-      else {
-        setSendError(errorText(reply.body));
-        // 409(이미 분석 중): 진행 중인 요청을 곧바로 한 번 읽어 따라간다. 그 뒤로는 읽기 effect가 5초마다 읽는다.
-        if (reply.status === 409) {
-          const read = await call().catch(() => null);
-          setState((current) => received(current, read));
-        }
-      }
+      else if (reply.status === 409) {
+        // 이미 분석 중: 그 글을 보이고 진행 중인 요청을 곧바로 한 번 읽어 따라간다. 그 뒤로는 읽기 effect가 5초마다 읽는다.
+        // 글은 sendError가 아니라 State에 두어, 그 요청이 끝나거나 실패한 읽기의 글이 보이면 received가 지운다.
+        const busyNote = errorText(reply.body);
+        setState((current) => ({ ...current, busyNote }));
+        const read = await call().catch(() => null);
+        setState((current) => received(current, read));
+      } else setSendError(errorText(reply.body));
     } catch {
       setSendError(offline);
     } finally {
@@ -242,6 +257,7 @@ export function GithubLvAnalysis() {
   const failed = job?.status === "failed";
   const problem =
     sendError ||
+    state.busyNote ||
     state.readError ||
     (state.stale > extraReads ? resultLost : "");
   return (

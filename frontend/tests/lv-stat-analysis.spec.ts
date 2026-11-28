@@ -586,21 +586,22 @@ test.describe("analysis screen", () => {
     await block.getByPlaceholder("https://github.com/아이디").fill(address);
     await expect(start).toBeEnabled();
     await page.clock.pauseAt(paused);
-    return { api, block, start, first: api.calls.get };
-  }
-
-  // 끝난 요청인데 결과가 그 요청의 것이 아니면(다른 분석의 결과이거나 없음) 아직 끝나지 않은 것으로 보고 같은 간격으로 더 읽는다.
-  async function startedThenDone(page: Page, stale: LvProfile | null) {
-    const { api, block, start, first } = await started(page);
-    api.answerGet(reading({ status: "done", stage: "끝" }, stale));
-    await start.click();
-    await expect(block.getByRole("status")).toHaveText("대기");
-    // 5초마다 한 번 읽는다. 다음 차례를 잡을 틈을 준 뒤 시간을 넘긴다.
+    const first = api.calls.get;
+    // 5초마다 한 번 읽는다: 시간을 넘기고 first + count번째 읽기가 닿기를 기다린 뒤, 다음 차례를 잡을 틈을 준다.
     const readAgain = async (count: number) => {
       await page.clock.runFor(5000);
       await expect.poll(() => api.calls.get).toBe(first + count);
       await settle(page);
     };
+    return { api, block, start, first, readAgain };
+  }
+
+  // 끝난 요청인데 결과가 그 요청의 것이 아니면(다른 분석의 결과이거나 없음) 아직 끝나지 않은 것으로 보고 같은 간격으로 더 읽는다.
+  async function startedThenDone(page: Page, stale: LvProfile | null) {
+    const { api, block, start, first, readAgain } = await started(page);
+    api.answerGet(reading({ status: "done", stage: "끝" }, stale));
+    await start.click();
+    await expect(block.getByRole("status")).toHaveText("대기");
     return { api, block, first, readAgain };
   }
 
@@ -789,11 +790,11 @@ test.describe("analysis screen", () => {
     expect(api.calls.get).toBe(first + 2);
   });
 
-  test("a 409 shows the API's error and reads the running job at once, then every 5 seconds", async ({
-    page,
-  }) => {
-    const { api, block, start, first } = await started(page);
-    const busy = "이미 분석 중이에요. 끝나면 다시 시도해 주세요.";
+  const busy = "이미 분석 중이에요. 끝나면 다시 시도해 주세요.";
+  // 분석 시작이 409(이미 분석 중)로 답하면 그 글을 보이고, 진행 중인 요청을 곧바로 한 번 읽어 따라간다. 글은 읽은 답이
+  // 진행 글로 보인 뒤에 본다(그 답이 글을 지우지 않았는지).
+  async function followedAfter409(page: Page) {
+    const { api, block, start, first, readAgain } = await started(page);
     api.answerPost({ status: 409, json: { error: busy } });
     api.answerGet(
       reading({
@@ -803,10 +804,17 @@ test.describe("analysis screen", () => {
       }),
     );
     await start.click();
-    await expect(block.getByRole("alert")).toHaveText(busy);
     await expect(block.getByRole("status")).toHaveText("레포 받기 (1/4)");
+    await expect(block.getByRole("alert")).toHaveText(busy);
     expect(api.calls.get).toBe(first + 1);
     await expect(start).toBeDisabled();
+    return { api, block, first, readAgain };
+  }
+
+  test("a 409 shows the API's error and reads the running job at once, then every 5 seconds", async ({
+    page,
+  }) => {
+    const { api, block, first } = await followedAfter409(page);
     api.answerGet(
       reading({
         status: "running",
@@ -816,7 +824,133 @@ test.describe("analysis screen", () => {
     );
     await page.clock.runFor(5000);
     await expect(block.getByRole("status")).toHaveText("색인 (2/4)");
+    await expect(block.getByRole("alert")).toHaveText(busy);
     expect(api.calls.get).toBe(first + 2);
+  });
+
+  test("a 409 whose follow-up read is lost keeps showing the API's error", async ({
+    page,
+  }) => {
+    const { api, block, start, first } = await started(page);
+    api.answerPost({ status: 409, json: { error: busy } });
+    api.answerGet("lost");
+    await start.click();
+    // 보내기가 다 끝난 뒤(곧바로 한 읽기가 끊긴 뒤)에 본다.
+    await expect(start).toBeEnabled();
+    expect(api.calls.get).toBe(first + 1);
+    await expect(block.getByRole("alert")).toHaveText(busy);
+    await expect(block.getByRole("status")).toHaveText("");
+  });
+
+  test("after a 409 the block follows the job to its end: the summary shows, the 409 text goes and reading stops", async ({
+    page,
+  }) => {
+    const { api, block, first } = await followedAfter409(page);
+    api.answerGet(
+      reading(
+        { status: "done", stage: "끝", progress: { done: 4, total: 4 } },
+        syntheticProfile("screen-member", screenJobId),
+      ),
+    );
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("listitem")).toHaveText(summary);
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    await expect(block.getByRole("status")).toHaveText("");
+    await runFor60s(page);
+    expect(api.calls.get).toBe(first + 2);
+  });
+
+  test("after a 409, a followed job that fails shows the worker's error and 다시 시도 without the 409 text", async ({
+    page,
+  }) => {
+    const { api, block } = await followedAfter409(page);
+    api.answerGet(
+      reading({ status: "failed", stage: "실패", error: "합성 분석 실패" }),
+    );
+    await page.clock.runFor(5000);
+    await expect(
+      block.getByRole("button", { name: "다시 시도", exact: true }),
+    ).toBeVisible();
+    await expect(block.getByRole("alert")).toHaveText(["합성 분석 실패"]);
+  });
+
+  test("after a 409, a failed read while the job runs shows its own error in place of the 409 text, which does not come back", async ({
+    page,
+  }) => {
+    const { api, block, first } = await followedAfter409(page);
+    api.answerGet({ status: 500, json: { error: "합성 서버 오류" } });
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("alert")).toHaveText("합성 서버 오류");
+    await expect(block.getByRole("status")).toHaveText("레포 받기 (1/4)");
+    api.answerGet(
+      reading({
+        status: "running",
+        stage: "색인",
+        progress: { done: 2, total: 4 },
+      }),
+    );
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("status")).toHaveText("색인 (2/4)");
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    expect(api.calls.get).toBe(first + 3);
+  });
+
+  test("after a 409, a 401 while the job runs shows the login prompt without the 409 text", async ({
+    page,
+  }) => {
+    const { api, block } = await followedAfter409(page);
+    api.answerGet({ status: 401, json: { error: "로그인이 필요합니다." } });
+    await page.clock.runFor(5000);
+    await expect(
+      block.getByRole("link", { name: "로그인, 회원가입" }),
+    ).toBeVisible();
+    await expect(block.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("after a 409, a followed job that is done without its result shows each failed extra read's text, and the last one when reading stops", async ({
+    page,
+  }) => {
+    const { api, block, first, readAgain } = await followedAfter409(page);
+    // done인데 결과는 다른 분석의 것이다: 그 요청의 결과를 기다리며 3번 더 읽는다.
+    api.answerGet(
+      reading(
+        { status: "done", stage: "끝" },
+        syntheticProfile("screen-member"),
+      ),
+    );
+    await readAgain(2);
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    api.answerGet(notJson);
+    await readAgain(3);
+    await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    api.answerGet("lost");
+    await readAgain(4);
+    await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    api.answerGet({ status: 500, json: { error: "합성 서버 오류" } });
+    await readAgain(5);
+    await runFor60s(page);
+    expect(api.calls.get).toBe(first + 5);
+    await expect(block.getByRole("alert")).toHaveText("합성 서버 오류");
+    await expect(block.getByRole("listitem")).toHaveCount(0);
+  });
+
+  test("a 409 while a done job waits for its result: a lost follow-up read is one of the 3 extra reads and shows the connection text, not the 409 text", async ({
+    page,
+  }) => {
+    const { api, block, first, readAgain } = await startedThenDone(
+      page,
+      syntheticProfile("screen-member"),
+    );
+    await readAgain(1);
+    api.answerPost({ status: 409, json: { error: busy } });
+    api.answerGet("lost");
+    await block.getByRole("button", { name: "분석 시작", exact: true }).click();
+    await expect.poll(() => api.calls.get).toBe(first + 2);
+    await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    await runFor60s(page);
+    expect(api.calls.get).toBe(first + 4);
+    await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    await expect(block.getByRole("listitem")).toHaveCount(0);
   });
 
   test("a finished analysis shows the summary when the page opens, without reading again", async ({
@@ -899,8 +1033,9 @@ test.describe("analysis screen", () => {
     ]) {
       api.answerPost({ status: reply.status, json: { error: reply.error } });
       await start.click();
-      await expect(block.getByRole("alert")).toHaveText(reply.error);
+      // 보내기가 다 끝난 뒤에 본다: 409면 곧바로 한 번 읽는데, 그 답에 요청이 없어도 글은 남는다.
       await expect(start).toBeEnabled();
+      await expect(block.getByRole("alert")).toHaveText(reply.error);
       await expect(input).toHaveValue(address);
       await expect(block.getByRole("status")).toHaveText("");
     }
@@ -911,6 +1046,8 @@ test.describe("analysis screen", () => {
       block.getByRole("link", { name: "로그인, 회원가입" }),
     ).toBeVisible();
     await expect(input).toHaveCount(0);
+    // 앞의 409 글은 다음 요청이 지운다.
+    await expect(block.getByRole("alert")).toHaveCount(0);
     expect(api.calls.posts).toHaveLength(3);
   });
 
