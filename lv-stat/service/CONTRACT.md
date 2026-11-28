@@ -25,7 +25,7 @@
 작업자가 더하는 칸: `status`(`queued` → `running` → `done` | `failed`), `stage`(사람이 읽는 한국어 단계 이름), `progress`(`{"done": n, "total": m}`, 없으면 null), `startedAt`, `finishedAt`, `error`(실패 이유 한 줄, 한국어. 실패일 때만 있고 null로 쓰지 않는다), `profileKey`(done일 때).
 
 - 쓰는 차례: 작업자는 프로필을 먼저 다 쓴 뒤에 요청을 `done`으로 바꾼다. 그래서 웹이 `done`을 본 때에는 그 요청의 프로필(`jobId`가 같음)이 이미 있다.
-- 읽는 차례: 웹(`GET /api/lv-stat/analysis`)은 요청을 먼저, 프로필을 나중에 읽는다(함께 읽으면 `done`인 요청과 옛 프로필이 올 수 있다). 분석 칸은 요청이 `done`인데 프로필의 `jobId`가 그 요청이 아니면(없거나 다른 분석의 것) 끝나지 않은 것으로 보고 같은 간격(5초)으로 3번 더 읽는다(「Claude 임시값」). 그래도 다르면 읽기를 멈추고 `분석 결과를 불러오지 못했어요.`를 보인다. 그사이 GET이 200이 아닌 답을 주거나 연결이 끊기면 기다림을 바로 끝낸다: 요청과 결과를 비우고 더 읽지 않는다(401은 로그인 안내, 404는 칸을 그리지 않음, 그 밖의 답은 그 오류 글, 연결 끊김은 `연결을 확인해 주세요.`).
+- 읽는 차례: 웹(`GET /api/lv-stat/analysis`)은 요청을 먼저, 프로필을 나중에 읽는다(함께 읽으면 `done`인 요청과 옛 프로필이 올 수 있다). 분석 칸은 요청이 `done`인데 프로필의 `jobId`가 그 요청이 아니면(없거나 다른 분석의 것) 끝나지 않은 것으로 보고 같은 간격(5초)으로 3번 더 읽는다(「Claude 임시값」). 그래도 다르면 읽기를 멈추고 `분석 결과를 불러오지 못했어요.`를 보인다. 결과를 기다리는 동안(요청이 done인데 결과가 그 요청의 것이 아니어서 더 읽는 3번) GET이 401이면 로그인 안내, 404면 칸을 그리지 않고 기다림을 바로 끝낸다(요청과 결과를 비우고 더 읽지 않는다). 그 밖의 200이 아닌 답, 모양이 맞지 않는 200(JSON이 아님 등), 연결 끊김은 더 읽는 3번 중 하나로 세고 그 글(끊김·모양이 다름은 `연결을 확인해 주세요.`)을 보이며 계속 읽는다. 3번을 다 써도 결과가 오지 않으면 읽기를 멈추고, 마지막 답이 실패였으면 그 글을, 아니면 `분석 결과를 불러오지 못했어요.`를 보인다. 칸에 다른 기다림을 더하는 작업도 이 규칙(401·404만 끝냄)을 따른다. 분석을 요청했는데 409면 그 글을 보이고 곧바로 한 번 읽어 진행 중인 요청을 따라간다.
 - 웹은 있는 프로필 파일을 모양(아래 형식, 그 사람의 것인지 포함) 때문에 버리면 서버 기록에 `LV profile ignored` 한 줄을 남긴다(경로·내용은 남기지 않음). 첫 배포에서 두 쪽 약속이 어긋나면 보이게 하려는 것이다.
 - 작업자가 다시 시작하면 `running`이던 요청은 `failed`(`작업자가 다시 시작되어 중단됐습니다. 다시 요청해 주세요.`)로 닫는다.
 
@@ -96,3 +96,81 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 - 메모리(「Claude 임시값」): systemd 유닛이 `MemoryHigh=400M`·`MemoryMax=512M`로 묶는다(`deploy/lv-stat/deploy_worker.sh`). 첫 배포 로그에서 서버 메모리 1905MB 중 사용 가능 751MB였고, 운영 웹·스테이징 웹·백엔드와 같은 서버이기 때문이다. 한도를 넘어 자식 프로세스(git·색인·규칙) 하나가 죽어도 작업자는 계속 돈다(`OOMPolicy=continue`). 그 단계는 실패 메모로 남고, 계산(calc)이 죽으면 그 요청은 실패한다.
 - 멈추기: SIGTERM(`systemctl stop`)이면 받던 git·색인 자식 프로세스를 끝내고 `work/<jobId>`를 지운 뒤 종료 코드 143으로 끝난다. 유닛은 143을 성공으로 보므로(`SuccessExitStatus=143`) 멈춘 뒤 `failed`가 아니라 `inactive`로 남는다. 그 요청은 `running`으로 남고, 다음에 켤 때 위의 다시 시작 규칙으로 닫힌다.
 - `--self-check`는 배포 때 지금 데이터 폴더로 돈다. 요청을 닫거나 고치지 않고, 결과(`OK` 또는 `자체 점검 실패: …`)만 stdout에 찍는다. git 판은 찍지 않는다(배포 출력이 공개 CI 로그에 남음).
+
+## 사용자에게 보이는 글
+
+사용자가 보는 글의 단일 목록이다. 글을 더하거나 바꾸는 작업은 이 절도 고친다(다른 화면의 글은 그 작업이 하위 절을 더한다). 줄 하나에 글 하나: `` - `글` — 이름(파일) · 언제 ``. `{n}`·`{n.n}`은 그때의 수, `<…>`는 그때의 값이다. 「Claude 임시값」 숫자가 든 글은 그 표시를 붙인다. 공고 글·계정 이름은 넣지 않는다.
+
+줄의 파일: `github-lv-analysis.tsx`는 `frontend/components/analysis/`, `analysis/route.ts`는 `frontend/app/api/lv-stat/`, `lv-stat.ts`·`store.ts`는 `frontend/lib/server/`, `worker.py`·`analyze.py`·`s2/ghapi.py`·`s2/calc.py`는 `lv-stat/service/` 아래에 있다.
+
+### 분석 칸
+
+`/analysis`의 분석 칸이 그리는 글이다. 아래 웹 API 오류·요청 실패 글·레포 메모는 받은 그대로 보인다.
+
+- `GitHub 계정으로 공고별 LV 보기` — 제목(github-lv-analysis.tsx) · 칸을 그릴 때(첫 GET이 답한 뒤. 404면 그리지 않는다)
+- `분석이 끝나면 공고 상세의 레이더 차트에 공고마다 LV가 나와요.` — 안내(github-lv-analysis.tsx) · 칸을 그릴 때
+- `로그인, 회원가입` — 로그인 링크(github-lv-analysis.tsx) · GET·POST가 401일 때. 그 앞에 401의 글(`로그인이 필요합니다.`)을 보인다
+- `https://github.com/아이디` — 입력 예시(github-lv-analysis.tsx) · 로그인한 회원의 입력 칸
+- `분석 시작` — 단추(github-lv-analysis.tsx) · 로그인한 회원. 주소가 비었거나 보내는 중·진행 중이면 누를 수 없다
+- `다시 시도` — 단추(github-lv-analysis.tsx) · 요청이 `failed`일 때(같은 주소로 다시 요청한다)
+- `대기` — 진행 글(github-lv-analysis.tsx `progressText`) · 요청이 queued·running인데 `stage`가 없을 때(웹이 막 만든 요청)
+- `<단계> (<done>/<total>)` — 진행 글(github-lv-analysis.tsx `progressText`) · 요청이 queued·running일 때. `progress`가 없으면 `<단계>`만. `<단계>`는 작업자가 쓴 `stage`(`레포 찾기`·`레포 받기`·`색인`·`규칙 적용`·`계산`)
+- `<계정> · <분석 시각> 분석` — 요약 첫 줄(github-lv-analysis.tsx) · 결과가 있을 때(그 요청의 결과를 기다리는 중이 아니면). `<분석 시각>`은 한국 시각(`2026. 11. 28. 09:05` 꼴)
+- `레포 {n}개 찾음 · 분석 {n}개 · 실패 {n}개` — 요약 레포 줄(github-lv-analysis.tsx) · 결과가 있을 때. 그 아래에 레포 메모를 한 줄씩 보인다
+- `<카테고리 이름> LV {n.n}` — 요약 목록(github-lv-analysis.tsx) · 결과가 있을 때 카테고리 7개마다(`lv`, 소수 첫째 자리). `<카테고리 이름>`은 프로필 `name`(s2/calc.py `NAMES`: `프로그래밍 활용`·`운영 배포`·`백엔드 개발`·`데이터 엔지니어`·`데이터베이스`·`프론트엔드 앱`·`AI 기술`)
+- `판정 불가` — 요약 목록(github-lv-analysis.tsx) · 그 카테고리의 `lv`가 null일 때 `LV {n.n}` 자리에
+- `모름 {n}개` — 요약 목록(github-lv-analysis.tsx) · 그 카테고리의 `unknown`이 1 이상일 때 그 줄 끝에 가운뎃점 뒤로
+- `2단계 규칙 · LLM 보충 끔 · 제안 기준 · 본인 확인 안 됨` — 라벨 줄(analyze.py `LABELS`) · 결과가 있을 때 요약 끝에. 분석 칸은 프로필 `labels`를 가운뎃점으로 이어 보인다
+- `연결을 확인해 주세요.` — `offline`(github-lv-analysis.tsx) · 분석 요청(POST)이 끊겼을 때, 결과를 기다리는 중 GET이 끊겼을 때, 답에 오류 글(`error`)이 없을 때, GET 200의 모양이 맞지 않을 때(JSON이 아님 등)
+- `분석 결과를 불러오지 못했어요.` — `resultLost`(github-lv-analysis.tsx) · 요청이 done인데 3번(「Claude 임시값」 `extraReads`) 더 읽어도 그 요청의 결과가 오지 않고 마지막 답이 실패가 아닐 때. GET 500의 글과 같다
+- `실패` — 요청 실패 글 자리(github-lv-analysis.tsx) · 요청이 `failed`인데 `error`가 없을 때
+
+### 웹 API 오류(error)
+
+`GET`·`POST /api/lv-stat/analysis`가 `{"error": "<글>"}`로 주는 글이다. 분석 칸은 받은 그대로 보인다(404면 칸을 그리지 않는다).
+
+- `로그인이 필요합니다.` — `signIn`(analysis/route.ts) · GET·POST 401: 로그인하지 않았거나 게스트일 때. 분석 칸은 이 글 뒤에 `로그인, 회원가입`을 보인다
+- `GitHub 계정 주소를 넣어 주세요. 예: https://github.com/아이디` — `urlHelp`(analysis/route.ts) · POST 400: 주소가 `https://github.com/<아이디>[/<레포>][/]` 꼴이 아닐 때
+- `요청이 많습니다. 15분 후 다시 시도해 주세요.` — `limited`(analysis/route.ts) · POST 429: 「Claude 임시값」 회원마다 15분에 6번을 넘었을 때(글은 store.ts `rateLimit`이 던진다)
+- `GitHub 분석을 쓸 수 없어요.` — `switchedOff`(analysis/route.ts) · GET·POST 404: 스테이징 스위치(`CAREER_LV_STAT`)가 꺼진 서버. 분석 칸은 그리지 않으므로 보이지 않는다
+- `요청 출처를 확인할 수 없습니다.` — `POST`(analysis/route.ts) · 403: Origin이 없거나 다른 사이트이거나 `null`일 때
+- `데모 계정은 GitHub 분석을 할 수 없어요.` — `POST`(analysis/route.ts) · 403: 여럿이 함께 쓰는 데모 계정일 때
+- `분석 결과를 불러오지 못했어요.` — `GET`(analysis/route.ts `unexpected`) · GET 500: 요청·결과를 읽다 예상하지 못한 오류(파일 권한 등)가 났을 때. 분석 칸의 `resultLost`와 같은 글
+- `분석 요청을 처리하지 못했어요.` — `POST`(analysis/route.ts `unexpected`) · POST 500: 요청을 만들다 예상하지 못한 오류가 났을 때
+- `이미 분석 중이에요. 끝나면 다시 시도해 주세요.` — `createJob`(lv-stat.ts) · POST 409: 그 회원의 queued·running 요청이 이미 있을 때(「Claude 임시값」 사람마다 1건). 분석 칸은 이 글을 보이고 곧바로 한 번 읽는다
+- `지금 분석 요청이 많아요. 잠시 뒤 다시 시도해 주세요.` — `createJob`(lv-stat.ts) · POST 503: 전체 queued 요청이 20건(「Claude 임시값」 `maxQueued`)일 때
+
+### 요청 실패 글(jobs의 error)
+
+작업자가 `failed`로 닫는 요청의 `error`다. 분석 칸은 받은 그대로 보인다(없으면 `실패`).
+
+- `작업자가 다시 시작되어 중단됐습니다. 다시 요청해 주세요.` — `MSG_RESTART`(worker.py) · 작업자가 다시 시작할 때 `running`이던 요청
+- `분석 중 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.` — `MSG_ERROR`(worker.py) · 이 목록의 다른 글이 아닌 분석 오류(자세한 것은 작업자 로그에만)
+- `요청 형식이 맞지 않습니다. 다시 요청해 주세요.` — `MSG_BAD_JOB`(worker.py) · 요청 파일의 칸 모양이 맞지 않을 때
+- `GitHub 아이디 형식이 맞지 않습니다. 주소를 확인해 주세요.` — `MSG_BAD_LOGIN`(worker.py) · `login`이 GitHub 아이디 꼴이 아닐 때
+- `GitHub 계정을 찾을 수 없습니다. 주소를 확인해 주세요.` — `MSG_NO_USER`(analyze.py) · GitHub에 그 계정이 없을 때
+- `개인 GitHub 계정 주소를 넣어 주세요(조직 계정은 분석하지 않습니다).` — `MSG_ORG`(analyze.py) · 조직 계정일 때
+- `공개 레포에서 이 계정의 커밋을 찾지 못했습니다.` — `MSG_NO_REPOS`(analyze.py) · 분석할 레포가 하나도 없을 때
+- `레포를 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.` — `MSG_NO_CLONE`(analyze.py) · 레포를 하나도 받지 못했을 때(시간 상한·디스크 여유로 멈춘 때 포함)
+- `레포를 색인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.` — `MSG_NO_INDEX`(analyze.py) · 색인한 레포가 하나도 없을 때
+- `GitHub 호출 한도에 걸렸습니다({n}분 뒤 다시 시도)` — `RateLimited`(s2/ghapi.py) · 레포 찾기나 색인에서 GitHub API 호출 한도(429, 또는 403 + 남은 횟수 0)에 걸렸을 때. `{n}`은 한도가 풀릴 때까지 남은 분(올림, 1 이상). 커밋 검색의 한도는 실패가 아니라 레포 메모다
+
+### 레포 메모(repos.notes)
+
+작업자가 프로필 `repos.notes`에 남기는 메모다. 분석 칸은 요약의 레포 줄 아래에 남긴 차례대로 한 줄씩 보인다.
+
+- `포크 레포 {n}개는 뺌` — `discover`(analyze.py) · 본인 소유 레포 중 포크가 있을 때(포크는 분석하지 않는다)
+- `커밋 검색을 하지 못해 남의 레포를 다 찾지 못함` — `NOTE_SEARCH`(analyze.py) · 커밋 검색(`_searched`)이 GitHub 호출 한도나 오류로 멈췄을 때(찾은 만큼으로 계속한다)
+- `레포가 많아 최근 40개만 봄` — `discover`(analyze.py) · 분석할 레포가 40개(「Claude 임시값」 `MAX_REPOS`)보다 많을 때(최근 push 순으로 자른다)
+- `시간 상한에 닿아 레포 {n}개는 받지 못함` — `_clone_all`(analyze.py) · 받기 몫(「Claude 임시값」 `CLONE_SHARE`)이 1분(「Claude 임시값」 `CLONE_MIN_S`)보다 적게 남았을 때. `{n}`은 그 레포와 뒤의 레포 수
+- `디스크 여유가 모자라 레포 {n}개는 받지 못함` — `NOTE_DISK_CLONE`(analyze.py) · 받기 전 남은 공간에서 그 레포의 예상 크기를 뺀 값이 2GiB(「Claude 임시값」 `DISK_FLOOR`)보다 작거나, 받는 중 남은 공간이 2GiB 밑으로 내려갔을 때. `{n}`은 그 레포와 뒤의 레포 수
+- `레포 {n}개는 받지 못함` — `_clone_all`(analyze.py) · 받기(clone)가 실패한 레포가 있을 때
+- `시간 상한에 닿아 레포 {n}개는 색인하지 못함` — `_index`(analyze.py) · 색인 몫(「Claude 임시값」 `INDEX_SHARE`)이 다 되어 색인을 멈췄을 때
+- `디스크 여유가 모자라 레포 {n}개는 색인하지 못함` — `NOTE_DISK_INDEX`(analyze.py) · 색인 중 남은 공간이 2GiB(「Claude 임시값」 `DISK_FLOOR`) 밑으로 내려가 색인을 멈췄을 때
+- `레포 {n}개는 색인하지 못함` — `_index`(analyze.py) · 색인이 실패한 레포가 있을 때
+- `큰 레포 {n}개는 파일을 받지 못함` — `_index`(analyze.py) · 큰 레포(400MB 넘음, 「Claude 임시값」 `BIG_KB`)에서 내 경로의 파일을 받지 못했을 때
+- `큰 레포에서 내 줄을 세지 못한 파일 {n}개` — `_index`(analyze.py) · 큰 레포에서 내 줄을 세지(blame) 못한 파일이 있을 때
+- `규칙 적용 실패: <이름>` — `_rules`·`_drop_broken_vars`(analyze.py) · 추출기(`<이름>`: `cat_prog_deploy`·`cat_backend_a`·`cat_backend_b`·`cat_db`·`cat_de`·`cat_fe`·`cat_ai`)가 오류로 끝났거나, 그 추출기가 반쯤 쓴 결과를 지웠을 때
+- `시간 상한에 닿아 규칙 {n}개는 적용하지 못함` — `_rules`(analyze.py) · 규칙 적용 몫(「Claude 임시값」 상한 4분 전까지)에 끝내지 못했거나 시작하지 못한 추출기가 있을 때
+- `규칙 마무리 실패` — `_finish`(analyze.py) · 마무리(s2_final)가 실패했을 때
+- `규칙 마무리 실패: <키>` — `_finish`(analyze.py) · 마무리 결과 `final-<키>.json`(`<키>`: `prog`·`deploy`·`backend_a`·`backend_b`·`de`·`db`·`fe`·`ai`)이 깨졌거나 그 카테고리를 마무리하지 못했을 때

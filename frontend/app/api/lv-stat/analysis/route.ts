@@ -71,6 +71,7 @@ export async function POST(req: Request) {
     if (current.email === demoAccount.email)
       return refuse(403, "데모 계정은 GitHub 분석을 할 수 없어요.");
     try {
+      // 「Claude 임시값」 회원마다 15분에 6번(store.ts rateLimit의 15분 창), 넘으면 429
       rateLimit(`lv-stat:${current.id}`, 6);
     } catch (error) {
       if (error instanceof Error && error.message === limited)

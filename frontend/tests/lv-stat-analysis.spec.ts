@@ -373,8 +373,16 @@ test.describe("analysis screen", () => {
     "AI 기술 LV 0.0",
   ];
   type Reply = { status: number; json: unknown };
+  // 본문 글을 그대로 주는 답(JSON이 아닌 답을 흉내 낼 때).
+  type Raw = { status: number; body: string; contentType: string };
   // GET 답으로 "lost"를 두면 답하지 않고 연결을 끊는다(fetch가 실패한다).
-  type Answer = Reply | "lost";
+  type Answer = Reply | Raw | "lost";
+  // 200인데 JSON이 아닌 답(앞단 프록시가 준 HTML 쪽 같은 것, 합성).
+  const notJson: Raw = {
+    status: 200,
+    body: "<html>합성 프록시 쪽</html>",
+    contentType: "text/html",
+  };
 
   // 화면 시험의 요청 id. 끝난 요청의 결과(profile.jobId)는 이 id다(작업자가 쓰는 그대로).
   const screenJobId = "00000000-0000-4000-8000-000000000012";
@@ -437,6 +445,13 @@ test.describe("analysis screen", () => {
   async function settle(page: Page) {
     await page.waitForTimeout(500);
   }
+  // 시간을 5초씩 1분 넘긴다. 매번 settle로 틈을 주므로, 그사이 읽기가 잡혔다면 그 요청도 센다(더 읽지 않는지 볼 때).
+  const runFor60s = async (page: Page) => {
+    for (let step = 0; step < 12; step++) {
+      await page.clock.runFor(5000);
+      await settle(page);
+    }
+  };
 
   test("signed-out visitors see the login prompt instead of the form, above the existing flow", async ({
     page,
@@ -560,8 +575,8 @@ test.describe("analysis screen", () => {
     expect(api.calls.get).toBe(first + 2);
   });
 
-  // 끝난 요청인데 결과가 그 요청의 것이 아니면(다른 분석의 결과이거나 없음) 아직 끝나지 않은 것으로 보고 같은 간격으로 더 읽는다.
-  async function startedThenDone(page: Page, stale: LvProfile | null) {
+  // 회원이 /analysis를 열고 주소를 넣어 분석 시작을 누를 수 있게 된 뒤 시계를 멈춘다. first는 그때까지 읽은 수다.
+  async function started(page: Page) {
     await account(page, true);
     const api = await analysisApi(page);
     await page.clock.install({ time: loaded });
@@ -571,7 +586,12 @@ test.describe("analysis screen", () => {
     await block.getByPlaceholder("https://github.com/아이디").fill(address);
     await expect(start).toBeEnabled();
     await page.clock.pauseAt(paused);
-    const first = api.calls.get;
+    return { api, block, start, first: api.calls.get };
+  }
+
+  // 끝난 요청인데 결과가 그 요청의 것이 아니면(다른 분석의 결과이거나 없음) 아직 끝나지 않은 것으로 보고 같은 간격으로 더 읽는다.
+  async function startedThenDone(page: Page, stale: LvProfile | null) {
+    const { api, block, start, first } = await started(page);
     api.answerGet(reading({ status: "done", stage: "끝" }, stale));
     await start.click();
     await expect(block.getByRole("status")).toHaveText("대기");
@@ -624,8 +644,8 @@ test.describe("analysis screen", () => {
     expect(api.calls.get).toBe(first + 4);
   });
 
-  // 결과를 기다리며 다시 읽는 동안 GET이 401·404·그 밖의 오류로 답하거나 연결이 끊기면, POST 401처럼 요청과 결과를 비우고
-  // 기다림을 끝낸다(같은 답이 계속 오면 5초마다 끝없이 읽지 않게). 그 뒤 시간을 5초씩 1분 넘기며 읽은 수를 센다.
+  // 결과를 기다리며 다시 읽는 동안 GET이 401·404로 답하면 POST 401처럼 요청과 결과를 비우고 기다림을 바로 끝낸다
+  // (CONTRACT '읽는 차례'). 그 밖의 실패는 끝내지 않고 더 읽는 3번 중 하나로 센다(아래 시험). 그 뒤 시간을 1분 넘기며 읽은 수를 센다.
   const waitEnders: {
     answer: Answer;
     what: string;
@@ -655,24 +675,6 @@ test.describe("analysis screen", () => {
         await expect(page.locator(".analysis-flow")).toBeVisible();
       },
     },
-    {
-      answer: { status: 500, json: { error: "합성 서버 오류" } },
-      what: "a 500",
-      then: "shows the API's error",
-      check: async (_page, block) => {
-        await expect(block.getByRole("alert")).toHaveText("합성 서버 오류");
-      },
-    },
-    {
-      answer: "lost",
-      what: "a lost connection",
-      then: "asks to check the connection",
-      check: async (_page, block) => {
-        await expect(block.getByRole("alert")).toHaveText(
-          "연결을 확인해 주세요.",
-        );
-      },
-    },
   ];
   for (const { answer, what, then, check } of waitEnders) {
     test(`while a done job waits for its result, ${what} ends the wait: the block ${then} and reading stops`, async ({
@@ -686,15 +688,136 @@ test.describe("analysis screen", () => {
       await readAgain(1);
       api.answerGet(answer);
       await readAgain(2);
-      for (let step = 0; step < 12; step++) {
-        await page.clock.runFor(5000);
-        await settle(page);
-      }
+      await runFor60s(page);
       expect(api.calls.get).toBe(first + 2);
       await check(page, block);
       await expect(block.getByRole("listitem")).toHaveCount(0);
     });
   }
+
+  test("while a done job waits for its result, a 500 counts as one of the 3 extra reads: its error shows, reading goes on, and the next read's result shows the summary", async ({
+    page,
+  }) => {
+    const { api, block, first, readAgain } = await startedThenDone(
+      page,
+      syntheticProfile("screen-member"),
+    );
+    await readAgain(1);
+    api.answerGet({ status: 500, json: { error: "합성 서버 오류" } });
+    await readAgain(2);
+    await expect(block.getByRole("alert")).toHaveText("합성 서버 오류");
+    await expect(block.getByRole("listitem")).toHaveCount(0);
+    api.answerGet(
+      reading(
+        { status: "done", stage: "끝" },
+        syntheticProfile("screen-member", screenJobId),
+      ),
+    );
+    await readAgain(3);
+    await expect(block.getByRole("listitem")).toHaveText(summary);
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    await runFor60s(page);
+    expect(api.calls.get).toBe(first + 3);
+  });
+
+  for (const { answer, what } of [
+    { answer: "lost" as const, what: "a lost connection" },
+    { answer: notJson, what: "a 200 that is not JSON" },
+  ]) {
+    test(`while a done job waits for its result, ${what} on every extra read stops reading after 3 more reads and asks to check the connection`, async ({
+      page,
+    }) => {
+      const { api, block, first, readAgain } = await startedThenDone(
+        page,
+        syntheticProfile("screen-member"),
+      );
+      await readAgain(1);
+      api.answerGet(answer);
+      for (let count = 2; count <= 4; count++) await readAgain(count);
+      await runFor60s(page);
+      expect(api.calls.get).toBe(first + 4);
+      await expect(block.getByRole("alert")).toHaveText(
+        "연결을 확인해 주세요.",
+      );
+      await expect(block.getByRole("listitem")).toHaveCount(0);
+    });
+  }
+
+  test("while a job runs, a 500 shows its error and reading goes on every 5 seconds until an answer clears it", async ({
+    page,
+  }) => {
+    const { api, block, start, first } = await started(page);
+    await start.click();
+    await expect(block.getByRole("status")).toHaveText("대기");
+    api.answerGet({ status: 500, json: { error: "합성 서버 오류" } });
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("alert")).toHaveText("합성 서버 오류");
+    await expect(block.getByRole("status")).toHaveText("대기");
+    api.answerGet(
+      reading({
+        status: "running",
+        stage: "색인",
+        progress: { done: 1, total: 3 },
+      }),
+    );
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("status")).toHaveText("색인 (1/3)");
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    expect(api.calls.get).toBe(first + 2);
+  });
+
+  test("while a job runs, a 200 that is not JSON does not break the block: it asks to check the connection and reading goes on", async ({
+    page,
+  }) => {
+    const { api, block, start, first } = await started(page);
+    await start.click();
+    await expect(block.getByRole("status")).toHaveText("대기");
+    api.answerGet(notJson);
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    await expect(block.getByRole("status")).toHaveText("대기");
+    api.answerGet(
+      reading({
+        status: "running",
+        stage: "색인",
+        progress: { done: 1, total: 3 },
+      }),
+    );
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("status")).toHaveText("색인 (1/3)");
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    expect(api.calls.get).toBe(first + 2);
+  });
+
+  test("a 409 shows the API's error and reads the running job at once, then every 5 seconds", async ({
+    page,
+  }) => {
+    const { api, block, start, first } = await started(page);
+    const busy = "이미 분석 중이에요. 끝나면 다시 시도해 주세요.";
+    api.answerPost({ status: 409, json: { error: busy } });
+    api.answerGet(
+      reading({
+        status: "running",
+        stage: "레포 받기",
+        progress: { done: 1, total: 4 },
+      }),
+    );
+    await start.click();
+    await expect(block.getByRole("alert")).toHaveText(busy);
+    await expect(block.getByRole("status")).toHaveText("레포 받기 (1/4)");
+    expect(api.calls.get).toBe(first + 1);
+    await expect(start).toBeDisabled();
+    api.answerGet(
+      reading({
+        status: "running",
+        stage: "색인",
+        progress: { done: 2, total: 4 },
+      }),
+    );
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("status")).toHaveText("색인 (2/4)");
+    expect(api.calls.get).toBe(first + 2);
+  });
 
   test("a finished analysis shows the summary when the page opens, without reading again", async ({
     page,
