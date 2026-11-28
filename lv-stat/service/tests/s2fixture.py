@@ -211,3 +211,134 @@ def express_api(prefix="api", date="2026-02-03", routes=60, schedule=True, queue
     if folder:
         files = {"%s/%s" % (folder, p): t for p, t in files.items()}
     return [(OWN, "%s init" % prefix, files, date)]
+
+
+CELERY_REQ = "django==5.0.6\ncelery==5.4.0\n"
+CELERY_MODELS = """from django.db import models
+
+
+class Item(models.Model):
+    name = models.CharField(max_length=100)
+    old = models.BooleanField(default=False)
+"""
+CELERY_APP = """import os
+
+from celery import Celery
+
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'proj.settings')
+app = Celery('proj')
+app.config_from_object('django.conf:settings', namespace='CELERY')
+app.autodiscover_tasks()
+"""
+CELERY_SETTINGS = "INSTALLED_APPS = ['app']\nCELERY_TIMEZONE = 'UTC'\n"
+CELERY_BEAT = """{
+    'cleanup-every-hour': {
+        'task': 'app.tasks.cleanup',
+        'schedule': 3600.0,
+    },
+}
+"""
+
+
+def celery_api(prefix="api", date="2026-02-04", beat="celery", retry=True):
+    """Django·Celery API 레포: requirements.txt(django·celery 의존성), 앱 app(models·views·urls·tasks), 프로젝트 proj(celery.py와 설정)를
+    내 커밋 하나로 넣는다. 함수 뷰 60개(item_list0, …)가 Item.objects로 DB까지 이어지고 app/urls.py가 뷰를 잇는다(내 백엔드 코드 50줄 이상).
+    app/tasks.py의 Celery 작업 cleanup(@shared_task)은 오래된 Item을 지운다. retry면 데코레이터에 autoretry_for=(Exception,),
+    max_retries=3을 단다(실패 처리). proj/celery.py는 Celery 앱이다.
+    beat는 cleanup을 정해진 시간에 돌리는 beat 일정의 자리다. "celery"는 proj/celery.py의 app.conf.beat_schedule, "settings"는
+    proj/settings.py(설정 파일)의 CELERY_BEAT_SCHEDULE, "package"는 settings 패키지(proj/settings/__init__.py·base.py)의 base.py
+    CELERY_BEAT_SCHEDULE이다. None이면 beat 일정이 없다.
+    -> 커밋 목록 [(OWN, "<prefix> init", {경로: 글}, date)]"""
+    views = "".join("def item_list%d(request):\n    return JsonResponse(list(Item.objects.values()), safe=False)\n\n\n" % i for i in range(60))
+    urls = "".join("    path('items%d/', views.item_list%d),\n" % (i, i) for i in range(60))
+    task = "(autoretry_for=(Exception,), max_retries=3)" if retry else ""
+    files = {"requirements.txt": CELERY_REQ, "app/__init__.py": "", "app/models.py": CELERY_MODELS,
+             "app/views.py": "from django.http import JsonResponse\n\nfrom .models import Item\n\n\n" + views,
+             "app/urls.py": "from django.urls import path\n\nfrom . import views\n\nurlpatterns = [\n" + urls + "]\n",
+             "app/tasks.py": ("from celery import shared_task\n\nfrom .models import Item\n\n\n@shared_task%s\ndef cleanup():\n"
+                              "    Item.objects.filter(old=True).delete()\n" % task),
+             "proj/__init__.py": "", "proj/celery.py": CELERY_APP + ("\napp.conf.beat_schedule = " + CELERY_BEAT if beat == "celery" else "")}
+    settings = CELERY_SETTINGS + ("\nCELERY_BEAT_SCHEDULE = " + CELERY_BEAT if beat in ("settings", "package") else "")
+    if beat == "package":
+        files.update({"proj/settings/__init__.py": "from .base import *  # noqa: F401,F403\n", "proj/settings/base.py": settings})
+    else:
+        files["proj/settings.py"] = settings
+    return [(OWN, "%s init" % prefix, files, date)]
+
+
+SPRING_GRADLE = """plugins {
+    id 'java'
+    id 'org.springframework.boot' version '3.3.0'
+}
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+}
+"""
+SPRING_DIR = "src/main/java/com/shop/api/"
+SPRING_APP = """package com.shop.api;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.scheduling.annotation.EnableAsync;
+import org.springframework.scheduling.annotation.EnableScheduling;
+
+@SpringBootApplication
+@EnableAsync
+@EnableScheduling
+public class ApiApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(ApiApplication.class, args);
+    }
+}
+"""
+SPRING_ITEM = """package com.shop.api;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.Id;
+
+@Entity
+public class Item {
+    @Id
+    @GeneratedValue
+    private Long id;
+    private String name;
+    private boolean old;
+}
+"""
+SPRING_REPO = """package com.shop.api;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+
+public interface ItemRepository extends JpaRepository<Item, Long> {
+}
+"""
+
+
+def spring_api(prefix="api", date="2026-02-05", routes=20, jobs=(("async", True), ("schedule", True))):
+    """Spring Boot API 레포: build.gradle(spring-boot web·data-jpa)과 src/main/java/com/shop/api의 자바 파일을 내 커밋 하나로 넣는다.
+    ApiApplication은 @EnableAsync·@EnableScheduling을 켠다. ItemController는 GET 라우트 routes개(/items0, …)를 두고, 핸들러마다
+    itemRepository.findAll()로 DB까지 이어진다(routes 20이면 내 백엔드 코드 50줄 이상).
+    ItemJobs는 jobs = ((종류, 실패 처리), ...)를 그 차례로 둔다. 종류 "async"는 @Async, "schedule"은 @Scheduled(cron = ...) 메서드이고
+    (job0, job1, …), 몸통은 itemRepository.deleteAll()이다. 실패 처리가 참이면 몸통을 try/catch(System.err.println)로 감싼다(줄을 나눠).
+    -> 커밋 목록 [(OWN, "<prefix> init", {경로: 글}, date)]"""
+    ctrl = ["package com.shop.api;", "", "import java.util.List;", "", "import org.springframework.web.bind.annotation.GetMapping;",
+            "import org.springframework.web.bind.annotation.RestController;", "", "@RestController", "public class ItemController {",
+            "    private final ItemRepository itemRepository;", "", "    public ItemController(ItemRepository itemRepository) {",
+            "        this.itemRepository = itemRepository;", "    }"]
+    for i in range(routes):
+        ctrl += ["", '    @GetMapping("/items%d")' % i, "    public List<Item> items%d() {" % i, "        return itemRepository.findAll();", "    }"]
+    work = ["package com.shop.api;", "", "import org.springframework.scheduling.annotation.Async;",
+            "import org.springframework.scheduling.annotation.Scheduled;", "import org.springframework.stereotype.Component;", "",
+            "@Component", "public class ItemJobs {", "    private final ItemRepository itemRepository;", "",
+            "    public ItemJobs(ItemRepository itemRepository) {", "        this.itemRepository = itemRepository;", "    }"]
+    for i, (kind, fail) in enumerate(jobs):
+        body = (["        try {", "            itemRepository.deleteAll();", "        } catch (Exception e) {", "            System.err.println(e);", "        }"]
+                if fail else ["        itemRepository.deleteAll();"])
+        work += ["", "    @Async" if kind == "async" else '    @Scheduled(cron = "0 0 * * * *")', "    public void job%d() {" % i, *body, "    }"]
+    files = {"build.gradle": SPRING_GRADLE, SPRING_DIR + "ApiApplication.java": SPRING_APP, SPRING_DIR + "Item.java": SPRING_ITEM,
+             SPRING_DIR + "ItemRepository.java": SPRING_REPO, SPRING_DIR + "ItemController.java": "\n".join(ctrl + ["}"]) + "\n",
+             SPRING_DIR + "ItemJobs.java": "\n".join(work + ["}"]) + "\n"}
+    return [(OWN, "%s init" % prefix, files, date)]
