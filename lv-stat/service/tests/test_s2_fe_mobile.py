@@ -4,6 +4,8 @@
   버튼 onClick 2개), app(s2fixture.rn_app: Expo·React Native 앱 App.js가 /v1/items를 부르는 처리 함수 go를 버튼 onPress에 붙임).
   app·kit·droid는 모바일 키를 넣는 네 곳(RN HTTP 경로·RN HTTP base만·RN BaaS SDK·Android mobile_scan)을 모두 지난다.
   droid는 Android(Kotlin) 파일만 있는 레포다(ff.kind == 'mobile', Expo·RN 표시 ff.mobile은 없음).
+  mono는 한 레포(같은 프로젝트)에 웹 화면 web/(react_web)과 Expo·RN 앱 app/(rn_app의 package.json·app.json)을 두고, 앱 App.js가
+  웹과 같은 API(GET /api/items)를 부른다: 합집합(웹 키 ∪ 모바일 키)과 합(웹 키 수 + 모바일 키 수)이 갈리는 경우다.
 - 해시는 cat_fe의 키 해시와 같은 sha256('<프로젝트>|<메서드 또는 SDK>|<경로 틀 또는 테이블>[|<동작>]')의 앞 12자다.
   기대값은 시험에서 따로 계산한다(key_hash). 프로젝트는 그 프로젝트를 처음 본 레포 키다.
 - 마무리(s2_final, LLM 보충 끔) 뒤의 기록과 계산(calc.calc_person, PROBE_CALC)으로 본다(규칙 값).
@@ -16,7 +18,7 @@ import shutil
 import tempfile
 import unittest
 
-from s2fixture import OWN, PROBE_CALC, build_person, out_json, probe, react_web, rn_app, run_s2
+from s2fixture import OWN, PROBE_CALC, RN_APP, RN_APP_JSON, RN_PKG, build_person, out_json, probe, react_web, rn_app, run_s2
 
 
 def key_hash(text):
@@ -58,6 +60,10 @@ APP_ITEMS = key_hash("02-app|GET|/v1/items")             # RN HTTP 호출(경로
 KIT_BASE = key_hash("03-kit|GET|/")                      # RN HTTP 호출(주소가 base뿐: 환경 변수)
 KIT_NOTES = key_hash("03-kit|supabase|notes|select")     # RN BaaS SDK 동작
 DROID_USERS = key_hash("04-droid|GET|/v1/users")         # Android Retrofit @GET(mobile_scan)
+MONO_APP = RN_APP.replace("fetch('/v1/items')", "fetch('/api/items')")   # rn_app의 App.js에서 주소만 웹 화면과 같은 API로
+MONO = react_web(folder="web") + [(OWN, "app init", {"app/package.json": RN_PKG, "app/app.json": RN_APP_JSON, "app/App.js": MONO_APP}, "2026-02-02")]
+MONO_ITEMS = key_hash("01-mono|GET|/api/items")          # 웹 화면과 앱이 같이 부르는 키(같은 프로젝트·메서드·경로 틀)
+MONO_WEATHER = key_hash("01-mono|GET|/v1/forecast")      # 웹 화면만 부르는 외부 주소(api.open-meteo.com) 키
 
 # argv[2] = {"data": 추출기 기록, "answers": LLM 답} → cat_fe.finalize(None, data, answers)의 변수 기록
 PROBE_FINALIZE = """
@@ -93,6 +99,8 @@ class FeMobileTest(unittest.TestCase):
         self.assertEqual(V["events"]["value"], 3)                                      # onClick 2 + onPress 1
         self.assertEqual(V["events"]["by_repo"], {"01-web": 2, "02-app": 1})
         self.assertEqual(fe["stats"]["mobile"]["repos"], ["02-app"])
+        # 웹 키가 있으면 송수신은 지금 그대로(웹 /api/items의 로딩 표시·보이는 실패 처리 1). 모바일 키가 있어도 unknown_mobile이 아니다
+        self.assertEqual((V["data_io"]["value"], V["data_io"]["state"]), (1, "value_rule"))
 
     def test_mobile_only_data_io_is_unknown(self):
         home = build_person(self.tmp, [("app", rn_app())]); run_s2(home, "cat_fe.py"); run_s2(home, "s2_final.py")
@@ -120,6 +128,19 @@ class FeMobileTest(unittest.TestCase):
         self.assertEqual(ev["by_repo"], {"01-web": 2, "02-app": 1, "03-kit": 1, "04-droid": 1})   # droid: setOnClickListener(mobile_scan)
         self.assertEqual(sum(ev["by_repo"].values()), ev["value"])
         self.assertEqual(fe["stats"]["mobile"]["repos"], ["02-app", "03-kit", "04-droid"])
+
+    def test_monorepo_web_and_app_same_api_counted_once(self):
+        # 한 레포(같은 프로젝트)의 웹 화면 web/과 Expo·RN 앱 app/이 같은 API(GET /api/items)를 부르면 값에 한 번만 든다.
+        # 웹 키 2(/api/items·외부 /v1/forecast) ∪ 모바일 키 1(/api/items, 웹 키와 같음) = 2(합 3이 아님). 웹 키가 있으니 송수신은 지금 그대로.
+        home = build_person(self.tmp, [("mono", MONO)]); run_s2(home, "cat_fe.py"); run_s2(home, "s2_final.py")
+        fe = out_json(home, "final-fe.json"); V = fe["variables"]; api = V["api_calls"]
+        self.assertEqual(api["keys_by_repo"], {"01-mono": sorted([MONO_ITEMS, MONO_WEATHER])})
+        self.assertEqual(api["mobile_keys_by_repo"], {"01-mono": [MONO_ITEMS]})
+        self.assertEqual(api["value"], 2)
+        self.assertEqual(len(union(api["keys_by_repo"]) | union(api["mobile_keys_by_repo"])), api["value"])
+        self.assertEqual((V["data_io"]["value"], V["data_io"]["state"]), (1, "value_rule"))
+        self.assertEqual(V["events"]["by_repo"], {"01-mono": 3})                      # onClick 2 + onPress 1
+        self.assertEqual(fe["stats"]["mobile"]["repos"], ["01-mono"])
 
     def test_finalize_keeps_union_and_unknown_mobile(self):
         # LLM 답 반영(지금 스테이징은 답 없음): 답 없는 unknown_mobile 송수신은 None 그대로, LLM이 더하면 그 값.
