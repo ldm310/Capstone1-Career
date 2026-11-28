@@ -5,9 +5,11 @@
   - names는 (이름, 카테고리)마다 한 칸 {name, kind, category, relation}이다. 이름마다 자기 categories ∩ 줄 카테고리에 칸을 두고,
     언어는 줄의 모든 카테고리에 칸을 둔다(줄 규칙 5: 언어도 이름이다). kinds는 {kind, category}, branches는 {branch, category}다.
     ai_tool 종류는 칸을 두지 않고 aiTool 참으로 대신한다(줄 규칙 7).
-  - 정의에 없는 이름은 그 글 대신 예약 이름 UNKNOWN_NAME의 칸이 된다(줄 글은 남기지 않는다). 팀 기술이면 능력 apply ∩ CODES의
-    카테고리마다 (능력의 종류, 없으면 other; 팀 관계), LLM이 낸 이름이면 LLM 자신의 카테고리마다 (other; all)이다(규칙 칸에 예약
-    칸이 있으면 그 칸이 대신한다). 같은 칸은 한 번만 둔다. 예약 이름은 정의에서 찾지 않고, 칸의 카테고리만 줄 카테고리에 더한다.
+  - 정의에 없는 이름은 그 글 대신 예약 이름 UNKNOWN_NAME의 칸이 된다(줄 글은 남기지 않는다). 팀 기술이면 능력이 줄 글로 정한
+    apply ∩ CODES의 카테고리마다 (능력의 종류, 없으면 other; 팀 관계)다. 그 apply는 처음 맞는 when 줄이 ask가 아니면 그 줄의 것
+    (보안 일반 → 칸 없음, 부록 A 8번)이고, 아니면(ask 줄이거나 맞는 줄이 없으면) 능력의 것이다. LLM이 낸 이름이면 LLM 자신의
+    카테고리마다 (other; all)이다(규칙 칸에 예약 칸이 있으면 그 칸이 대신한다). 같은 칸은 한 번만 둔다. 예약 이름은 정의에서
+    찾지 않고, 칸의 카테고리만 줄 카테고리에 더한다.
     웹(C4 줄 규칙 2)에서는 byTech·detectable에 없는 이름이라 그 칸의 값이 「모름」이다(example이면 종류 값도 후보다). 그래서 그
     카테고리는 카테고리 LV 전체(줄 규칙 5)로 점수를 내지 않는다.
   - relation은 팀 관계다(RELATION. 그 밖의 값과 팀 관계가 없는 이름은 none). 같은 이름에 관계가 둘이면 example이 이기고,
@@ -108,9 +110,12 @@ def kind_pairs(defs, kinds) -> set:
     return out
 
 
-def _reserved(cap, relation) -> set:
-    """정의에 없는 팀 기술의 예약 칸: 능력 apply ∩ CODES의 카테고리마다 (능력의 종류, 없으면 other; 카테고리; 팀 관계)."""
-    return {(cap['kind'] or 'other', c, relation) for c in cap['apply'] if c in CODES}
+def _reserved(cap, row, relation) -> set:
+    """정의에 없는 팀 기술의 예약 칸: 능력이 줄 글로 정한 apply ∩ CODES의 카테고리마다 (능력의 종류, 없으면 other; 카테고리; 팀
+    관계). 그 apply는 줄 글에 처음 맞는 when 줄(row)이 ask가 아니면 그 줄의 것(보안 일반 → [], 칸 없음: 부록 A 8번)이고, 아니면
+    (ask 줄이거나 맞는 줄이 없으면) 능력의 것이다. ask 줄(화면 말)은 대체 답만 더한다."""
+    apply = row['apply'] if row and not row['ask'] else cap['apply']
+    return {(cap['kind'] or 'other', c, relation) for c in apply if c in CODES}
 
 
 def finish(parts, defs, source) -> dict:
@@ -181,8 +186,8 @@ class Rules:
                 else:
                     unresolved += 1
             unknown += unresolved + (cap is None)
-            if unresolved and cap is not None:                # 정의에 없는 팀 기술: 능력의 종류·apply로 예약 칸
-                p.reserved |= _reserved(cap, relation)
+            if unresolved and cap is not None:                # 정의에 없는 팀 기술: 능력의 종류와 능력이 줄 글로 정한 apply로 예약 칸
+                p.reserved |= _reserved(cap, self._row(cap, text), relation)
             if cap is None or cap['name'] == OTHER_CAP:      # 쓸 수 있는 팀 자료가 아니다: 기술 이름만 쓴다
                 p.add_names(names, relation)
                 continue

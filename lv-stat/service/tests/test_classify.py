@@ -1,6 +1,7 @@
 """classify.py(규칙으로 공고 줄 분류) 시험.
 
-- 진짜 정의(defs/techs.json)를 setUpClass에서 한 번 읽는다(defs.load()).
+- 진짜 정의(defs/techs.json)를 setUpClass에서 한 번 읽는다(defs.load()). _DefsWithCap은 진짜 정의에 지어낸 능력 하나를 더한다
+  (진짜 정의에 없는 when 줄 꼴을 볼 때만).
 - 줄 글과 팀 요건은 모두 지어낸 것이다. 공고 글은 쓰지 않는다. 네트워크는 쓰지 않는다.
 - req(cap, rel, techs)는 백엔드 상세의 requirements[] 한 줄 모양, nm(n, k, c, r)은 줄 기록의 이름 칸이다.
 """
@@ -29,6 +30,17 @@ def nm(n, k, c, r):
 
 
 EMPTY_LLM = {'categories': [], 'names': [], 'kinds': [], 'branches': [], 'aiTool': False}
+
+
+class _DefsWithCap:
+    """진짜 정의에 지어낸 능력 하나를 더한 것(진짜 정의에 없는 when 줄 꼴을 볼 때만 쓴다). capabilities 밖은 진짜 정의를 읽는다."""
+
+    def __init__(self, base, cap):
+        self._base = base
+        self.capabilities = {**base.capabilities, cap['name']: cap}
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
 
 
 class ClassifyTest(unittest.TestCase):
@@ -281,15 +293,43 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual((d.ask, d.fields['categories'], d.fields['names']),
                          (True, ['B', 'F'], [nm('정의에 없는 이름', 'other', 'B', 'all')]))
 
-    def test_unknown_team_tech_with_general_security_words(self):   # 예약 칸은 능력의 apply(B)다. 기술이 정한 요건(Spring Security + 시큐어 코딩 → B)처럼 보안 일반 when 줄이 빼지 않는다
-        d = self.r.decide('XyzSecure 기반 정보보안 운영', [req('보안·인증', '모두', [(None, 'XyzSecure')])])
-        self.assertEqual((d.ask, d.fields['status'], d.fields['categories'], d.fields['names']),
-                         (False, 'mapped', ['B'], [nm('정의에 없는 이름', 'other', 'B', 'all')]))
-
     def test_reserved_cell_passes_line_record_check(self):   # 예약 칸은 C2 줄 기록 검사(lines.record_problems)를 그대로 지난다
         fields = self.r.decide('XyzDB 등 사용 경험', [req('관계형 DB', '예시', [(None, 'XyzDB')])]).fields
         rec = lines.make_record(lines.line_key('지어낸 줄 하나'), fields, classify.map_version(self.d), '2026-11-29T00:00:00Z')
         self.assertEqual(lines.record_problems(rec), [])
+
+    # ---- 3차 고침 판정 F4: 예약 칸의 apply는 능력이 줄 글로 정한 것(처음 맞는 when 줄이 ask가 아니면 그 줄의 apply) ----
+
+    def test_unknown_team_tech_with_general_security_words(self):   # 보안 일반 when 줄(ask 아님, apply [], qsh)이 맞으면 예약 칸이 없고 excluded/qsh다(부록 A 8번 '보안 일반은 없음', 설계 3장)
+        for text, rel, tech in (('XyzSecure 기반 정보보안 운영', '모두', 'XyzSecure'),
+                                ('XyzScan 등 웹 보안 취약점 점검 이해', '예시', 'XyzScan'),
+                                ('모의해킹 도구(XyzProbe 등) 활용 경험', '예시', 'XyzProbe')):
+            with self.subTest(text=text):
+                self.assertIsNone(self.d.canonical(tech))                       # 전제: 정의에 없는 기술
+                d = self.r.decide(text, [req('보안·인증', rel, [(None, tech)])])
+                self.assertEqual((d.ask, d.fields['status'], d.fields['reason'], d.fields['categories'], d.fields['names'],
+                                  d.fields['source'], d.unknown), (False, 'excluded', 'qsh', [], [], 'team', 1))
+
+    def test_named_and_unknown_tech_on_general_security_line(self):   # 기술이 정한 요건에서도 보안 일반 줄의 정의에 없는 기술은 칸이 없다. B는 이름(Spring Security)이 정한다
+        d = self.r.decide('Spring Security·XyzSecure 기반 시큐어 코딩 경험',
+                          [req('보안·인증', '모두', [('Spring Security', 'Spring Security'), (None, 'XyzSecure')])])
+        self.assertEqual((d.ask, d.fields['status'], d.fields['categories'], d.fields['names'], d.unknown),
+                         (False, 'mapped', ['B'], [nm('Spring Security', 'auth', 'B', 'all')], 1))
+
+    def test_unknown_team_tech_on_auth_line_keeps_cell(self):   # when 줄이 맞지 않는 보안·인증 줄(로그인·인증 뜻)은 그대로 능력의 apply(B)에 예약 칸
+        d = self.r.decide('XyzAuth 기반 로그인 구현', [req('보안·인증', '모두', [(None, 'XyzAuth')])])
+        self.assertEqual((d.ask, d.fields['status'], d.fields['categories'], d.fields['names'], d.unknown),
+                         (False, 'mapped', ['B'], [nm('정의에 없는 이름', 'other', 'B', 'all')], 1))
+
+    def test_unknown_team_tech_uses_non_ask_row_apply(self):   # ask가 아닌 when 줄이 맞으면 예약 칸은 (빈 칸이 아니라) 그 줄의 apply다. 진짜 정의에는 그런 줄이 apply가 빈 보안 일반 줄뿐이라 지어낸 능력 하나를 더해 본다
+        cap = {'name': 'Xyz 능력', 'categories': ['O', 'B'], 'apply': ['B'], 'branch': None, 'kind': None, 'qsh': False,
+               'aiTool': False, 'words': [], 'when': [{'words': ['xyzrowword'], 'apply': ['O'], 'qsh': False, 'ask': False}]}
+        r = classify.Rules(_DefsWithCap(self.d, cap), scanner=self.r.scanner)
+        u = '정의에 없는 이름'
+        f = r.decide('XyzTool xyzrowword 경험', [req('Xyz 능력', '모두', [(None, 'XyzTool')])]).fields
+        self.assertEqual((f['categories'], f['names']), (['O'], [nm(u, 'other', 'O', 'all')]))
+        f = r.decide('XyzTool 사용 경험', [req('Xyz 능력', '모두', [(None, 'XyzTool')])]).fields
+        self.assertEqual((f['categories'], f['names']), (['B'], [nm(u, 'other', 'B', 'all')]))      # 맞는 줄이 없으면 능력의 apply
 
     # ---- 2차 고침 판정 F3: 기술이 정한 요건도 능력의 ask when 줄(화면 말)을 본다(부록 A 5·20·48번) ----
 
