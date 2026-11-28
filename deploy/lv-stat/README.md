@@ -4,7 +4,7 @@
 
 ## 무엇이 어디서 도나
 
-- 언제: develop에 합쳐진 커밋이 `lv-stat/`·`deploy/lv-stat/`·`.github/workflows/cd.yml`을 바꾸면 CD의 `staging-lv-worker` 잡이 EC2 러너(`career-ec2`)에서 `deploy_worker.sh`를 부른다. main에서는 잡이 돌지 않고, 스크립트도 `GITHUB_REF_NAME`이 develop이 아니면 멈춘다.
+- 언제: develop에 합쳐진 커밋이 `lv-stat/service/`·`deploy/lv-stat/`·`.github/workflows/cd.yml`을 바꾸면 CD의 `staging-lv-worker` 잡이 EC2 러너(`career-ec2`)에서 `deploy_worker.sh`를 부른다. 문서(`lv-stat/docs/`·`CLAUDE.md` 등)만 바뀌면 작업자를 다시 켜지 않는다(하던 분석이 끊기지 않게). main에서는 잡이 돌지 않고, 스크립트도 `GITHUB_REF_NAME`이 develop이 아니면 멈춘다.
 - 서비스: systemd `career-lv-worker-staging`(러너와 같은 ubuntu 계정, 실패하면 다시 켬)
 - 코드: `~/lv-stat/staging/releases/<커밋>/service`, 지금 판은 `~/lv-stat/staging/current`. 최근 5개 판만 남긴다. 지금 판과 바로 전 판은 그보다 오래돼도 남긴다. 실패한 판(자체 점검 실패·되돌림)은 표시를 지워 5판 자리를 차지하지 않고 다음 성공한 배포가 지운다. 같은 커밋을 다시 배포하면 새로 복사한다.
 - 데이터: `~/career-data-staging/lv-stat/`(jobs·profiles·work, 0700)

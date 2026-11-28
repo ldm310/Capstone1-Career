@@ -1,0 +1,66 @@
+"""CD·CI 워크플로 글 시험: LV 작업자 배포·시험이 언제 도는지 글로 본다(test_web_lv_switch.py 와 같은 방식)."""
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+CD, CI = ROOT / '.github/workflows/cd.yml', ROOT / '.github/workflows/ci.yml'
+
+
+def diff_step(text):
+    start = text.index('- id: diff')
+    return text[start:text.index('\n\n', start)]
+
+
+def outputs(step):
+    """출력 이름 → 그 출력을 참으로 만드는 grep -qE '…' 패턴들(echo "<이름>=$v" 앞에 나온 것)."""
+    found, pending = {}, []
+    for line in step.splitlines():
+        pending += re.findall(r"grep -qE '([^']+)'", line)
+        m = re.search(r'echo "(\w+)=\$v"', line)
+        if m:
+            found[m.group(1)], pending = pending, []
+    return found
+
+
+def fallback(step):
+    """비교할 커밋이 없을 때 쓰는 '모두 배포' 경로 목록(1판 갈래)."""
+    return re.search(r"files=\$\(printf '([^']*)'\)", step).group(1).split('\\n')
+
+
+def runs(patterns, files):
+    return any(re.search(p, f) for p in patterns for f in files if f)
+
+
+class WorkflowWiringTest(unittest.TestCase):
+    def setUp(self):
+        self.cd = CD.read_text(encoding='utf-8')
+        self.step = diff_step(self.cd)
+        self.out = outputs(self.step)
+
+    def test_worker_redeploys_only_for_its_code_its_deploy_script_or_cd(self):
+        lv = self.out['lv_worker']
+        for path in ('lv-stat/service/worker.py', 'lv-stat/service/defs/techs.json', 'lv-stat/service/requirements-llm.lock',
+                     'lv-stat/service/CONTRACT.md',          # R29: 문서만 바꾼 커밋으로도 새 작업자 배포를 부를 수 있다
+                     'deploy/lv-stat/deploy_worker.sh', '.github/workflows/cd.yml'):
+            self.assertTrue(runs(lv, [path]), path)
+        for path in ('lv-stat/CLAUDE.md', 'lv-stat/docs/superpowers/plans/x.md', 'lv-stat/pipeline/extract.py',
+                     'frontend/app/page.tsx', 'deploy/web/deploy.sh'):
+            self.assertFalse(runs(lv, [path]), path)
+        line = re.search(r'\n(\s*if [^\n]*)\n\s*echo "lv_worker=\$v"', self.step).group(1)
+        self.assertIn('[ "$GITHUB_REF_NAME" = develop ]', line)
+
+    def test_the_deploy_everything_list_still_deploys_every_part(self):
+        every = fallback(self.step)
+        for name in ('job_skill', 'web', 'staging_backend', 'lv_worker'):
+            self.assertTrue(runs(self.out[name], every), name)
+
+    def test_lv_stat_ci_runs_when_either_workflow_changes(self):
+        lv = outputs(diff_step(CI.read_text(encoding='utf-8')))['lv_stat']
+        for path in ('.github/workflows/cd.yml', '.github/workflows/ci.yml', 'deploy/lv-stat/tests/test_workflow_wiring.py',
+                     'lv-stat/service/worker.py', 'deploy/web/deploy.sh'):
+            self.assertTrue(runs(lv, [path]), path)
+
+
+if __name__ == '__main__':
+    unittest.main()
