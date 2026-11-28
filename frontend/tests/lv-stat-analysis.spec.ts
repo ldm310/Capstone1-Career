@@ -14,6 +14,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { demoAccount } from "@/lib/server/demo-account";
 import examples from "@/mock/reviewed-keyword-examples.json";
 import type { LvJob, LvProfile } from "@/types/lv-stat";
+import type { PostingLevels } from "@/types/posting-level";
+import { key } from "./fixtures/lv-stat-v2";
 
 // GitHub 계정 LV 분석 요청 API(/api/lv-stat/analysis)를 dev 서버로 시험한다. 로그인은 다른 e2e 시험처럼
 // /api/account 가입·로그인이다. 분석 작업자는 돌지 않는다(요청은 queued로 남고 GitHub에 가지 않는다).
@@ -1130,139 +1132,74 @@ test.describe("analysis screen", () => {
     expect(api.calls.get).toBe(left);
   });
 
-  test("a posting scored from the analysis shows the labels line, no dummy mark or blue line, and puts each row only on its usedCodes axes", async ({
-    page,
-  }) => {
-    await account(page, true);
-    await page.route("**/api/career", (route) =>
-      route.fulfill({ json: { workspace: { runs: [], documents: [] } } }),
-    );
-    await page.route("**/api/growth", (route) =>
-      route.fulfill({ json: { growth: { reviews: [], tasks: [] } } }),
-    );
-    // 합성 공고 문장. 백엔드+프론트 문장은 프론트 LV가 없어(판정 불가) 백엔드로만 점수를 냈고(usedCodes),
-    // 프론트만 있는 문장은 점수가 없어 행이 없다. 그래서 프론트 축은 없어야 한다.
-    const keywords = [
-      {
-        id: "synthetic-l",
-        text: "합성 문장 하나",
-        codes: ["L"],
-        used: ["L"],
-        score: 50,
-      },
-      {
-        id: "synthetic-bf",
-        text: "합성 문장 둘",
-        codes: ["B", "F"],
-        used: ["B"],
-        score: 40,
-      },
-      {
-        id: "synthetic-d",
-        text: "합성 문장 셋",
-        codes: ["D"],
-        used: ["D"],
-        score: 30,
-      },
-      {
-        id: "synthetic-o",
-        text: "합성 문장 넷",
-        codes: ["O"],
-        used: ["O"],
-        score: 20,
-      },
-      {
-        id: "synthetic-f",
-        text: "합성 문장 다섯",
-        codes: ["F"],
-        used: [],
-        score: null,
-      },
-    ];
-    await page.route("**/api/jobs/keywords?**", (route) =>
-      route.fulfill({
-        json: {
-          source: "SAVED_REVIEW",
-          version: examples.version,
-          keywords: keywords.map((keyword) => ({
-            id: keyword.id,
-            text: keyword.text,
-            categoryCodes: keyword.codes,
-            level: null,
-          })),
-          levelScoringEnabled: true,
-        },
-      }),
-    );
-    await page.route("**/api/jobs/my-levels?**", (route) =>
-      route.fulfill({
-        json: {
-          jobId: "study-demo-backend",
-          taxonomyVersion: examples.version,
-          source: "LV_STAT",
-          levels: keywords
-            .filter((keyword) => keyword.score !== null)
-            .map((keyword) => ({
-              keywordId: keyword.id,
-              text: keyword.text,
-              categoryCodes: keyword.codes,
-              usedCodes: keyword.used,
-              score: keyword.score,
-              referenceScore: null,
-              referenceKind: null,
-              evaluationKind: "CONFIRMED",
-              evaluatedAt: "2026-11-28T00:05:00.000Z",
-            })),
-          sources: [
-            {
-              id: "lv-stat:synthetic-user",
-              kind: "GITHUB",
-              title: "synthetic-user",
-              simulated: false,
-            },
-          ],
-          labels: labelLine.split(" · "),
-          identityVerified: false,
-          methodVersion: "lv-stat-s2-20261127",
-        },
-      }),
-    );
-    await page.goto("/jobs?job=study-demo-backend&demo=low&view=stats");
-    const card = page.locator(".saved-level-radar");
-    const radar = page.getByTestId("saved-level-radar");
-    await expect(radar).toBeVisible();
-    await expect(card).toContainText(labelLine);
-    await expect(card).not.toContainText("(더미)");
-    await expect(
-      radar.locator(
-        '[data-series="reference"], [data-series-point="reference"]',
-      ),
-    ).toHaveCount(0);
-    await expect(radar).toHaveAttribute(
-      "aria-label",
-      "프로그래밍·CS 기초: 내 LV 50.0. 백엔드 개발: 내 LV 40.0. 데이터베이스: 내 LV 30.0. 인프라·배포·운영: 내 LV 20.0",
-    );
-    expect(
-      (await radar
-        .locator('polygon[data-series="mine"]')
-        .getAttribute("points"))!.split(" "),
-    ).toHaveLength(4);
-  });
-
-  // 아래는 분석한 회원(작업 공간 자료는 없음)의 공고 상세 역량 분석 탭. 점수 행이 없는 공고에서도 '분석 자료 미등록'을
-  // 보이지 않아야 한다(분석은 /analysis에서 이미 끝났다).
+  // 아래는 분석한 회원(작업 공간 자료는 없음)의 공고 상세 역량 분석 탭. 화면은 my-levels의 2판 답(약속 C5)으로 그린다:
+  // 축 값은 답의 axes, 파란 선은 reference(경쟁자 평균), 모름 줄은 축의 unknownLines와 unknownAxes다. 점수를 낸 줄이
+  // 없는 공고에서도 '분석 자료 미등록'을 보이지 않아야 한다(분석은 /analysis에서 이미 끝났다).
   const postingStats = "/jobs?job=study-demo-backend&demo=low&view=stats";
   const unregistered = "분석 자료 미등록";
   const emptyRadar = "현재 표시할 카테고리의 평가 결과가 없습니다.";
   const unclassified = "이 공고의 분류된 역량 정보가 아직 없습니다.";
   type Sentence = { id: string; text: string; codes: string[] };
-  type Scored = Sentence & { used: string[]; score: number };
 
-  // 공고 문장(keywords, version이 null이면 분류 버전 없는 공고)과 my-levels의 LV_STAT 답(scored 행)을 흉내 낸다.
+  // my-levels의 2판 LV_STAT 답(약속 C5, 합성 값). 행 점수(L 90)는 일부러 축(L 40)과 다르게 둔다: 축 값은 axes에서만
+  // 나와야 한다. F는 줄이 모두 모름인 카테고리(unknownAxes)라 축이 없고, 경쟁자 평균에는 공고의 모든 축(F 포함)이 있다.
+  function lvAnswer(patch: Partial<PostingLevels> = {}): PostingLevels {
+    return {
+      jobId: "study-demo-backend",
+      taxonomyVersion: examples.version,
+      source: "LV_STAT",
+      levels: [
+        {
+          keywordId: key(1),
+          text: "",
+          categoryCodes: ["L"],
+          usedCodes: ["L"],
+          score: 90,
+          referenceScore: null,
+          referenceKind: null,
+          evaluationKind: "CONFIRMED",
+          evaluatedAt: "2026-11-28T00:05:00.000Z",
+          categoryValues: { L: 90 },
+          unknownCodes: [],
+        },
+      ],
+      sources: [
+        {
+          id: "lv-stat:synthetic-user",
+          kind: "GITHUB",
+          title: "synthetic-user",
+          simulated: false,
+        },
+      ],
+      labels: labelLine.split(" · "),
+      identityVerified: false,
+      methodVersion: "lv-stat-s2-20261128",
+      axes: {
+        L: { score: 40, lines: 3, unknownLines: 0 },
+        B: { score: 30, lines: 4, unknownLines: 1 },
+        D: { score: 60, lines: 1, unknownLines: 2 },
+        O: { score: 20, lines: 2, unknownLines: 0 },
+      },
+      unknownAxes: { F: 2 },
+      reference: {
+        kind: "SAVED_MEMBERS",
+        count: 3,
+        axes: { L: 50, B: 45, D: 41, O: 30, F: 20 },
+      },
+      mapping: { status: "mapped", lines: 16 },
+      profileVersion: 2,
+      phase2: "done",
+      ...patch,
+    };
+  }
+
+  // 공고 문장(keywords, version이 null이면 분류 버전 없는 공고)과 my-levels 답(reply)을 흉내 낸다. calls.versions는
+  // my-levels 요청마다 물은 분류 버전(없으면 null), calls.analysisReads는 분석 칸 GET 수다(공고 화면은 읽지 않는다.
+  // 읽으면 끝난 분석의 결과를 준다). answer(reply)는 그 뒤의 my-levels 답을 바꾼다.
   async function analyzedMemberOn(
     page: Page,
     sentences: Sentence[],
-    scored: Scored[],
+    reply: Reply = { status: 200, json: lvAnswer() },
     version: string | null = examples.version,
   ) {
     await account(page, true);
@@ -1287,45 +1224,224 @@ test.describe("analysis screen", () => {
         },
       }),
     );
-    const calls = { myLevels: 0 };
+    const calls = { versions: [] as (string | null)[], analysisReads: 0 };
+    let current = reply;
     await page.route("**/api/jobs/my-levels?**", (route) => {
-      calls.myLevels++;
-      return route.fulfill({
-        json: {
-          jobId: "study-demo-backend",
-          taxonomyVersion: version,
-          source: "LV_STAT",
-          levels: scored.map((row) => ({
-            keywordId: row.id,
-            text: row.text,
-            categoryCodes: row.codes,
-            usedCodes: row.used,
-            score: row.score,
-            referenceScore: null,
-            referenceKind: null,
-            evaluationKind: "CONFIRMED",
-            evaluatedAt: "2026-11-28T00:05:00.000Z",
-          })),
-          sources: [
-            {
-              id: "lv-stat:synthetic-user",
-              kind: "GITHUB",
-              title: "synthetic-user",
-              simulated: false,
-            },
-          ],
-          labels: labelLine.split(" · "),
-          identityVerified: false,
-          methodVersion: "lv-stat-s2-20261127",
-        },
-      });
+      calls.versions.push(
+        new URL(route.request().url()).searchParams.get("version"),
+      );
+      return route.fulfill(current);
     });
-    return calls;
+    await page.route("**/api/lv-stat/analysis", (route) => {
+      calls.analysisReads++;
+      return route.fulfill(
+        reading(
+          { status: "done", stage: "끝" },
+          syntheticProfile("screen-member", screenJobId),
+        ),
+      );
+    });
+    return { calls, answer: (next: Reply) => void (current = next) };
   }
+
+  test("the posting radar draws the answer's axes, the competitor line with its label, and the 모름 note", async ({
+    page,
+  }) => {
+    const { calls } = await analyzedMemberOn(page, []);
+    await page.goto(postingStats);
+    const card = page.locator(".saved-level-radar"),
+      radar = page.getByTestId("saved-level-radar");
+    await expect(radar).toHaveAttribute(
+      "aria-label",
+      "프로그래밍·CS 기초: 내 LV 40.0, 경쟁자 평균 LV 50.0. 백엔드 개발: 내 LV 30.0, 경쟁자 평균 LV 45.0, 모름 1줄. " +
+        "데이터베이스: 내 LV 60.0, 경쟁자 평균 LV 41.0, 모름 2줄. 인프라·배포·운영: 내 LV 20.0, 경쟁자 평균 LV 30.0",
+    );
+    for (const series of ["mine", "reference"])
+      expect(
+        (await radar
+          .locator(`polygon[data-series="${series}"]`)
+          .getAttribute("points"))!.split(" "),
+      ).toHaveLength(4);
+    // 파란 선의 점 이름(점에 마우스를 올리거나 선택하면 보이는 글).
+    await expect(
+      radar.locator(
+        '.radar-point[aria-label="데이터베이스: 경쟁자 평균 LV 41"]',
+      ),
+    ).toHaveCount(1);
+    await expect(card.locator(".saved-level-legend")).toContainText(
+      "경쟁자 평균(3명) · 본인 확인 안 됨",
+    );
+    await expect(card).toContainText(
+      "모름: 백엔드 개발 1줄 · 데이터베이스 2줄 · 프론트엔드·앱 개발 2줄",
+    );
+    await expect(card).toContainText(labelLine);
+    await expect(card).not.toContainText("(더미)");
+    await expect(card).not.toContainText(
+      "경쟁자가 3명 이상이면 비교선이 보입니다",
+    );
+    expect(calls.versions).toEqual([examples.version]);
+  });
+
+  test("without a competitor average the blue line is hidden and the 3-member note shows", async ({
+    page,
+  }) => {
+    await analyzedMemberOn(page, [], {
+      status: 200,
+      json: lvAnswer({ reference: null }),
+    });
+    await page.goto(postingStats);
+    const card = page.locator(".saved-level-radar"),
+      radar = page.getByTestId("saved-level-radar");
+    await expect(radar).toBeVisible();
+    await expect(
+      radar.locator(
+        '[data-series="reference"], [data-series-point="reference"]',
+      ),
+    ).toHaveCount(0);
+    await expect(card).toContainText("경쟁자가 3명 이상이면 비교선이 보입니다");
+    await expect(card.locator(".saved-level-legend")).not.toContainText(
+      "경쟁자",
+    );
+  });
+
+  test("a v1 result shows the re-analyse hint and a result in phase 2 shows 기술별 계산 중 (Review Focus 1)", async ({
+    page,
+  }) => {
+    const { answer } = await analyzedMemberOn(page, [], {
+      status: 200,
+      json: lvAnswer({ profileVersion: 1, phase2: null }),
+    });
+    await page.goto(postingStats);
+    const card = page.locator(".saved-level-radar");
+    await expect(card).toContainText("다시 분석하면 기술별 역량이 나옵니다");
+    await expect(card).not.toContainText("기술별 계산 중");
+    answer({ status: 200, json: lvAnswer({ phase2: "running" }) });
+    await page.reload();
+    await expect(card).toContainText("기술별 계산 중");
+    await expect(card).not.toContainText(
+      "다시 분석하면 기술별 역량이 나옵니다",
+    );
+  });
+
+  test("an unmapped posting shows the not-mapped note and the labels line, not the registration prompt", async ({
+    page,
+  }) => {
+    await analyzedMemberOn(page, [], {
+      status: 200,
+      json: lvAnswer({
+        levels: [],
+        axes: {},
+        unknownAxes: {},
+        reference: null,
+        mapping: { status: "not_mapped_yet", lines: 0 },
+      }),
+    });
+    await page.goto(postingStats);
+    const card = page.locator(".saved-level-radar");
+    for (const text of [
+      emptyRadar,
+      labelLine,
+      "이 공고의 요건 줄은 아직 매핑 전이에요.",
+    ])
+      await expect(card).toContainText(text);
+    await expect(page.getByText(unclassified)).toHaveCount(0);
+    await expect(page.getByText(unregistered)).toHaveCount(0);
+  });
+
+  test("a posting whose lines are all 모름 shows the 모름 line with the labels line on the empty chart", async ({
+    page,
+  }) => {
+    // 줄의 값이 모두 모름인 카테고리(unknownAxes)만 있는 공고: 축이 없어 빈 차트이고, 모름 줄은 카테고리 차례로 보인다.
+    await analyzedMemberOn(page, [], {
+      status: 200,
+      json: lvAnswer({
+        levels: [],
+        axes: {},
+        unknownAxes: { A: 1, F: 2 },
+        reference: null,
+      }),
+    });
+    await page.goto(postingStats);
+    const card = page.locator(".saved-level-radar");
+    for (const text of [
+      emptyRadar,
+      labelLine,
+      "모름: 프론트엔드·앱 개발 2줄 · AI 기술 1줄",
+    ])
+      await expect(card).toContainText(text);
+  });
+
+  test("a posting without a classification version asks my-levels without a version; an LV_STAT answer is the member's source and a 400 is not", async ({
+    page,
+  }) => {
+    const { calls, answer } = await analyzedMemberOn(page, [], undefined, null);
+    await page.goto(postingStats);
+    await expect(page.getByTestId("saved-level-radar")).toBeVisible();
+    expect(calls.versions).toEqual([null]);
+    answer({
+      status: 400,
+      json: { error: "공고와 분류 버전을 확인해 주세요." },
+    });
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: unregistered, exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("저장된 LV를 불러오지 못했습니다."),
+    ).toHaveCount(0);
+    expect(calls.analysisReads).toBe(0);
+  });
+
+  // 아래 둘은 공고 화면의 두 규칙이다: LV_STAT 답이면 키워드 오류 줄을 보이지 않고, my-levels가 503(저장소 미연결)이나
+  // '버전 없이 물은 400'(분석 결과가 없는 회원) 말고 다른 실패로 답하면 저장된 LV 오류 줄을 보인다.
+  test("a posting whose sentences fail to load asks my-levels without a version: an LV_STAT answer hides the keyword error, a 502 shows the level error", async ({
+    page,
+  }) => {
+    const { calls, answer } = await analyzedMemberOn(page, []);
+    // 공고 문장 답이 실패하면 분류 버전도 없다. 분석 결과로 계산한 답은 우리 줄 기록에서 나와 문장과 관계없다.
+    await page.route("**/api/jobs/keywords?**", (route) =>
+      route.fulfill({ status: 502, json: { error: "합성 백엔드 오류" } }),
+    );
+    await page.goto(postingStats);
+    await expect(page.getByTestId("saved-level-radar")).toBeVisible();
+    await expect(
+      page.getByText("공고의 역량 키워드를 불러오지 못했습니다."),
+    ).toHaveCount(0);
+    expect(calls.versions).toEqual([null]);
+    answer({
+      status: 502,
+      json: { error: "저장된 사용자 LV를 불러오지 못했습니다." },
+    });
+    await page.reload();
+    await expect(
+      page.getByText("저장된 LV를 불러오지 못했습니다."),
+    ).toBeVisible();
+    await expect(
+      page.getByText("공고의 역량 키워드를 불러오지 못했습니다."),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: unregistered, exact: true }),
+    ).toBeVisible();
+  });
+
+  test("on a posting with a classification version, a 400 from my-levels shows the level error", async ({
+    page,
+  }) => {
+    // 버전을 붙여 물었는데 400이면 자료 없음이 아니라 오류다(버전 없는 400만 자료 없음).
+    await analyzedMemberOn(page, [], {
+      status: 400,
+      json: { error: "공고와 분류 버전을 확인해 주세요." },
+    });
+    await page.goto(postingStats);
+    await expect(
+      page.getByText("저장된 LV를 불러오지 못했습니다."),
+    ).toBeVisible();
+  });
 
   test("an analyzed member sees the empty chart with the labels line, not the registration prompt, when only Q, S or H sentences are on the posting", async ({
     page,
   }) => {
+    // 공고 줄이 모두 Q·S·H라 뺀 줄뿐이다: 행·축·모름 축이 없고 경쟁자 평균도 없다(약속 C5).
     await analyzedMemberOn(
       page,
       [
@@ -1333,7 +1449,16 @@ test.describe("analysis screen", () => {
         { id: "synthetic-s", text: "합성 보안 문장", codes: ["S"] },
         { id: "synthetic-h", text: "합성 장비 문장", codes: ["H"] },
       ],
-      [],
+      {
+        status: 200,
+        json: lvAnswer({
+          levels: [],
+          axes: {},
+          unknownAxes: {},
+          reference: null,
+          mapping: { status: "mapped", lines: 3 },
+        }),
+      },
     );
     await page.goto(postingStats);
     const card = page.locator(".saved-level-radar");
@@ -1341,52 +1466,9 @@ test.describe("analysis screen", () => {
     await expect(card).toContainText(labelLine);
     await expect(page.getByText(unregistered)).toHaveCount(0);
     await expect(page.getByText(unclassified)).toHaveCount(0);
-  });
-
-  test("an analyzed member on a posting with no classified sentences sees the empty chart, the labels line and the not-yet-classified note", async ({
-    page,
-  }) => {
-    await analyzedMemberOn(page, [], []);
-    await page.goto(postingStats);
-    const card = page.locator(".saved-level-radar");
-    await expect(card).toContainText(emptyRadar);
-    await expect(card).toContainText(labelLine);
-    await expect(page.getByText(unclassified)).toBeVisible();
-    await expect(page.getByText(unregistered)).toHaveCount(0);
-  });
-
-  test("on a posting without a classification version, an analysis profile counts as the member's source; a 404 or no profile does not", async ({
-    page,
-  }) => {
-    const calls = await analyzedMemberOn(page, [], [], null);
-    let reply: Reply = {
-      status: 200,
-      json: {
-        job: job({ status: "done", stage: "끝" }),
-        profile: syntheticProfile("screen-member"),
-      },
-    };
-    let reads = 0;
-    await page.route("**/api/lv-stat/analysis", (route) => {
-      reads++;
-      return route.fulfill(reply);
-    });
-    await page.goto(postingStats);
-    await expect(page.getByText(unclassified)).toBeVisible();
-    await expect(page.getByText(unregistered)).toHaveCount(0);
-    expect(reads).toBe(1);
-    // 스위치가 꺼진 서버(404)나 분석 결과가 없는 회원은 자료가 없다(지금처럼 '미등록').
-    for (const next of [
-      { status: 404, json: { error: "GitHub 분석을 쓸 수 없어요." } },
-      { status: 200, json: { job: null, profile: null } },
-    ]) {
-      reply = next;
-      await page.reload();
-      await expect(
-        page.getByRole("heading", { name: unregistered, exact: true }),
-      ).toBeVisible();
-    }
-    expect(calls.myLevels).toBe(0);
+    await expect(card).not.toContainText(
+      "이 공고의 요건 줄은 아직 매핑 전이에요.",
+    );
   });
 
   test("an analysis that scores only two categories shows the numbers line and the labels line instead of a chart", async ({
@@ -1396,14 +1478,21 @@ test.describe("analysis screen", () => {
       { id: "synthetic-l", text: "합성 문장 하나", codes: ["L"] },
       { id: "synthetic-b", text: "합성 문장 둘", codes: ["B"] },
     ];
-    await analyzedMemberOn(page, sentences, [
-      { ...sentences[0], used: ["L"], score: 50 },
-      { ...sentences[1], used: ["B"], score: 40 },
-    ]);
+    await analyzedMemberOn(page, sentences, {
+      status: 200,
+      json: lvAnswer({
+        axes: {
+          L: { score: 50, lines: 1, unknownLines: 0 },
+          B: { score: 40, lines: 1, unknownLines: 0 },
+        },
+        unknownAxes: {},
+        reference: { kind: "SAVED_MEMBERS", count: 3, axes: { L: 55, B: 45 } },
+      }),
+    });
     await page.goto(postingStats);
     const card = page.locator(".saved-level-radar");
     await expect(card).toContainText(
-      "프로그래밍·CS 기초 LV 50.0, 백엔드 개발 LV 40.0",
+      "프로그래밍·CS 기초 LV 50.0 (경쟁자 평균 55.0), 백엔드 개발 LV 40.0 (경쟁자 평균 45.0)",
     );
     await expect(card).toContainText(labelLine);
     await expect(card).not.toContainText("(더미)");

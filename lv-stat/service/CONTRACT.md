@@ -96,7 +96,7 @@
 작업자는 스테이징에만 있다. 웹의 분석 기능은 서버 설정 `CAREER_LV_STAT`가 정확히 `on`일 때만 켜진다(없거나 다른 값이면 꺼짐). 요청 때마다 읽는다.
 
 - 켜는 곳: `deploy/web/deploy.sh`가 웹 서비스 파일에 `Environment=CAREER_LV_STAT=<값>`을 쓴다. 스테이징(3001번) `on`, 운영(main·3000번) `off`. 같은 이름이 그 환경의 `.env`(EnvironmentFile)에 있으면 그 값이 이긴다(systemd 규칙). 로컬 e2e(`frontend/playwright.config.ts`)와 계약 시험은 켜고 돈다.
-- 꺼져 있으면: `GET`·`POST /api/lv-stat/analysis`는 세션·요청·결과 파일을 읽기 전에 404이고 데이터 폴더에 아무것도 만들지 않는다. `GET /api/jobs/my-levels`는 프로필을 읽지 않고 저장된 LV(RDS)만 읽는다. `/analysis`의 분석 칸은 GET이 404라 그리지 않는다(첫 GET이 답하기 전에도 그리지 않음). 분류 버전이 없는 공고에서 프로필을 자료로 세지 않는다.
+- 꺼져 있으면: `GET`·`POST /api/lv-stat/analysis`는 세션·요청·결과 파일을 읽기 전에 404이고 데이터 폴더에 아무것도 만들지 않는다. `GET /api/jobs/my-levels`는 프로필을 읽지 않고 저장된 LV(RDS)만 읽는다. `/analysis`의 분석 칸은 GET이 404라 그리지 않는다(첫 GET이 답하기 전에도 그리지 않음). 공고 화면은 분석 칸 GET을 읽지 않고, my-levels를 버전 없이도 묻는다(꺼져 있으면 RDS 길이라 버전 없는 물음은 400 → 자료 없음).
 - 막는 것: develop→main 병합 때 작업자가 없는 운영에 분석 기능이 나가 요청이 `queued`로 영영 남는 것.
 
 ## 작업자 실행
@@ -120,7 +120,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 
 사용자가 보는 글의 단일 목록이다. 글을 더하거나 바꾸는 작업은 이 절도 고친다(다른 화면의 글은 그 작업이 하위 절을 더한다). 줄 하나에 글 하나: `` - `글` — 이름(파일) · 언제 ``. `{n}`·`{n.n}`은 그때의 수, `<…>`는 그때의 값이다. 「Claude 임시값」 숫자가 든 글은 그 표시를 붙인다. 공고 글·계정 이름은 넣지 않는다.
 
-줄의 파일: `github-lv-analysis.tsx`는 `frontend/components/analysis/`, `analysis/route.ts`는 `frontend/app/api/lv-stat/`, `lv-stat.ts`·`store.ts`는 `frontend/lib/server/`, `worker.py`·`analyze.py`·`s2/ghapi.py`·`s2/calc.py`는 `lv-stat/service/` 아래에 있다.
+줄의 파일: `github-lv-analysis.tsx`는 `frontend/components/analysis/`, `personal-job-comparison.tsx`·`saved-level-radar.tsx`는 `frontend/components/jobs/`, `analysis/route.ts`는 `frontend/app/api/lv-stat/`, `lv-stat.ts`·`store.ts`는 `frontend/lib/server/`, `worker.py`·`analyze.py`·`s2/ghapi.py`·`s2/calc.py`는 `lv-stat/service/` 아래에 있다.
 
 ### 분석 칸
 
@@ -193,3 +193,18 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 - `시간 상한에 닿아 규칙 {n}개는 적용하지 못함` — `_rules`(analyze.py) · 규칙 적용 몫(「Claude 임시값」 상한 4분 전까지)에 끝내지 못했거나 시작하지 못한 추출기가 있을 때
 - `규칙 마무리 실패` — `_finish`(analyze.py) · 마무리(s2_final)가 실패했을 때
 - `규칙 마무리 실패: <키>` — `_finish`(analyze.py) · 마무리 결과 `final-<키>.json`(`<키>`: `prog`·`deploy`·`backend_a`·`backend_b`·`de`·`db`·`fe`·`ai`)이 깨졌거나 그 카테고리를 마무리하지 못했을 때
+
+### 공고 화면
+
+공고 상세 '역량 분석' 탭의 레이더(`SavedLevelRadar`)가 `GET /api/jobs/my-levels`의 LV_STAT 2판 답(`axes`가 있는 답)으로 그리는 글이다. `axes`가 없는 답(RDS·체험 화면)에는 나오지 않는다. `<축 이름>`은 팀 카테고리 이름(`frontend/lib/skill-categories.ts`의 `name`)이다.
+
+- `경쟁자 평균({n}명) · 본인 확인 안 됨` — 범례(saved-level-radar.tsx `legendLabel`) · 파란 선이 있을 때: 답의 `reference`가 있고 모든 축에 그 값이 있을 때(라벨 줄이 있어도 그린다). `{n}`은 `reference.count`
+- `경쟁자 평균` — 파란 선의 점 이름(saved-level-radar.tsx `competitorLabel`) · 파란 선이 있을 때. 점의 글(툴팁)은 `경쟁자 평균 LV {n}`
+- `경쟁자가 3명 이상이면 비교선이 보입니다` — `noCompetitors`(saved-level-radar.tsx) · 축이 하나 이상인데 파란 선이 없을 때
+- `모름: <축 이름> {n}줄 · …` — 모름 줄(saved-level-radar.tsx) · 축의 `unknownLines`가 1 이상이거나 `unknownAxes`에 카테고리가 있을 때. 카테고리 차례로 한 줄에 둔다. 빈 차트에도 보인다
+- `다시 분석하면 기술별 역량이 나옵니다` — `lvProfileHints.reanalyse`(saved-level-radar.tsx) · 답의 `profileVersion`이 1일 때 라벨 줄 아래에(personal-job-comparison.tsx `levelHints`). 빈 차트에도 보인다
+- `기술별 계산 중` — `lvProfileHints.computing`(saved-level-radar.tsx) · 답의 `phase2`가 `running`일 때 라벨 줄 아래에(`levelHints`). 빈 차트에도 보인다
+- `이 공고의 요건 줄은 아직 매핑 전이에요.` — `notMappedYet`(personal-job-comparison.tsx) · 답의 `mapping.status`가 `not_mapped_yet`일 때 라벨 줄 아래에(`levelHints`). 행·축이 없어 빈 차트와 함께 보인다
+- `, 경쟁자 평균 LV {n.n}` — 레이더 설명(saved-level-radar.tsx `description`, svg의 aria-label·desc) · 파란 선이 있을 때 축마다 `<축 이름>: 내 LV {n.n}` 뒤에
+- `, 모름 {n}줄` — 레이더 설명(saved-level-radar.tsx `description`) · 그 축의 `unknownLines`가 1 이상일 때 그 축 설명 끝에
+- ` (경쟁자 평균 {n.n})` — 숫자 줄(saved-level-radar.tsx) · 축이 3개 미만이라 차트 대신 `<축 이름> LV {n.n}`을 보일 때, 파란 선이 있을 조건이면 축마다 그 뒤에
