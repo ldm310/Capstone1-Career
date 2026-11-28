@@ -5,6 +5,9 @@ r"""lv-stat 2판: 공고 줄 글 훑기. 정의의 말(Defs.phrases())을 줄 �
   쓰지 않을 긴 능력 말('비동기 처리')이 그 안의 갈래 말('비동기')을 가린다.
 - 훑기마다 모든 말을 (...) 한 묶음씩 이은 정규식 하나를 만든다(re.I). 말은 글 길이가 긴 것부터, 같으면 글 차례로 놓는다.
   finditer로 겹치지 않게 찾고, 맞은 말은 m.lastindex로 안다. 그래서 같은 자리에서는 긴 말이 이긴다('Firebase Hosting').
+- 둘째 훑기에서 맞은 능력 말의 자리가 첫째 훑기에서 맞은 말(기술 이름·별칭·종류·갈래·뺄 말) 하나의 자리 안에 다 들면 그 능력 말은
+  버린다('벡터 DB'의 'DB'는 데이터베이스 능력이 아니다. 부록 A 46번). 첫째 말을 품은 더 긴 능력 말('SQL 튜닝'·'외부 API 연동')과
+  걸치기만 한 능력 말('REST API 개발'의 'API 개발')은 센다.
 - 말 하나의 꼴(phrase_pattern):
   - 말의 빈칸 자리는 \s*다('스프링부트' = '스프링 부트').
   - 경계는 ASCII 영문·숫자 끝에만 붙인다. 한글 끝에는 붙이지 않으므로 조사가 바로 붙어도 찾는다('자바와'). 경계 글자에 \w를
@@ -60,10 +63,10 @@ def _compile(rows):
     return re.compile(pattern or _NEVER, re.I), [effect for _, _, effect in rows]
 
 
-def _effects(compiled, text):
-    """글에서 겹치지 않게 찾은 말의 효과(글 차례)."""
+def _matches(compiled, text):
+    """글에서 겹치지 않게 찾은 말의 (자리, 효과)(글 차례). 자리는 m.span()이다."""
     rx, effects = compiled
-    return [effects[m.lastindex - 1] for m in rx.finditer(text)]
+    return [(m.span(), effects[m.lastindex - 1]) for m in rx.finditer(text)]
 
 
 def _add(out, item):
@@ -82,10 +85,11 @@ class Scanner:
 
     def scan(self, text) -> Found:
         """줄 글에서 찾은 것. names·kinds·caps는 이름, branches는 (갈래, 카테고리)이고, 넷 다 처음 나온 차례이고 겹치지 않는다.
-        qsh·none·conflict는 그 뺄 말이 있었는가다."""
+        caps에는 첫째 훑기에서 맞은 말의 자리 안에 다 든 능력 말이 없다. qsh·none·conflict는 그 뺄 말이 있었는가다."""
         text = _prepare(text)
         names, kinds, branches, caps, flags = [], [], [], [], set()
-        for effect in _effects(self._first, text):
+        first = _matches(self._first, text)
+        for _, effect in first:
             what = effect[0]
             if what == 'name':
                 _add(names, effect[1])
@@ -95,8 +99,9 @@ class Scanner:
                 _add(branches, effect[1:])
             else:                                  # qsh·none·conflict
                 flags.add(what)
-        for effect in _effects(self._second, text):
-            _add(caps, effect[1])
+        for (start, end), effect in _matches(self._second, text):
+            if not any(a <= start and end <= b for (a, b), _ in first):    # 첫째 말 안에 다 든 능력 말은 버린다
+                _add(caps, effect[1])
         return Found(names, kinds, branches, caps, 'qsh' in flags, 'none' in flags, 'conflict' in flags)
 
     def any_of(self, words, text) -> bool:

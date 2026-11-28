@@ -6,6 +6,7 @@
 """
 import os
 import sys
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -116,6 +117,37 @@ class ScanTest(unittest.TestCase):
     def test_two_passes(self):   # 능력 말('비동기 처리')을 따로 훑으므로 그 안의 갈래 말('비동기')이 가려지지 않는다
         f = self.s.scan('비동기 처리 시스템')
         self.assertEqual((f.branches, f.caps), ([('async', 'B')], ['이벤트 기반 아키텍처']))
+
+    def test_cap_inside_first_pass_word_dropped(self):   # 고침 1 판정: 첫째 훑기 말의 자리 안에 다 든 능력 말은 버린다(부록 A 46번: 벡터 DB는 A만)
+        f = self.s.scan('벡터 DB 구축 경험')
+        self.assertEqual((f.names, f.kinds, f.caps), ([], ['vector_db'], []))
+        for text in ('벡터DB 구축', 'Vector DB 활용', '벡터 데이터베이스 운영'):
+            with self.subTest(text=text):
+                self.assertEqual(self.s.scan(text).caps, [])
+        f = self.s.scan('모델 모니터링 경험')                  # 갈래 말 안의 '모니터링'
+        self.assertEqual((f.branches, f.caps), ([('mlops', 'A')], []))
+        f = self.s.scan('벡터 DB와 DB 운영 경험')              # 맞은 자리마다 본다: 밖의 'DB'는 센다
+        self.assertEqual((f.kinds, f.caps), (['vector_db'], ['데이터베이스']))
+
+    def test_cap_containing_first_pass_word_kept(self):   # 고침 1 판정: 첫째 훑기 말을 품은 더 긴 능력 말은 센다
+        f = self.s.scan('SQL 튜닝 경험')                       # 이름을 품음
+        self.assertEqual((f.names, f.caps), (['SQL'], ['DB 설계·튜닝']))
+        f = self.s.scan('NoSQL DB 사용')                       # 종류를 품음
+        self.assertEqual((f.kinds, f.caps), (['nosql'], ['NoSQL DB']))
+        f = self.s.scan('REST API 개발')                       # 'API 개발'은 'REST API'에 걸칠 뿐 다 들지 않으므로 센다
+        self.assertEqual((f.names, f.caps), (['REST API'], ['API 설계']))
+
+    def test_cap_inside_exclusion_word_dropped(self):   # 고침 1 판정: 뺄 말도 첫째 훑기 말이다. 진짜 정의에는 이 겹침이 없어 지어낸 정의로 본다
+        fake = types.SimpleNamespace(phrases=lambda: [('문서 작성 능력', False, ('none',)), ('문서', False, ('cap', '문서화'))])
+        f = linescan.Scanner(fake).scan('기술 문서 작성 능력')
+        self.assertEqual((f.caps, f.none), ([], True))
+
+    def test_no_cap_inside_any_first_pass_word(self):   # 고침 1 판정을 정의 파일 전체에: 첫째 훑기 말 하나뿐인 글(빈칸을 지운 꼴도)에는 능력이 없다
+        for word, _, effect in self.d.phrases():
+            if effect[0] != 'cap':
+                for text in sorted({word, word.replace(' ', '')}):
+                    with self.subTest(text=text, effect=effect):
+                        self.assertEqual(self.s.scan(text).caps, [])
 
     def test_first_seen_and_deduplicated(self):   # 판정: 갈래도 이름·종류·능력처럼 처음 나온 차례이고 겹치지 않는다
         self.assertEqual(n('자바와 Kotlin, JAVA'), ['Java', 'Kotlin'])
