@@ -5,24 +5,33 @@
   - names는 (이름, 카테고리)마다 한 칸 {name, kind, category, relation}이다. 이름마다 자기 categories ∩ 줄 카테고리에 칸을 두고,
     언어는 줄의 모든 카테고리에 칸을 둔다(줄 규칙 5: 언어도 이름이다). kinds는 {kind, category}, branches는 {branch, category}다.
     ai_tool 종류는 칸을 두지 않고 aiTool 참으로 대신한다(줄 규칙 7).
+  - 정의에 없는 이름은 그 글 대신 예약 이름 UNKNOWN_NAME의 칸이 된다(줄 글은 남기지 않는다). 팀 기술이면 능력 apply ∩ CODES의
+    카테고리마다 (능력의 종류, 없으면 other; 팀 관계), LLM이 낸 이름이면 LLM 자신의 카테고리마다 (other; all)이다(규칙 칸에 예약
+    칸이 있으면 그 칸이 대신한다). 같은 칸은 한 번만 둔다. 예약 이름은 정의에서 찾지 않고, 칸의 카테고리만 줄 카테고리에 더한다.
+    웹(C4 줄 규칙 2)에서는 byTech·detectable에 없는 이름이라 그 칸의 값이 「모름」이다(example이면 종류 값도 후보다). 그래서 그
+    카테고리는 카테고리 LV 전체(줄 규칙 5)로 점수를 내지 않는다.
   - relation은 팀 관계다(RELATION. 그 밖의 값과 팀 관계가 없는 이름은 none). 같은 이름에 관계가 둘이면 example이 이기고,
     아니면 먼저 들어온 관계를 둔다.
   - 카테고리가 하나라도 있으면 mapped다. 없으면 qsh 신호가 있으면 excluded/qsh, none 신호가 있으면 excluded/none, 둘 다 없으면
     undecided다. mapped가 아니면 categories·names·kinds·branches는 []이고 aiTool은 거짓이다.
-  - 정렬: names는 (이름 casefold, CODES), kinds는 (종류, CODES), branches는 (BRANCHES, CODES) 차례다.
+  - 정렬: names는 (이름 casefold, CODES, 종류, RELATIONS), kinds는 (종류, CODES), branches는 (BRANCHES, CODES) 차례다. names의 뒤
+    두 키는 한 (이름, 카테고리)에 칸이 여럿일 수 있는 예약 이름만 가른다.
 - 차례(Rules.decide):
-  1. 팀 요건(requirements[]): 기술 이름은 정의로 정규화한다. 기술이 있으면 기술이 정하고, 능력의 갈래는 그 기술들에 갈래
-     카테고리가 있을 때만 둔다. 기술이 없으면 능력의 몫(_apply)을 쓴다. 모르는 능력과 '기타'는 쓸 수 있는 팀 자료가 아니다
-     (기술 이름만 쓴다).
+  1. 팀 요건(requirements[]): 기술 이름은 정의로 정규화한다. 정의에 없는 기술은 Decision.unknown으로 세고 예약 칸을 둔다.
+     기술이 있으면 기술이 정하고, 능력의 갈래는 그 기술들에 갈래 카테고리가 있을 때만 둔다. 이때도 능력의 ask when 줄(화면 말)이
+     맞으면 그 줄의 몫을 더하고 묻는다(부록 A 5·20·48번. ask가 아닌 when 줄은 보지 않는다). 기술이 없으면 능력의 몫(_apply)을
+     쓴다. 모르는 능력과 '기타'는 쓸 수 있는 팀 자료가 아니다(기술 이름만 쓴다).
   2. 줄 글 훑기(linescan): 이름·종류·갈래와 뺄 말 신호를 더한다. 자격증 말(conflict)도 none 신호다.
   3. 쓸 수 있는 팀 자료가 없는 줄만 줄 글에서 찾은 능력 말마다 능력의 몫을 쓴다.
 - 능력의 몫: when에서 처음 맞는 줄이 있으면 그 줄의 apply·qsh를, 없으면 능력의 apply·qsh를 쓴다. apply가 비고 qsh도 아니면
   none 신호다. ask인 when 줄의 몫은 대체 답이다(부록 A 5·20·48번: 화면 말 → F).
-- LLM에 보낼 줄(Decision.ask): ① 아무것도 정하지 못한 줄(undecided) ② 화면 말 때문에 B·F를 고르지 못한 능력 ③ 자격증 말과
-  카테고리가 같이 있는 줄. ②·③의 칸은 규칙의 가장 나은 답(대체 답)이라 LLM을 쓸 수 없으면 그것을 쓴다(A9).
+- LLM에 보낼 줄(Decision.ask): ① 아무것도 정하지 못한 줄(undecided) ② 화면 말 때문에 B·F를 고르지 못한 능력(기술이 정한
+  요건도) ③ 자격증 말과 카테고리가 같이 있는 줄. ②·③의 칸은 규칙의 가장 나은 답(대체 답)이라 LLM을 쓸 수 없으면 그것을
+  쓴다(A9). 기술이 정한 ②의 대체 답은 기술의 답에 when 줄의 답을 더한 것이다(화면 말이면 B + F).
 - Decision.unknown은 정의에 없는 팀 기술 이름과 팀 능력 이름의 수다.
-- from_llm은 LLM 결과 하나를 같은 칸으로 바꾼다(source llm). 그 몫에 카테고리가 있으면 규칙이 찾은 이름(확실하다)을 그 관계와
-  함께 앞에 둔다. 그래서 같은 이름은 팀 관계를 지킨다.
+- from_llm은 LLM 결과 하나를 같은 칸으로 바꾼다(source llm). exclude가 qsh·none이고 LLM 자신의 카테고리가 없으면 그 뺌이
+  이긴다. 아니면 그 몫에 카테고리가 있을 때 규칙이 찾은 이름(확실하다)과 예약 칸을 그 관계와 함께 앞에 둔다. 그래서 같은 이름은
+  팀 관계를 지킨다.
 - RULES_VERSION은 규칙이나 LLM 지시문이 바뀌면 올린다. 줄 기록의 mapVersion은 map_version(defs)다.
 - 줄 글은 어디에도 남기지 않는다. 표준 라이브러리만 쓴다.
 """
@@ -30,16 +39,18 @@ import collections
 from dataclasses import dataclass, field
 
 import linescan
-from defs import BRANCHES, CODES
+from defs import BRANCHES, CODES, RELATIONS
 
 RULES_VERSION = '2026-11-28.1'
 RELATION = {'예시': 'example', '택1': 'choose', '모두': 'all', '능력만': 'none'}
 OTHER_CAP = '기타'
+UNKNOWN_NAME = '정의에 없는 이름'      # 정의에 없는 이름의 칸에 쓰는 예약 이름(정의의 이름·별칭이 아니다)
 
 Decision = collections.namedtuple('Decision', 'fields ask unknown')
 
 _CODE_ORDER = {c: i for i, c in enumerate(CODES)}
 _BRANCH_ORDER = {b: i for i, b in enumerate(BRANCHES)}
+_RELATION_ORDER = {r: i for i, r in enumerate(RELATIONS)}
 
 
 def map_version(defs) -> str:
@@ -49,7 +60,8 @@ def map_version(defs) -> str:
 
 @dataclass
 class Parts:
-    """줄 하나의 몫. names는 이름 → 관계, kinds·branches는 (종류, 카테고리)·(갈래, 카테고리) 짝이다."""
+    """줄 하나의 몫. names는 이름 → 관계, kinds·branches는 (종류, 카테고리)·(갈래, 카테고리) 짝, reserved는 예약 이름
+    (UNKNOWN_NAME) 칸의 (종류, 카테고리, 관계)다."""
     categories: set = field(default_factory=set)
     names: dict = field(default_factory=dict)
     kinds: set = field(default_factory=set)
@@ -57,6 +69,7 @@ class Parts:
     ai: bool = False
     qsh: bool = False
     none: bool = False
+    reserved: set = field(default_factory=set)
 
     def add_names(self, names, relation):
         """이름(정규 이름)을 더한다. 이미 있는 이름은 relation이 example일 때만 바꾼다."""
@@ -74,6 +87,7 @@ class Parts:
         self.ai |= other.ai
         self.qsh |= other.qsh
         self.none |= other.none
+        self.reserved |= other.reserved
 
     def merge(self, other) -> 'Parts':
         """self와 other의 새 합집합. 둘 다 그대로 둔다."""
@@ -94,8 +108,14 @@ def kind_pairs(defs, kinds) -> set:
     return out
 
 
+def _reserved(cap, relation) -> set:
+    """정의에 없는 팀 기술의 예약 칸: 능력 apply ∩ CODES의 카테고리마다 (능력의 종류, 없으면 other; 카테고리; 팀 관계)."""
+    return {(cap['kind'] or 'other', c, relation) for c in cap['apply'] if c in CODES}
+
+
 def finish(parts, defs, source) -> dict:
-    """몫을 줄 칸(status reason categories names kinds branches aiTool source)으로 만든다. 판단은 머리 설명을 본다."""
+    """몫을 줄 칸(status reason categories names kinds branches aiTool source)으로 만든다. 판단은 머리 설명을 본다.
+    예약 이름(parts.reserved)은 정의에서 찾지 않고, 그 칸의 카테고리만 줄 카테고리에 더한다."""
     techs = defs.techs
     ai = (parts.ai or any(techs[n]['kind'] == 'ai_tool' for n in parts.names)
           or any(k == 'ai_tool' for k, _ in parts.kinds))
@@ -106,7 +126,8 @@ def finish(parts, defs, source) -> dict:
                 qsh = True
             else:
                 none = True
-    cats = set(parts.categories) | {c for _, c in parts.kinds} | {c for _, c in parts.branches}
+    cats = (set(parts.categories) | {c for _, c in parts.kinds} | {c for _, c in parts.branches}
+            | {c for _, c, _ in parts.reserved})
     for n in parts.names:
         cats.update(techs[n]['categories'])
     if ai:
@@ -123,10 +144,13 @@ def finish(parts, defs, source) -> dict:
     names = [{'name': n, 'kind': techs[n]['kind'], 'category': c, 'relation': relation}
              for n, relation in parts.names.items()
              for c in (cats if techs[n]['kind'] == 'language' else cats.intersection(techs[n]['categories']))]
+    names += [{'name': UNKNOWN_NAME, 'kind': k, 'category': c, 'relation': relation}   # 칸의 카테고리는 위에서 cats에 넣었다
+              for k, c, relation in parts.reserved]
     fields.update(
         status='mapped',
         categories=sorted(cats, key=_CODE_ORDER.__getitem__),
-        names=sorted(names, key=lambda x: (x['name'].casefold(), _CODE_ORDER[x['category']])),
+        names=sorted(names, key=lambda x: (x['name'].casefold(), _CODE_ORDER[x['category']], x['kind'],
+                                           _RELATION_ORDER[x['relation']])),
         kinds=sorted(({'kind': k, 'category': c} for k, c in parts.kinds if k != 'ai_tool'),
                      key=lambda x: (x['kind'], _CODE_ORDER[x['category']])),
         branches=sorted(({'branch': b, 'category': c} for b, c in parts.branches),
@@ -157,6 +181,8 @@ class Rules:
                 else:
                     unresolved += 1
             unknown += unresolved + (cap is None)
+            if unresolved and cap is not None:                # 정의에 없는 팀 기술: 능력의 종류·apply로 예약 칸
+                p.reserved |= _reserved(cap, relation)
             if cap is None or cap['name'] == OTHER_CAP:      # 쓸 수 있는 팀 자료가 아니다: 기술 이름만 쓴다
                 p.add_names(names, relation)
                 continue
@@ -168,6 +194,10 @@ class Rules:
                     row = self.defs.branch_default(cap['branch'])
                     if row['category'] in self.defs.categories_of(names):
                         p.branches.add((row['name'], row['category']))
+                when = self._row(cap, text, ask_only=True)    # 화면 말: 기술이 정해도 묻고, 대체 답에 그 줄의 몫을 더한다
+                if when:                                      # 종류 칸은 없다(기술이 정한 요건이라 kinds=False)
+                    fallback.merge_in(self._share(cap, when['apply'], when['qsh'], kinds=False))
+                    ask = True
                 continue
             hit, hit_ask = self._apply(cap, text, kinds=not unresolved)
             (fallback if hit_ask else p).merge_in(hit)
@@ -190,9 +220,14 @@ class Rules:
     def _apply(self, cap, text, kinds):
         """능력 하나의 (몫, ask). when에서 처음 맞는 줄이 있으면 그 줄의 apply·qsh를, 없으면 능력의 apply·qsh를 쓴다. ask는 맞은
         줄이 ask일 때 참이고, 그때 몫은 대체 답이다."""
-        row = next((w for w in cap['when'] if self.scanner.any_of(w['words'], text)), None)
+        row = self._row(cap, text)
         src = row or cap
         return self._share(cap, src['apply'], src['qsh'], kinds), bool(row and row['ask'])
+
+    def _row(self, cap, text, ask_only=False):
+        """cap['when']에서 줄 글에 처음 맞는 줄. ask_only면 ask 줄만 본다. 없으면 None."""
+        return next((w for w in cap['when'] if (w['ask'] or not ask_only) and self.scanner.any_of(w['words'], text)),
+                    None)
 
     def _share(self, cap, apply, qsh, kinds):
         """몫 만들기: categories = apply. kinds가 참이고 능력에 종류가 있으면 그 종류의 categories ∩ apply마다 종류 짝, 능력에 갈래가
@@ -206,31 +241,43 @@ class Rules:
 
 
 def from_llm(result, defs, rule_fields=None) -> tuple[dict, int]:
-    """LLM 결과 하나(A7 스키마의 결과 항목)를 줄 칸으로 바꾼다. (칸, 정의에 없는 이름 수)를 돌려준다.
+    """LLM 결과 하나(A7 스키마의 결과 항목)를 줄 칸으로 바꾼다. (칸, 정의에 없는 이름 수)를 돌려준다. 이름 수는 뺀 줄에서도
+    센다.
 
-    categories는 CODES 안의 것, names는 정의의 정규 이름(없으면 센다), kinds는 카테고리가 있는 종류, branches는 정의에 있는 짝만
-    쓴다. exclude가 qsh·none이면 그 신호이고, no인데 쓸 것이 아무것도 없으면 none 신호다. 그 몫에 카테고리가 있으면
-    rule_fields(규칙이 낸 칸)의 이름을 그 관계와 함께 앞에 둔다."""
-    share, unknown = Parts(), 0
-    share.categories = {c for c in result['categories'] if c in CODES}
+    차례(앞의 것이 이긴다):
+    1. exclude가 qsh·none이고 LLM 자신의 categories ∩ CODES가 비면 그 이유로 뺀다(설계 5.2: LLM이 '없음'이라 한 줄은
+       excluded/none). names·kinds·branches·aiTool과 rule_fields의 이름이 있어도 칸은 모두 비고 aiTool은 거짓이다.
+    2. 아니면 몫을 만든다. categories는 CODES 안의 것, names는 정의의 정규 이름, kinds는 카테고리가 있는 종류, branches는 정의에
+       있는 짝만 쓴다. LLM이 카테고리를 냈으면 exclude가 qsh·none이어도 그 카테고리로 낸다. exclude가 no인데 쓸 것이 아무것도
+       없으면 none 신호다.
+    3. 정의에 없는 이름은 LLM 자신의 카테고리마다 예약 칸(other; all)이 된다. 다만 rule_fields에 예약 칸이 있으면 그 칸(팀
+       능력의 종류·apply·팀 관계)이 대신하고 새 칸을 두지 않는다.
+    4. 그 몫에 카테고리가 있으면 rule_fields(규칙이 낸 칸)의 이름과 예약 칸을 그 관계와 함께 앞에 둔다."""
+    cats = {c for c in result['categories'] if c in CODES}
+    share, unknown = Parts(categories=cats), 0
     for name in result['names']:
         n = defs.canonical(name)
         if n:
             share.add_names((n,), 'none')
         else:
             unknown += 1
+    exclude = result['exclude']
+    if exclude in ('qsh', 'none') and not cats:                  # 1. LLM의 뺌이 이긴다
+        return finish(Parts(qsh=exclude == 'qsh', none=exclude == 'none'), defs, 'llm'), unknown
     share.kinds = kind_pairs(defs, result['kinds'])
     share.branches = {(b['branch'], b['category']) for b in result['branches']
                       if defs.branch_row(b['branch'], b['category'])}
     share.ai = bool(result['aiTool'])
-    share.qsh = result['exclude'] == 'qsh'
-    share.none = result['exclude'] == 'none' or (
-        result['exclude'] == 'no'
-        and not (share.categories or share.names or share.kinds or share.branches or share.ai))
-    fields = finish(share, defs, 'llm')
-    if rule_fields and fields['categories']:
-        rule = Parts()
-        for cell in rule_fields['names']:
+    share.none = exclude == 'no' and not (share.categories or share.names or share.kinds or share.branches or share.ai)
+    rule = Parts()
+    for cell in (rule_fields or {}).get('names', ()):
+        if cell['name'] == UNKNOWN_NAME:
+            rule.reserved.add((cell['kind'], cell['category'], cell['relation']))
+        else:
             rule.add_names((cell['name'],), cell['relation'])
+    if unknown and not rule.reserved:                            # 3. 규칙 칸이 팀 능력을 주지 않으면 other·all
+        share.reserved = {('other', c, 'all') for c in cats}
+    fields = finish(share, defs, 'llm')
+    if rule_fields and fields['categories']:                     # 4. 규칙이 찾은 이름은 확실하다
         fields = finish(rule.merge(share), defs, 'llm')
     return fields, unknown

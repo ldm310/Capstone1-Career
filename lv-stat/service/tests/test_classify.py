@@ -15,6 +15,7 @@ sys.path.insert(0, SERVICE)
 
 import classify  # noqa: E402
 import defs  # noqa: E402
+import lines  # noqa: E402
 from classify import Decision  # noqa: E402
 
 
@@ -117,9 +118,11 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual((f['categories'], f['aiTool'], f['kinds'], [x['name'] for x in f['names']]),
                          (['A'], True, [], ['Cursor', 'GitHub Copilot']))
 
-    def test_unknown_team_tech(self):
+    def test_unknown_team_tech(self):   # 판정 F1(2차 고침): 정의에 없는 팀 기술은 줄 글 없이 예약 이름 칸을 둔다(웹이 '모름'을 낸다)
         d = self.r.decide('XyzFramework 경험', [req('백엔드 프레임워크', '모두', [(None, 'XyzFramework')])])
         self.assertEqual((d.fields['categories'], d.fields['kinds'], d.unknown), (['B'], [], 1))
+        self.assertEqual(d.fields['names'], [nm('정의에 없는 이름', 'backend_framework', 'B', 'all')])
+        self.assertEqual(classify.UNKNOWN_NAME, '정의에 없는 이름')
 
     def test_undetectable_name_kept(self):   # Review Focus 2: 잴 수 없는 이름도 줄 기록에 남아 웹이 '모름'을 낸다
         f = self.r.decide('Flask 기반 API 개발', [req('백엔드 프레임워크', '모두', [('Flask', 'Flask')])]).fields
@@ -134,13 +137,13 @@ class ClassifyTest(unittest.TestCase):
         f = self.r.decide(line, [req('관계형 DB', '택1', [('MySQL', 'MySQL')]), req('데이터베이스', '모두', [('MySQL', 'MySQL')])]).fields
         self.assertEqual(f['names'], [nm('MySQL', 'rdbms', 'D', 'choose')])    # 예시가 없으면 먼저 들어온 관계
 
-    def test_from_llm(self):
+    def test_from_llm(self):   # 판정 F1(2차 고침): 'Unknown X'는 LLM 자신의 카테고리(B)에 other·all 예약 칸이다
         res = {'categories': ['B'], 'names': ['spring boot', 'Unknown X'], 'kinds': ['rdbms'],
                'branches': [{'branch': 'external', 'category': 'F'}], 'aiTool': False, 'exclude': 'no'}
         f, unk = classify.from_llm(res, self.d)
         self.assertEqual((f['categories'], f['names'], f['kinds'], f['branches'], f['source'], unk),
-            (['B', 'D', 'F'], [nm('Spring Boot', 'backend_framework', 'B', 'none')], [{'kind': 'rdbms', 'category': 'D'}],
-             [{'branch': 'external', 'category': 'F'}], 'llm', 1))
+            (['B', 'D', 'F'], [nm('Spring Boot', 'backend_framework', 'B', 'none'), nm('정의에 없는 이름', 'other', 'B', 'all')],
+             [{'kind': 'rdbms', 'category': 'D'}], [{'branch': 'external', 'category': 'F'}], 'llm', 1))
         empty = {'categories': [], 'names': [], 'kinds': [], 'branches': [], 'aiTool': False}
         self.assertEqual(classify.from_llm({**empty, 'exclude': 'qsh'}, self.d)[0]['reason'], 'qsh')
         self.assertEqual(classify.from_llm({**empty, 'exclude': 'no'}, self.d)[0]['reason'], 'none')
@@ -202,15 +205,17 @@ class ClassifyTest(unittest.TestCase):
                          [{'branch': 'realtime', 'category': 'B'}, {'branch': 'batch', 'category': 'B'}])
 
     def test_parts_merge(self):   # merge는 새 합집합(둘 다 그대로), merge_in은 제자리. 겹친 이름은 example, 아니면 먼저 것
-        a = classify.Parts(categories={'B'}, names={'MySQL': 'all', 'Redis': 'choose'}, kinds={('rdbms', 'D')})
+        a = classify.Parts(categories={'B'}, names={'MySQL': 'all', 'Redis': 'choose'}, kinds={('rdbms', 'D')},
+                           reserved={('other', 'B', 'all')})
         b = classify.Parts(categories={'F'}, names={'MySQL': 'example', 'Redis': 'all'}, branches={('external', 'F')},
-                           ai=True, none=True)
+                           ai=True, none=True, reserved={('rdbms', 'D', 'example')})
         c = a.merge(b)
-        self.assertEqual((c.categories, c.names, c.kinds, c.branches, c.ai, c.qsh, c.none),
+        self.assertEqual((c.categories, c.names, c.kinds, c.branches, c.ai, c.qsh, c.none, c.reserved),
                          ({'B', 'F'}, {'MySQL': 'example', 'Redis': 'choose'}, {('rdbms', 'D')}, {('external', 'F')},
-                          True, False, True))
-        self.assertEqual((a.categories, a.names, a.branches, b.categories, b.names),
-                         ({'B'}, {'MySQL': 'all', 'Redis': 'choose'}, set(), {'F'}, {'MySQL': 'example', 'Redis': 'all'}))
+                          True, False, True, {('other', 'B', 'all'), ('rdbms', 'D', 'example')}))
+        self.assertEqual((a.categories, a.names, a.branches, a.reserved, b.categories, b.names, b.reserved),
+                         ({'B'}, {'MySQL': 'all', 'Redis': 'choose'}, set(), {('other', 'B', 'all')}, {'F'},
+                          {'MySQL': 'example', 'Redis': 'all'}, {('rdbms', 'D', 'example')}))
         a.merge_in(b)
         self.assertEqual(a, c)
 
@@ -237,12 +242,82 @@ class ClassifyTest(unittest.TestCase):
         f = self.r.decide('VS Code 확장 활용 경험', [req('AI 코딩 도구', '모두', [('VS Code', 'VS Code')])]).fields
         self.assertEqual((f['status'], f['categories'], f['aiTool'], f['names']), ('mapped', ['A'], True, []))
 
+    # ---- 2차 고침 판정 F1: 정의에 없는 팀 기술 → 예약 이름 칸(줄 글 없음) ----
+
+    def test_unknown_team_tech_example_keeps_kind(self):   # '예시' 줄: 종류 칸은 여전히 없고(kinds=not unresolved) 예약 칸이 능력의 종류를 지닌다
+        f = self.r.decide('XyzDB 등 사용 경험', [req('관계형 DB', '예시', [(None, 'XyzDB')])]).fields
+        self.assertEqual((f['categories'], f['names'], f['kinds']), (['D'], [nm('정의에 없는 이름', 'rdbms', 'D', 'example')], []))
+
+    def test_unknown_team_tech_cells(self):   # 능력 apply의 카테고리마다 한 칸, 종류가 없는 능력은 other, 같은 칸은 한 번, 관계가 다르면 따로
+        u = '정의에 없는 이름'
+        d = self.r.decide('XyzA·XyzB·XyzC 경험', [req('백엔드 프레임워크', '모두', [(None, 'XyzA'), (None, 'XyzB')]),
+                                               req('백엔드 프레임워크', '모두', [(None, 'XyzC')]),
+                                               req('백엔드 프레임워크', '예시', [(None, 'XyzD')])])
+        self.assertEqual((d.fields['names'], d.unknown),
+                         ([nm(u, 'backend_framework', 'B', 'example'), nm(u, 'backend_framework', 'B', 'all')], 4))
+        f = self.r.decide('XyzMQ 기반 메시지 처리', [req('메시지 브로커', '모두', [(None, 'XyzMQ')])]).fields
+        self.assertEqual((f['categories'], f['names']), (['B', 'E'], [nm(u, 'mq', 'B', 'all'), nm(u, 'mq', 'E', 'all')]))
+        f = self.r.decide('XyzAPI 설계 경험', [req('API 설계', '택1', [(None, 'XyzAPI')])]).fields
+        self.assertEqual((f['categories'], f['names']), (['B'], [nm(u, 'other', 'B', 'choose')]))
+        f = self.r.decide('XyzPay 결제 연동 경험', [req('외부 플랫폼 연동', '모두', [(None, 'XyzPay')])]).fields
+        self.assertEqual((f['categories'], f['names']), (['B'], [nm(u, 'other', 'B', 'all')]))   # 능력의 categories(B·F)가 아니라 apply(B)
+        d = self.r.decide('XyzA·XyzB 경험', [req('API 설계', '모두', [(None, 'XyzB')]), req('백엔드 프레임워크', '모두', [(None, 'XyzA')])])
+        self.assertEqual(d.fields['names'], [nm(u, 'backend_framework', 'B', 'all'), nm(u, 'other', 'B', 'all')])   # 같은 (이름, 카테고리)는 종류 차례
+        d = self.r.decide('Spring 또는 XyzFramework 경험',
+                          [req('백엔드 프레임워크', '택1', [('Spring', 'Spring'), (None, 'XyzFramework')])])
+        self.assertEqual((d.fields['names'], d.unknown),
+                         ([nm('Spring', 'backend_framework', 'B', 'choose'), nm(u, 'backend_framework', 'B', 'choose')], 1))
+
+    def test_unknown_team_tech_needs_capability_codes(self):   # 모르는 능력·'기타'·apply가 빈 능력(categories가 있어도)에는 예약 칸이 없다(셈만 한다)
+        for cap, want in (('기타', (True, 'undecided', None, 1)), ('없는 능력', (True, 'undecided', None, 2)),
+                          ('MSA', (False, 'excluded', 'none', 1)), ('서버리스·호스팅', (False, 'excluded', 'none', 1))):
+            with self.subTest(cap=cap):
+                d = self.r.decide('XyzTool 사용 경험', [req(cap, '모두', [(None, 'XyzTool')])])
+                self.assertEqual((d.ask, d.fields['status'], d.fields['reason'], d.unknown), want)
+                self.assertEqual(d.fields['names'], [])
+
+    def test_unknown_team_tech_on_screen_line(self):   # 화면 말 줄: 예약 칸(능력 apply B)에 when 줄의 대체 답 F를 더해 묻는다
+        d = self.r.decide('XyzAPI 연동 화면 개발', [req('API 설계', '모두', [(None, 'XyzAPI')])])
+        self.assertEqual((d.ask, d.fields['categories'], d.fields['names']),
+                         (True, ['B', 'F'], [nm('정의에 없는 이름', 'other', 'B', 'all')]))
+
+    def test_unknown_team_tech_with_general_security_words(self):   # 예약 칸은 능력의 apply(B)다. 기술이 정한 요건(Spring Security + 시큐어 코딩 → B)처럼 보안 일반 when 줄이 빼지 않는다
+        d = self.r.decide('XyzSecure 기반 정보보안 운영', [req('보안·인증', '모두', [(None, 'XyzSecure')])])
+        self.assertEqual((d.ask, d.fields['status'], d.fields['categories'], d.fields['names']),
+                         (False, 'mapped', ['B'], [nm('정의에 없는 이름', 'other', 'B', 'all')]))
+
+    def test_reserved_cell_passes_line_record_check(self):   # 예약 칸은 C2 줄 기록 검사(lines.record_problems)를 그대로 지난다
+        fields = self.r.decide('XyzDB 등 사용 경험', [req('관계형 DB', '예시', [(None, 'XyzDB')])]).fields
+        rec = lines.make_record(lines.line_key('지어낸 줄 하나'), fields, classify.map_version(self.d), '2026-11-29T00:00:00Z')
+        self.assertEqual(lines.record_problems(rec), [])
+
+    # ---- 2차 고침 판정 F3: 기술이 정한 요건도 능력의 ask when 줄(화면 말)을 본다(부록 A 5·20·48번) ----
+
+    def test_named_screen_line_asks_with_fallback(self):   # 대체 답 = 기술의 답 + when 줄의 답(F, 48번은 external/F도)
+        d = self.r.decide('프론트엔드 화면에서 REST API 연동 경험', [req('API 설계', '모두', [('REST API', 'REST API')])])
+        self.assertEqual((d.ask, d.fields['status'], d.fields['categories'], d.fields['names'], d.fields['source']),
+                         (True, 'mapped', ['B', 'F'], [nm('REST API', 'api', 'B', 'all')], 'team'))
+        d = self.r.decide('앱 화면에서 토스페이먼츠 결제 연동 경험', [req('외부 플랫폼 연동', '모두', [('Toss Payments', '토스페이먼츠')])])
+        self.assertEqual((d.ask, d.fields['categories'], d.fields['names'], d.fields['branches']),
+                         (True, ['B', 'F'], [nm('Toss Payments', 'external_api', 'B', 'all')],
+                          [{'branch': 'external', 'category': 'B'}, {'branch': 'external', 'category': 'F'}]))
+        d = self.r.decide('Tableau 대시보드 화면 개발', [req('BI·시각화', '모두', [('Tableau', 'Tableau')])])
+        self.assertEqual((d.ask, d.fields['status'], d.fields['categories'], d.fields['names']), (True, 'mapped', ['F'], []))
+
+    def test_named_line_without_ask_row_not_asked(self):   # 화면 말이 없으면 기술이 정한다. ask가 아닌 when 줄(보안 일반)은 기술 요건에서 보지 않는다
+        d = self.r.decide('REST API 설계 경험', [req('API 설계', '모두', [('REST API', 'REST API')])])
+        self.assertEqual((d.ask, d.fields['categories']), (False, ['B']))
+        d = self.r.decide('Spring Security 기반 시큐어 코딩 경험', [req('보안·인증', '모두', [('Spring Security', 'Spring Security')])])
+        self.assertEqual((d.ask, d.fields['status'], d.fields['categories']), (False, 'mapped', ['B']))
+
     def test_from_llm_adds_rule_names_only_when_mapped(self):   # 규칙이 찾은 이름은 확실하다: LLM 몫에 카테고리가 있을 때만 더한다
         rule = self.r.decide('AWS 자격증 보유자 우대', []).fields                 # 규칙의 대체 답: AWS(O)
         f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['B'], 'exclude': 'no'}, self.d, rule)
         self.assertEqual((f['categories'], f['names'], f['source']), (['O', 'B'], [nm('AWS', 'cloud', 'O', 'none')], 'llm'))
         f, _ = classify.from_llm({**EMPTY_LLM, 'exclude': 'none'}, self.d, rule)
         self.assertEqual((f['status'], f['reason'], f['names']), ('excluded', 'none', []))
+        f, _ = classify.from_llm({**EMPTY_LLM, 'names': ['Unknown X'], 'exclude': 'no'}, self.d, rule)
+        self.assertEqual((f['status'], f['reason'], f['names']), ('excluded', 'none', []))   # 'no'여도 LLM 몫이 비면 더하지 않는다
         rule = self.r.decide('MySQL 등 관계형 DB 경험', [req('관계형 DB', '택1', [('MySQL', 'MySQL')])]).fields
         f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['D'], 'names': ['MySQL'], 'exclude': 'no'}, self.d, rule)
         self.assertEqual(f['names'], [nm('MySQL', 'rdbms', 'D', 'choose')])    # 팀 관계가 LLM의 none보다 앞선다
@@ -258,6 +333,32 @@ class ClassifyTest(unittest.TestCase):
                'exclude': 'no'}
         f, unk = classify.from_llm(res, self.d)
         self.assertEqual((f['status'], f['reason'], unk), ('excluded', 'none', 0))      # 남는 것이 없으니 none 신호
+
+    def test_from_llm_exclusion_wins_without_categories(self):   # 판정 F2(설계 5.2): exclude가 qsh·none이고 LLM 자신의 카테고리 ∩ CODES가 비면 뺀다
+        rule = self.r.decide('AWS 자격증 보유자 우대', []).fields                 # 규칙의 대체 답: AWS(O)
+        for extra, reason in (({'names': ['AWS']}, 'none'), ({'kinds': ['rdbms']}, 'none'), ({'aiTool': True}, 'qsh'),
+                              ({'branches': [{'branch': 'llm', 'category': 'A'}]}, 'qsh'),
+                              ({'categories': ['Q'], 'names': ['AWS']}, 'qsh')):
+            with self.subTest(extra=extra):
+                f, _ = classify.from_llm({**EMPTY_LLM, **extra, 'exclude': reason}, self.d, rule)
+                self.assertEqual((f['status'], f['reason'], f['categories'], f['names'], f['kinds'], f['branches'],
+                                  f['aiTool'], f['source']), ('excluded', reason, [], [], [], [], False, 'llm'))
+        f, unk = classify.from_llm({**EMPTY_LLM, 'names': ['Unknown X'], 'exclude': 'none'}, self.d)
+        self.assertEqual((f['status'], f['reason'], f['names'], unk), ('excluded', 'none', [], 1))   # 빼도 정의에 없는 이름은 센다
+        f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['B'], 'exclude': 'none'}, self.d, rule)
+        self.assertEqual((f['status'], f['categories']), ('mapped', ['O', 'B']))   # LLM이 카테고리를 냈으면 뺌보다 카테고리가 앞선다
+
+    def test_from_llm_unknown_name_cell(self):   # 판정 F1: LLM이 낸 정의에 없는 이름은 LLM 자신의 카테고리마다 other·all 칸. 규칙 칸이 능력을 주면 그 칸이다
+        u = '정의에 없는 이름'
+        f, unk = classify.from_llm({**EMPTY_LLM, 'categories': ['B', 'F'], 'names': ['Unknown X', 'Unknown Y', 'React'],
+                                    'exclude': 'no'}, self.d)
+        self.assertEqual((f['categories'], f['names'], unk),
+                         (['B', 'F'], [nm('React', 'frontend_framework', 'F', 'none'), nm(u, 'other', 'B', 'all'),
+                                       nm(u, 'other', 'F', 'all')], 2))
+        rule = self.r.decide('XyzDB 자격증 보유자 우대', [req('관계형 DB', '예시', [(None, 'XyzDB')])])
+        self.assertEqual((rule.ask, rule.fields['names']), (True, [nm(u, 'rdbms', 'D', 'example')]))   # 자격증 말 + 카테고리 → 묻는 줄
+        f, unk = classify.from_llm({**EMPTY_LLM, 'categories': ['D'], 'names': ['XyzDB'], 'exclude': 'no'}, self.d, rule.fields)
+        self.assertEqual((f['categories'], f['names'], f['source'], unk), (['D'], [nm(u, 'rdbms', 'D', 'example')], 'llm', 1))
 
     def test_map_version_order(self):   # 정의 판이 앞, 규칙 판이 뒤(지금은 두 판 글이 같아 test_map_version은 차례를 못 가린다)
         self.assertEqual(classify.map_version(types.SimpleNamespace(dict_version='2026-11-28.99')), '2026-11-28.99/2026-11-28.1')
