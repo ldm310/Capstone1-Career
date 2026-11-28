@@ -170,12 +170,15 @@ class DeployWorkerTest(unittest.TestCase):
         """HOME 아래에서 그 값을 담은 파일(링크 제외)"""
         return [p for p in self.home.rglob('*') if p.is_file() and not p.is_symlink() and secret.encode() in p.read_bytes()]
 
-    def run_script(self, commit, src=None, token=None, **extra):
+    def run_script(self, commit, src=None, token=None, shell_env=None, **extra):
+        """shell_env: 부르는 쪽이 export 한 것처럼 자식 환경에 더할 이름·값. 스크립트의 셸 변수와 같은 이름(token 등)을
+        주려고 따로 둔다(token= 은 이미 LV_GITHUB_TOKEN 값을 주는 인자 이름이다)."""
         env = {k: v for k, v in os.environ.items() if k not in ('LV_GITHUB_TOKEN', 'TARGET', 'DEPLOY_ENV', 'CAREER_ENV')}
         env.update(HOME=str(self.home), PATH=f'{self.bin}:{PATH0}', STUB_DIR=str(self.stub),
                    GITHUB_REF_NAME='develop', LV_UNIT_DIR=str(self.units), LV_CHECK_ROUNDS='2')
         if token is not None:
             env['LV_GITHUB_TOKEN'] = token
+        env.update(shell_env or {})
         env.update(extra)
         r = subprocess.run([BASH, str(SCRIPT), commit, str(src or self.src)], env=env,
                            capture_output=True, text=True, timeout=120)
@@ -271,6 +274,20 @@ class DeployWorkerTest(unittest.TestCase):
         self.assertNotIn('bad value', r.stdout + r.stderr)
         self.assertFalse(self.envfile.exists())
         self.assertEqual(self.log(), '')
+
+    def test_secret_shell_variable_is_not_exported_even_if_the_caller_exported_one_by_that_name(self):
+        r = self.run_script(sha(1), token=TOKEN, shell_env={'token': 'inherited-not-a-secret'})
+        self.assertEqual(r.returncode, 0, r.stderr)                     # 자식 환경 검사는 run_script 가 한다
+        self.assertEqual(self.envfile.read_text(), f'LV_GITHUB_TOKEN={TOKEN}\n')   # D6이 env_text(…)로 바꾼다
+
+    # --- 데이터 폴더 --------------------------------------------------------------
+    def test_data_folder_is_owner_only(self):
+        lvdata = self.home / 'career-data-staging' / 'lv-stat'
+        self.assertEqual(self.run_script(sha(1)).returncode, 0)
+        self.assertEqual(stat.S_IMODE(lvdata.stat().st_mode), 0o700)
+        lvdata.chmod(0o755)                                             # 1판 배포가 러너의 umask 로 만든 폴더
+        self.assertEqual(self.run_script(sha(2)).returncode, 0)
+        self.assertEqual(stat.S_IMODE(lvdata.stat().st_mode), 0o700)
 
     # --- 서비스 파일·멱등 ----------------------------------------------------------
     def test_unit_file_contents(self):
@@ -428,6 +445,55 @@ class DeployWorkerTest(unittest.TestCase):
         self.assertEqual(self.current(), sha(6))
         self.assertEqual(self.releases(), [sha(n) for n in range(1, 7)])
         self.assertTrue((self.base / 'current' / 'service' / 'worker.py').is_file())   # 도는 판의 코드가 남아 있음
+
+    def test_failed_release_does_not_take_a_slot(self):
+        t0 = time.time() - 10_000
+        for n in range(1, 6):
+            self.assertEqual(self.run_script(sha(n)).returncode, 0)
+            os.utime(self.base / 'releases' / sha(n) / '.ready', (t0 + n, t0 + n))
+        self.set_active(False)
+        self.assertEqual(self.run_script(sha(6)).returncode, 1)
+        self.assertFalse((self.base / 'releases' / sha(6) / '.ready').exists())
+        self.set_active(True)
+        self.assertEqual(self.run_script(sha(7)).returncode, 0)
+        self.assertEqual(self.releases(), [sha(n) for n in (2, 3, 4, 5, 7)])
+        self.assertEqual(self.current(), sha(7))
+
+    def test_self_check_failure_does_not_take_a_slot_and_the_commit_is_copied_again(self):
+        self.assertEqual(self.run_script(sha(1)).returncode, 0)
+        bad = self.make_source(Path(self.temp.name).resolve() / 'bad', fail=True)
+        self.assertEqual(self.run_script(sha(2), src=bad).returncode, 1)
+        self.assertFalse((self.base / 'releases' / sha(2) / '.ready').exists())
+        self.assertEqual(self.run_script(sha(2)).returncode, 0)           # 같은 커밋을 다시: 새로 복사한다
+        self.assertFalse((self.base / 'releases' / sha(2) / 'service' / 'FAIL_SELF_CHECK').exists())
+        self.assertEqual(self.current(), sha(2))
+        self.assertEqual(self.releases(), [sha(1), sha(2)])
+
+    def test_self_check_failure_on_the_running_release_keeps_its_marker(self):
+        """같은 커밋을 다시 배포했다가 자체 점검이 실패해도 도는 판의 표시는 지우지 않는다(지우면 다음 배포가 도는 판을 지우고 새로 복사)."""
+        self.assertEqual(self.run_script(sha(1)).returncode, 0)
+        release = self.base / 'releases' / sha(1)
+        release_inode = release.stat().st_ino
+        (release / 'service' / 'FAIL_SELF_CHECK').write_text('1')       # 도는 판의 자체 점검이 실패함(데이터 폴더를 못 쓰는 등)
+        self.assertEqual(self.run_script(sha(1)).returncode, 1)
+        self.assertTrue((release / '.ready').exists())
+        (release / 'service' / 'FAIL_SELF_CHECK').unlink()
+        self.assertEqual(self.run_script(sha(1)).returncode, 0)
+        self.assertEqual(release.stat().st_ino, release_inode)           # 도는 판의 폴더를 지우고 새로 만들지 않음
+        self.assertEqual(self.current(), sha(1))
+
+    def test_rollback_of_the_same_commit_keeps_its_marker(self):
+        """같은 커밋을 다시 배포했다가 되돌려도, 그 판은 되돌린 뒤에도 도는 판(바로 전 판)이라 표시를 지우지 않는다."""
+        self.assertEqual(self.run_script(sha(1)).returncode, 0)
+        release = self.base / 'releases' / sha(1)
+        release_inode = release.stat().st_ino
+        self.set_active(False)
+        self.assertEqual(self.run_script(sha(1)).returncode, 1)
+        self.assertTrue((release / '.ready').exists())
+        self.set_active(True)
+        self.assertEqual(self.run_script(sha(1)).returncode, 0)
+        self.assertEqual(release.stat().st_ino, release_inode)           # 도는 판의 폴더를 지우고 새로 만들지 않음
+        self.assertEqual(self.current(), sha(1))
 
 
 if __name__ == '__main__':

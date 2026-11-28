@@ -24,6 +24,7 @@ src=${2:?lv-stat/service 폴더}
 [ -f "$src/worker.py" ] || { echo "$src 에 worker.py 가 없습니다 — 서비스는 그대로" >&2; exit 2; }
 
 # 토큰은 셸 변수로만 들고, 자식 프로세스(cp·git·sudo·python)에는 넘기지 않는다
+unset token   # 부르는 쪽이 같은 이름을 export 했어도 값이 자식 환경에 가지 않게(대입은 export 표시를 그대로 두므로 먼저 지움)
 token=${LV_GITHUB_TOKEN:-}
 unset LV_GITHUB_TOKEN
 token=${token#"${token%%[![:space:]]*}"}   # 앞뒤 공백·줄바꿈만 걷어 냄(붙여 넣기 실수)
@@ -64,8 +65,10 @@ swap_current() {   # current 를 한 번에 바꿈(rename 은 링크 자체를 �
 }
 with_timeout() { if command -v timeout >/dev/null; then timeout "$@"; else shift; "$@"; fi; }
 
-# 1) 새 판(이미 있으면 그대로) — 임시 폴더에 복사한 뒤 이름만 바꿔, 반쯤 복사된 판을 쓰지 않는다
+# 1) 새 판(표시 .ready 가 있으면 그대로) — 임시 폴더에 복사한 뒤 이름만 바꿔, 반쯤 복사된 판을 쓰지 않는다
+#   .ready = 다 복사했고 배포에 실패하지 않은 판. 실패한 판은 표시를 지우므로 같은 커밋을 다시 배포하면 새로 복사한다
 mkdir -p "$base/releases" "$lvdata"
+chmod 700 "$lvdata"   # 데이터 폴더는 소유자만: 배포마다 맞춘다(1판 배포는 러너의 umask 로 만들어 0755 일 수 있음)
 if [ ! -f "$rel/.ready" ]; then
   tmp_rel=$(mktemp -d "$base/releases/.new-${sha:0:12}.XXXXXX")
   cp -RL "$src" "$tmp_rel/service"
@@ -84,6 +87,8 @@ check_log=$base/self-check.log
 (umask 077 && : > "$check_log") && chmod 600 "$check_log"
 if ! check=$(cd "$rel" && with_timeout 60 "$py" -I "$rel/service/worker.py" --self-check --data-dir "$lvdata" 2>>"$check_log"); then
   printf '%s\n' "$check" >&2
+  # 실패한 판은 표시를 지워 판 자리를 차지하지 않게 한다(다음 성공한 배포가 지움). 지금 도는 판(같은 커밋을 다시 배포)이면 그대로
+  [ "$(readlink -f "$base/current" 2>/dev/null || true)" = "$rel" ] || rm -f "$rel/.ready"
   echo "새 판(${sha:0:7}) 자체 점검 실패 — $svc 는 그대로(작업자 로그는 EC2 의 $check_log)" >&2; exit 1
 fi
 printf '%s\n' "$check"
@@ -123,6 +128,8 @@ CPUQuota=100%
 MemoryHigh=400M
 MemoryMax=512M
 # 메모리 한도로 자식(색인·git) 하나가 죽어도 작업자는 계속 돈다: 그 단계만 실패로 notes 에 남는다(기본 stop 이면 유닛 전체가 멈춤)
+#   다만 커널은 한도를 넘긴 묶음에서 메모리를 가장 많이 쓰는 프로세스를 고르므로 작업자 자신이 죽을 수 있다.
+#   그러면 Restart=on-failure 로 다시 켜지고 하던 요청은 그때 닫힌다
 OOMPolicy=continue
 NoNewPrivileges=true
 PrivateTmp=true
@@ -179,6 +186,8 @@ activate() {   # if 안에서 불리므로 set -e 가 안 먹음 — 줄마다 |
 }
 
 rollback() {
+  # 되돌린 판은 표시를 지워 판 자리를 차지하지 않게 한다(다음 성공한 배포가 지움). 같은 커밋을 다시 배포했으면(바로 전 판) 그대로
+  [ "$rel" = "$prev_rel" ] || rm -f "$rel/.ready" || true
   echo "새 판(${sha:0:7})이 돌지 않아 이전 상태로 되돌립니다" >&2
   # CI 로그는 공개된다(공개 레포). 작업자 로그(분석한 계정·레포 이름)는 옮기지 않고 systemd 상태 값만 남긴다
   systemctl show -p ActiveState,SubState,Result,ExecMainStatus,NRestarts "$svc" >&2 2>/dev/null || true
@@ -210,12 +219,17 @@ if ! activate; then rollback; fi
 rm -f "$base/lv-worker.env.prev"   # 옛 토큰 사본은 성공하면 남기지 않는다
 touch "$rel/.ready"   # 판 정리 순서: 마지막으로 배포한 때
 
-# 5) 판 정리: 최근에 배포한 5개만 남긴다(지금 판·바로 전 판은 늘 남김)
+# 5) 판 정리: 최근에 배포한 5개만 남기고 실패한 판(표시 없음)은 지운다(지금 판·바로 전 판은 늘 남김)
 n=0
 for marker in $(ls -1t "$base"/releases/*/.ready 2>/dev/null); do
   d=${marker%/.ready}
   n=$((n + 1))
   [ "$n" -gt "$keep" ] || continue
+  case "$(readlink -f "$d")" in "$rel"|"$prev_rel") continue ;; esac
+  rm -rf "$d"
+done
+for d in "$base"/releases/*; do   # 표시가 없는 판(자체 점검 실패·되돌린 판)은 수와 관계없이 지운다
+  [ -d "$d" ] && [ ! -f "$d/.ready" ] || continue
   case "$(readlink -f "$d")" in "$rel"|"$prev_rel") continue ;; esac
   rm -rf "$d"
 done
