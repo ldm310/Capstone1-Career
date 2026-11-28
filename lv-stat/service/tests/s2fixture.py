@@ -122,3 +122,45 @@ def out_json(home, name, pid=PID):
     """<home>/out/<pid>/<name>(추출기·마무리 결과 파일) -> dict"""
     with open(os.path.join(home, "out", pid, name), encoding="utf-8") as f:
         return json.load(f)
+
+
+# ---- 합성 레포의 커밋 목록(build_person의 커밋 목록 자리에 넣는다)
+# prefix는 커밋 제목 앞말("<prefix> init")이다. cat_prog_deploy가 같은 (시각, 제목)을 레포가 달라도 한 번만 세므로 레포마다 다르게 준다.
+# folder를 주면 모든 경로 앞에 "<folder>/"를 붙인다(모노레포 시험).
+REACT_PKG = '{"dependencies": {"react": "18.2.0", "next": "14.2.0"}}\n'
+REACT_HOME = """import { useState } from 'react';
+
+export default function Home() {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const load = async () => {
+    setLoading(true);
+    try {
+      await fetch('/api/items');
+    } catch (e) {
+      setError('실패');
+    } finally {
+      setLoading(false);
+    }
+  };
+  const weather = () => fetch('https://api.open-meteo.com/v1/forecast');
+  return (
+    <div>
+      {loading && <p>로딩</p>}
+      {error && <p>{error}</p>}
+      <button onClick={load}>a</button>
+      <button onClick={weather}>b</button>
+    </div>
+  );
+}
+"""
+
+
+def react_web(prefix="web", date="2026-02-01", folder=""):
+    """React·Next.js 웹 레포: package.json(react·next 의존성)과 화면 src/pages/Home.jsx를 내 커밋 하나로 넣는다.
+    Home은 /api/items를 로딩 표시·보이는 실패 처리와 함께 부르고, 외부 주소(api.open-meteo.com)는 처리 없이 부른다(버튼 onClick 2개).
+    -> 커밋 목록 [(OWN, "<prefix> init", {경로: 글}, date)]"""
+    files = {"package.json": REACT_PKG, "src/pages/Home.jsx": REACT_HOME}
+    if folder:
+        files = {"%s/%s" % (folder, p): t for p, t in files.items()}
+    return [(OWN, "%s init" % prefix, files, date)]

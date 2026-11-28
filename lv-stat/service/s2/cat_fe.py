@@ -2776,6 +2776,10 @@ def extract(person):
     s5 = []
     no_trace_pool = []
     by_repo = {v: {} for v in ('api_calls', 'data_io', 'events', 'ui_tech')}
+    keys_repo, ext_repo = {}, {}             # (2판 고침 3) 레포 키 -> 그 레포에 내 호출이 있는 웹 API 키(BaaS 포함)의 해시 / 그중 외부 주소 키
+    # (2판 고침 3) 레포 키 -> 그 레포의 송수신 줄이 ok인 키의 해시. 같은 프로젝트 사본의 ok 줄도 그 레포에 든다. 합집합 크기는 서로 다른
+    # ok 키 수이고, 값(dv = ok 줄 수)과는 사본이 같은 ok 키를 되풀이하지 않을 때 같다(되풀이하면 값은 1판대로 두 번 센다).
+    dio_repo = collections.defaultdict(set)
     dio_rows = []
     ev_rows = []
     mobile_rows = dict(api=[], ev=[])
@@ -2930,6 +2934,8 @@ def extract(person):
                 baas_sites.append((repo.key, ff.path, ff.line(x['off']), x['sdk']))
                 api_inst.append(dict(repo=repo.key, path=ff.path, line=ff.line(x['off']), what=f"baas:{x['sdk']} key#{sha8('|'.join(map(str, key)))}", status='counted'))
         by_repo['api_calls'][repo.key] = len(repo_keys)
+        keys_repo[repo.key] = {sha8('|'.join(map(str, k))) for k in repo_keys}
+        ext_repo[repo.key] = {sha8('|'.join(map(str, k))) for k in repo_keys if api_keys[k]['external']}
         # ---- 데이터 송수신(API 키마다)
         api_fn_callers = {}
         for key in sorted(repo_keys, key=lambda k: tuple(map(str, k))):     # (고침 2) 순서 고정(해시 무작위와 무관)
@@ -3029,6 +3035,8 @@ def extract(person):
                     nb += 1
             row['b_sites'] = nb
             dio_rows.append(row)
+            if row['ok']:
+                dio_repo[row['repo']].add(sha8('|'.join(map(str, key))))
         by_repo['data_io'][repo.key] = sum(1 for r in dio_rows if r['repo'] == repo.key and r['ok'])
         # ---- 이벤트
         rep_ev = []
@@ -3140,6 +3148,7 @@ def extract(person):
         evidence=_api_evid(person, keys_web),
         definition='「문서」 화면에서 부르는 서버 API 개수(같은 API는 한 번). 「제안」(C, B-34①, Claude 판단): 웹 화면 파일(9.7, Next.js app/api·pages/api·use server·server/ 등 서버 코드, MSW 목·스토리북·시험·생성물(머리에 GENERATED·DO NOT EDIT 등)·주석 처리된 코드 제외, Expo·React Native 앱 코드는 B-10대로 stats.mobile)의 HTTP 호출(fetch·axios·axios.create 인스턴스·$.ajax·XHR·useSWR·$fetch)과 요청 함수 호출을 키 = (프로젝트, 메서드, 경로 틀)로 한 번 센다. 요청 함수 = fetch 등을 몸통에 가진 함수와 그 함수를 다시 감싼 함수(2단계까지, 주소가 파라미터·파라미터 객체의 필드에서 올 때) + 레포 안 함수를 요청 모양 인자({ endpoint|url|path: 주소, method: 메서드 })로 부르는 곳(앱 브리지 등). 주소는 부르는 곳의 인자(글자·템플릿 앞부분·주소 상수 객체 END_POINT.X — 같은 파일 → import한 파일 → 저장소에서 하나로만 풀릴 때)에서 푼다. 경로 틀: base URL·쿼리 제거, 변수 자리 {x}. BaaS SDK(Supabase·Firebase) 서버 동작은 키 = (프로젝트, SDK, 테이블·컬렉션, 동작)으로 센다. 정적 파일(.json 등) 요청·WebSocket·Realtime 채널은 뺀다. 호출 줄(또는 주소 줄)이 지금 남은 내 줄(blame)이어야 한다.',
         key_hashes=sorted(sha8('|'.join(map(str, k))) for k in keys_web),
+        keys_by_repo=_repo_lists(keys_repo), external_keys_by_repo=_repo_lists(ext_repo),
         notes=f"못 푼 주소 {unres_n}곳(S5) · 외부 주소 키 {a_ext} · AI API 키 {sum(1 for v in keys_web.values() if v['ai'])}(A6와 겹침) · 정적 파일 요청 제외 {excl_static} · WebSocket·SSE 등 {excl_other_conn} · BaaS SDK 동작 키 {n_baas}(호출 {len(baas_sites)}곳) · 요청 함수 {dict(stats['wrappers'])} · 직접 HTTP 호출만 센 키 {n_direct} · GraphQL 흔적 {len(gql_sites)} · 통로 함수·메시지 처리기라 S5에서 뺀 곳 {sum(1 for x in api_inst if x['status'] == 'excluded' and ('통로 함수' in x['what'] or '메시지 처리기' in x['what']))} · 모바일 앱 키 {len(mobile_keys)}(앱만 {len(mobile_only)}, 값에 안 넣음)",
         alternatives=alt_api)
     # --- 데이터 송수신
@@ -3165,7 +3174,7 @@ def extract(person):
     n_partial = sum(1 for r in dio_rows if r['partial'])
     data['variables']['data_io'] = dict(
         name='데이터 송수신', role='count', value=dv, unit='개(API 키)', state=_state(dv, n_partial, stats, base=va),
-        by_repo=by_repo['data_io'], instances=_cap_inst(dio_inst),
+        by_repo=by_repo['data_io'], keys_by_repo=_repo_lists(dio_repo), instances=_cap_inst(dio_inst),
         evidence=[L.evidence(_repo_by_key(person, r['repo']), (r['best'][2].get('load_ff') or r['best'][0]).path, (r['best'][2].get('load_ff') or r['best'][0]).line(r['best'][2]['load'][0]), rule='frontend.data_io.flow' + RULE_V,
                              note='loading ' + '+'.join(r['best'][2]['how'][:3]) + f" / err {(r['best'][2].get('err_ff') or r['best'][0]).path}:{(r['best'][2].get('err_ff') or r['best'][0]).line(r['best'][2]['err'][0])}") for r in dio_rows if r['ok']][:MAX_EVID],
         definition='「문서」 API 연동 중 로딩 중 표시와 실패 처리까지 한 곳 수. 「제안」(A, B-34②): API 키마다, 그 API를 부르는 곳(직접 호출, API 모듈 함수를 부르는 화면·훅 인자 1단계, (2026-11-26) 커스텀 훅 useX의 queryFn·mutationFn이면 그 훅을 부르는 화면(훅 2단계까지)에서 받은 isPending·isLoading·isError·error를 화면에 쓰는지 + 훅 옵션·훅 인자·mutate 호출의 onError·catch가 보이는 처리인지)의 같은 흐름(감싼 함수 최대 3단계, 컴포넌트 함수 전까지)에서 로딩 표시(로딩 상태를 바꾸고 화면에 씀·라이브러리 isLoading을 화면에 씀·DOM 스피너/글자/버튼 비활성)와 사용자에게 보이는 실패 처리(catch·.catch·if(!res.ok)·onError 안의 alert·toast·오류 상태(화면에 씀)·이동·DOM 글자; console만이면 X)를 찾는다. 근거 두 줄 모두 내 줄. 최대 = API 연동 수.',
@@ -3403,6 +3412,11 @@ def _api_evid(person, keys):
 def _cap_inst(inst):
     inst = sorted(inst, key=lambda x: {'counted': 0, 's5': 1, 'excluded': 2}.get(x['status'], 3))
     return inst[:MAX_INST]
+
+
+def _repo_lists(hashes_by_repo):
+    """(2판 고침 3) {레포 키: 키 해시 모음} -> {레포 키: 정렬한 해시 목록}(레포 키 차례). 목록이 빈 레포는 넣지 않는다."""
+    return {k: sorted(v) for k, v in sorted(hashes_by_repo.items()) if v}
 
 
 def _state(v, unres, stats, base=None):
