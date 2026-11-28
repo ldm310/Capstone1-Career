@@ -11,6 +11,7 @@ export default defineConfig({
     "job-catalog-storage.spec.ts",
     "posting-metadata.spec.ts",
     "lv-stat-contract.spec.ts",
+    "lv-stat-lines-contract.spec.ts",
   ],
   workers: 1,
   reporter: "list",

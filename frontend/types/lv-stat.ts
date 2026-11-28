@@ -116,3 +116,97 @@ export interface LvJob {
   error?: string;
   profileKey?: string;
 }
+
+// 공고 줄 기록(약속 C2). 작업자가 <CAREER_DATA_DIR>/lv-stat/lines/ 아래에 쓰고 웹은 읽기만 한다.
+// lineKey는 줄 글의 sha256(소문자 16진수 64자)이고, 어느 파일에도 줄 글·공고 글은 없다.
+export type LvLineStatus = "mapped" | "excluded" | "undecided" | "failed";
+// 팀 요건의 관계: 예시 → example, 택1 → choose, 모두 → all, 능력만·관계 없음 → none.
+export type LvLineRelation = "example" | "choose" | "all" | "none";
+// 줄을 정한 곳: 팀 요건(team), 규칙(rule), LLM(llm).
+export type LvLineSource = "team" | "rule" | "llm";
+
+// 줄에 적힌 이름 하나(정의 파일의 정규 이름)와 그 종류·카테고리.
+export interface LvLineName {
+  name: string;
+  kind: string;
+  category: string;
+  relation: LvLineRelation;
+}
+
+// lines/<lineKey>.json
+export interface LvLineRecord {
+  schema: "lv-stat-line/1";
+  lineKey: string;
+  mapVersion: string;
+  status: LvLineStatus;
+  // excluded일 때 까닭: Q·S·H(qsh) 또는 카테고리 변수에 해당하지 못함(none). 그 밖은 null.
+  reason: "qsh" | "none" | null;
+  categories: string[];
+  names: LvLineName[];
+  kinds: { kind: string; category: string }[];
+  branches: { branch: string; category: string }[];
+  aiTool: boolean;
+  source: LvLineSource;
+  mappedAt: string;
+  // Task A2가 쓰는 칸: 규칙 대체 답·못 정함·실패의 까닭(null | llm_off | no_key | …). 웹은 점수에 쓰지 않는다.
+  cause: string | null;
+}
+
+// lines/postings.json: 공고 번호 → 그 공고 필수·우대 줄의 키(중복 없음).
+export interface LvPostingIndex {
+  schema: "lv-stat-postings/1";
+  updatedAt: string;
+  postings: Record<
+    string,
+    { jobId: string; lineKeys: string[]; mappedAt: string }
+  >;
+}
+
+// report.json의 llm과 byModel 칸마다 같은 일곱 칸이다(Task A7·A9가 씀). usd 말고는 0 이상 정수다.
+// timeouts = 답이 없는 클라이언트 시간 초과 수, cacheWriteTokens·cacheReadTokens = 프롬프트 캐시 토큰 수.
+export interface LvSpend {
+  calls: number;
+  timeouts: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheWriteTokens: number;
+  cacheReadTokens: number;
+  usd: number;
+}
+
+// lines/report.json: 공고 줄 매핑의 점검 숫자(수뿐이고 글은 없다).
+export interface LvMappingReport {
+  schema: "lv-stat-report/1";
+  updatedAt: string;
+  // 색인의 공고 수와 서로 다른 줄 키 수
+  postings: number;
+  lines: number;
+  // 백엔드 목록의 공고 수와, 목록을 끝까지 받았는지
+  listed: number;
+  listComplete: boolean;
+  // 이번 실행에서 상세를 받지 못한 공고, 시간 상한·연속 실패·끊김으로 받지 않은 공고
+  postingsFailed: number;
+  postingsPending: number;
+  byStatus: {
+    mapped: number;
+    excluded_qsh: number;
+    excluded_none: number;
+    undecided: number;
+    failed: number;
+  };
+  // bySource·byCategory·topNames([이름, 줄 수])는 mapped 줄만 센다.
+  bySource: { team: number; rule: number; llm: number };
+  byCategory: Record<LvCategoryCode, number>;
+  byCause: Record<string, number>;
+  topNames: [string, number][];
+  // pendingLines: 다음 실행이 LLM을 쓸 수 있으면 보낼 줄 수, estimateUsd: 그 줄의 추정 금액
+  llm: LvSpend & {
+    capUsd: number;
+    capReached: boolean;
+    byModel: Record<string, LvSpend>;
+    pendingLines: number;
+    estimateUsd: number;
+  };
+  // complete는 목록이 완전하고 남은 공고·실패한 공고가 없고 끊기지 않았을 때만 참이다.
+  run: { startedAt: string; finishedAt: string; complete: boolean };
+}
