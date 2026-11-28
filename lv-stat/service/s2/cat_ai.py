@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """lv-stat 2단계 · AI 기술(ai) 변수 추출기. 버림용 스파이크(2026-11-26, 제품 코드 아님).
+2판 고침 3: 레포별 목록(연동 pairs_by_repo·parts.local_pairs, 기법 techs_by_repo, 기능 features_by_repo)을 남긴다(2026-11-28). 값·상태·대상 목록은 그대로.
 
 usage: python3 -I cat_ai.py P01 [P02 ...]   → out/<pid>/vars-ai.json
 
@@ -1043,6 +1044,8 @@ def extract(person):
     pairs_C = {}            # (proj, prov, kind, func) -> ev
     pairs_B_nolocal = {}
     by_repo_int = {}
+    pairs_repo = {}         # 레포 키 -> 그 레포에서 센 내 (prov, kind) 쌍(rp)
+    local_keys = set()      # 로컬 모델(s['local']) 쌍
     site_list = []          # (rs, path, scan, site, mine)
     unresolved_int = []     # S5 후보
     for repo, rs in reps:
@@ -1091,6 +1094,8 @@ def extract(person):
                 pairs_C.setdefault((rs.proj, s['prov'], s['kind'], path, fn), ev)
                 if not s.get('local'):
                     pairs_B_nolocal.setdefault(key, ev)
+                else:
+                    local_keys.add(key)
                 rp.add(key)
                 add_inst('integrations', rs, lp, ln, f"{s['prov']}/{s['kind']} ({s['rule']})", 'counted')
                 if len(evid['integrations']) < 60:
@@ -1113,6 +1118,7 @@ def extract(person):
         for nt in rs.norule_trace:
             unresolved_int.append((rs, nt['path'], None, (max(1, nt['lines'][0] - 30), nt['lines'][0] + 120), 'no-rule-language'))
         by_repo_int[rs.repo.key] = len(rp)
+        pairs_repo[rs.repo.key] = rp
     # 의존성만 있는 레포(코드에 AI 흔적 없음)
     for repo, rs in reps:
         if rs is None:
@@ -1139,12 +1145,14 @@ def extract(person):
     data['variables']['ai.integrations'] = dict(
         name='AI 연동 수', role='count', value=val_B if (val_B or not n_has_int) else None,
         state=('value_rule' if val_B else ('zero_unused' if not n_has_int else None)), unit='개((제공자, API 종류) 쌍)',
-        by_repo=by_repo_int, instances=inst['integrations'], evidence=evid['integrations'],
+        by_repo=by_repo_int, pairs_by_repo={k: sorted(f'{a}/{b}' for a, b in v) for k, v in sorted(pairs_repo.items()) if v},
+        instances=inst['integrations'], evidence=evid['integrations'],
         definition='「Claude 정의」(B-37 후보 B): 내 줄(blame, 테스트·예시·생성 경로 제외)에서 AI 모델·서비스를 실제로 부르는 곳의 서로 다른 (제공자, API 종류) 쌍 수, '
                    '레포를 합쳐 한 번. 호출 = SDK 호출(풀이한 별칭·인스턴스 따라감), LangChain·LlamaIndex 생성자는 그 이름이 다시 쓰일 때만, AI 주소 문자열은 그 파일에 HTTP 호출이 있을 때만. '
                    '로컬 모델(Hugging Face·Whisper·YOLO·MediaPipe·Ollama·TFLite 등)도 넣는다. 의존성·import만이면 X(「문서」 규칙 8). ML 학습 프레임워크(torch·sklearn 등)는 연동이 아니라 기법.',
         notes=f'S5 대상 {n_has_int}건(흔적만: import는 있는데 호출 못 찾음·구문 오류·규칙 없는 언어·의존성만). 대기 중이면 값은 규칙 몫만.',
-        parts=dict(providers=sorted(provs_A), pairs=sorted(f'{a}/{b}' for a, b in pairs_B)), s5_waiting=n_has_int)
+        parts=dict(providers=sorted(provs_A), pairs=sorted(f'{a}/{b}' for a, b in pairs_B), local_pairs=sorted(f'{a}/{b}' for a, b in local_keys)),
+        s5_waiting=n_has_int)
     alt_int = dict(A_providers=len(provs_A), B_pairs=val_B, B_pairs_no_local=len(pairs_B_nolocal), C_endpoint_x_function=len(pairs_C))
 
     # ======================= 2) AI 기법 수
@@ -1282,7 +1290,8 @@ def extract(person):
         name='AI 기법 수', role='count', value=tval if (tval or not n_has_tech) else None,
         state=('value_rule' if tval else ('zero_unused' if not n_has_tech else None)), unit='개(목록 항목)',
         parts=dict(llm=n_llm, ml=n_ml, llm_list=sorted(t for t in tech_rule if t in R.TECH_LLM), ml_list=sorted(t for t in tech_rule if t in R.TECH_ML)),
-        by_repo={k: len(v) for k, v in tech_by_repo.items()}, instances=inst['techniques'], evidence=evid['techniques'],
+        by_repo={k: len(v) for k, v in tech_by_repo.items()}, techs_by_repo={k: sorted(v) for k, v in sorted(tech_by_repo.items())},
+        instances=inst['techniques'], evidence=evid['techniques'],
         definition='「Claude 정의」(B-38): 기법 1개 = 목록 항목 하나를 내 줄에서 실제로 한 근거가 1곳 이상(사람 단위 한 번). '
                    'LLM 목록 10: ' + '·'.join(R.TECH_NAME[t] for t in R.TECH_LLM) + ' / ML 목록 10: ' + '·'.join(R.TECH_NAME[t] for t in R.TECH_ML) +
                    '. 규칙은 확실한 신호(라이브러리 호출·호출 인자)만 확정하고, 조합으로만 보이는 것(벡터 검색+생성=RAG, 도구 루프=에이전트, 한 함수의 LLM 2회=체인, '
@@ -1294,6 +1303,7 @@ def extract(person):
 
     # ======================= 3) AI 기능 수
     feats_A, feats_C, feats_S = {}, {}, {}
+    feats_repo = collections.defaultdict(set)    # 레포 키 -> 그 레포에서 찾은 기능 키 h8('프로젝트|종류|진입점')(처음 센 레포만이 아님)
     unresolved_feat = []
     by_repo_feat = collections.Counter()
     for repo, rs in reps:
@@ -1382,6 +1392,7 @@ def extract(person):
             if real:
                 for kind, key in real:
                     fk = (rs.proj, kind, key)
+                    feats_repo[rs.repo.key].add(h8('|'.join(map(str, fk))))
                     if fk not in feats_A:
                         feats_A[fk] = dict(repo=rs.repo.key, path=lp, line=ln, rule='ai.features.entry-trace@1', entry=f'{kind}: {key}')
                         by_repo_feat[rs.repo.key] += 1
@@ -1411,7 +1422,8 @@ def extract(person):
     data['variables']['ai.features'] = dict(
         name='AI 기능 수', role='count', value=fval if (fval or not n_has_feat) else None,
         state=('value_rule' if fval else ('zero_unused' if not n_has_feat else None)), unit='개(사용자 진입점)',
-        by_repo=dict(by_repo_feat), instances=inst['features'], evidence=evid['features'],
+        by_repo=dict(by_repo_feat), features_by_repo={k: sorted(v) for k, v in sorted(feats_repo.items())},
+        instances=inst['features'], evidence=evid['features'],
         definition='「Claude 정의」(B-39 후보 A): 사용자에게 보이는 진입점(HTTP API·화면·CLI·봇 명령) 하나가 AI 연동 수에 센 내 AI 호출의 결과를 쓰면 1개. '
                    '규칙이 AI 호출의 감싼 함수에서 이름 호출 그래프를 최대 4단계 따라가 진입점(FastAPI·Flask·Django·DRF·Express·NestJS·Next.js API·Spring 매핑·'
                    'Streamlit·Gradio·봇 핸들러·CLI 인터페이스(argparse·click·typer·fire·sys.argv)가 있는 스크립트·React/Vue 화면 파일·Android·Compose·Flutter 화면)을 찾는다. '
