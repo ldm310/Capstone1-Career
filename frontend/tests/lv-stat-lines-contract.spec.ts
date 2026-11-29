@@ -40,7 +40,8 @@ import {
   writeProfile,
 } from "./fixtures/lv-stat-v2";
 
-// 스테이징 LV 서비스 2판(공고 줄 매핑)의 웹 쪽 계약 시험. 줄 글·공고 글 없이 지어낸 키와 합성 값만 쓴다.
+// 스테이징 LV 서비스 2판(공고 줄 매핑)의 웹 쪽 계약 시험. 공고 글은 쓰지 않고 지어낸 키와 합성 값을 쓴다. 줄 글이 있어야
+// 하는 두 describe(line key·mapping lines api)만 지어낸 줄 글을 쓴다.
 
 // lib/server 모듈의 `import "server-only"`를 Node에서 빈 모듈로 잇고, 이 파일의 시험이 끝나면 되돌린다
 // (fixtures/contract-hooks.ts). 그런 모듈은 시험 안에서 동적 import로 읽는다.
@@ -1313,9 +1314,12 @@ test.describe("line key", () => {
 
 // app/api/lv-stat/mapping/lines/route.ts의 GET(관리자 전용 매핑 줄 목록)을 직접 부른다. route의 store·notices만
 // 시험용으로 바꾼다(fixtures/contract-hooks.ts fakeRouteSession, 관리자는 admin-a). 줄 기록·색인은 진짜로 읽고, 줄 글은
-// 가짜 백엔드의 공고 상세(GET /api/postings/{id})에서 그때 받는다. 이 describe만 지어낸 줄 글('합성 줄 …')을 쓴다.
+// 가짜 백엔드의 공고 상세(GET /api/postings/{id})에서 그때 받는다. 줄 글은 지어낸 글('합성 줄 …')이다.
 test.describe("mapping lines api", () => {
   let GET: typeof MappingLinesRoute.GET;
+  // 줄 글을 받는 시간 상한(lineTextTimes). 시험이 줄이면 afterEach가 처음 값으로 되돌린다.
+  let times: typeof LvMapping.lineTextTimes;
+  let defaultTimes: typeof LvMapping.lineTextTimes;
   let server: Server;
   let backend: string;
   let dataDir: string;
@@ -1361,7 +1365,7 @@ test.describe("mapping lines api", () => {
         })),
       },
     });
-  // 경로 → [상태, 본문]. 9304는 답하지 않고, 없는 경로는 404다.
+  // 경로 → [상태, 본문]. hangs의 공고는 답하지 않고, 없는 경로는 404다.
   const answers: Record<string, [number, string]> = {
     "/api/postings/9301": [
       200,
@@ -1380,6 +1384,9 @@ test.describe("mapping lines api", () => {
     ],
     "/api/postings/9303": [500, "{}"],
   };
+  const hangs = new Set(
+    [9304, 9305, 9306, 9307].map((id) => `/api/postings/${id}`),
+  );
 
   const indexFile = () =>
     path.join(dataDir, "lv-stat", "lines", "postings.json");
@@ -1410,7 +1417,7 @@ test.describe("mapping lines api", () => {
   test.beforeAll(async () => {
     server = createServer((request, response) => {
       requests.push(request.url!);
-      if (request.url === "/api/postings/9304") return; // 답하지 않음
+      if (hangs.has(request.url!)) return; // 답하지 않음
       const [status, body] = answers[request.url!] ?? [404, "{}"];
       response
         .writeHead(status, { "Content-Type": "application/json" })
@@ -1422,6 +1429,8 @@ test.describe("mapping lines api", () => {
     backend = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     await login.install();
     ({ GET } = await import("@/app/api/lv-stat/mapping/lines/route"));
+    ({ lineTextTimes: times } = await import("@/lib/server/lv-mapping"));
+    defaultTimes = { ...times };
   });
 
   test.afterAll(async () => {
@@ -1460,6 +1469,7 @@ test.describe("mapping lines api", () => {
 
   test.afterEach(async () => {
     errors.restore();
+    Object.assign(times, defaultTimes);
     for (const variable of envKeys) {
       const value = savedEnv[variable];
       if (value === undefined) delete process.env[variable];
@@ -1568,6 +1578,57 @@ test.describe("mapping lines api", () => {
         "LV posting detail failed",
         { postingId: "9304", error: "TimeoutError" },
       ],
+    ]);
+  });
+
+  test("a backend that hangs past the total budget leaves the later lines' text null and logs only their count (Review Focus 3, web side)", async () => {
+    // 「Claude 임시값」 한 요청 전체 25초·상세 한 번 5초를 600 ms·1000 ms로 줄인다(상세 한 번이 전체보다 길다).
+    // 처음 값은 그대로인지 먼저 본다.
+    expect(defaultTimes).toEqual({ detailMs: 5000, budgetMs: 25000 });
+    Object.assign(times, { budgetMs: 600, detailMs: 1000 });
+    // 공고 2개에 있는 하나가 맨 앞이고(첫 공고 9301은 바로 답함), 그 뒤가 답하지 않는 공고 9305·9306·9307의 줄이다.
+    await writeLines(
+      dataDir,
+      {
+        "9301": [k("합성 줄 하나")],
+        "9302": [k("합성 줄 하나")],
+        "9305": [key(11)],
+        "9306": [key(12)],
+        "9307": [key(13)],
+      },
+      [
+        record("합성 줄 하나", none),
+        line(11, none),
+        line(12, none),
+        line(13, none),
+      ],
+    );
+    member("admin-a");
+    const started = performance.now();
+    const listed = await get("status=excluded_none");
+    const elapsed = performance.now() - started;
+    expect(listed.status).toBe(200);
+    expect(
+      listed.body.items.map((i: { lineKey: string; text: string | null }) => [
+        i.lineKey,
+        i.text,
+      ]),
+    ).toEqual([
+      [k("합성 줄 하나"), "합성 줄 하나"],
+      [key(11), null],
+      [key(12), null],
+      [key(13), null],
+    ]);
+    // 9305는 전체에서 남은 시간(1000 ms보다 짧음)에 끊기고, 전체를 다 쓴 뒤의 9306·9307은 받지 않는다.
+    expect(requests).toEqual(["/api/postings/9301", "/api/postings/9305"]);
+    expect(elapsed).toBeLessThan(950);
+    // 받지 않은 줄은 수만 남는다(공고 번호·글 없음).
+    expect(errors.calls).toEqual([
+      [
+        "LV posting detail failed",
+        { postingId: "9305", error: "TimeoutError" },
+      ],
+      ["LV line text skipped", { count: 2 }],
     ]);
   });
 

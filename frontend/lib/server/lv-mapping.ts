@@ -24,8 +24,10 @@ export const lineListStatuses = [
 const pageSize = 20;
 const linkLimit = 3;
 const readBatch = 64;
-// 공고 상세 한 번의 시간 상한(backendJob과 같다)
-const detailTimeout = 5000;
+// 「Claude 임시값」 줄 글을 받는 시간 상한: 공고 상세 한 번(detailMs, backendJob과 같다)과 한 요청 전체(budgetMs).
+// 전체는 스테이징 nginx가 답을 기다리는 기본 60초(proxy_read_timeout)보다 넉넉히 짧아, 백엔드가 멈춰도 쪽 전체를
+// 잃지 않는다. 시험은 이 값을 줄였다가 되돌린다.
+export const lineTextTimes = { detailMs: 5000, budgetMs: 25000 };
 
 // Unicode White_Space 25자(U+0009–000D, 0020, 0085, 00A0, 1680, 2000–200A, 2028, 2029, 202F, 205F, 3000)의 묶음과
 // 앞뒤의 U+0000–U+0020. JS의 \s·trim()은 쓰지 않는다(U+0085를 공백으로 보지 않고 U+FEFF는 공백으로 보며, 끝의
@@ -115,6 +117,8 @@ export async function mappingLines(
 }
 
 // [줄 키, 첫 공고 번호] → 줄 키마다 찾은 글. 공고 상세는 공고마다 한 번, 차례로 받는다. 백엔드 주소가 없으면 받지 않는다.
+// 상세 한 번은 min(detailMs, 전체에서 남은 시간)까지 기다린다. 전체(budgetMs)를 다 쓰면 더 받지 않고, 남은 줄의 글은
+// null로 두고 그 줄 수만 서버 기록에 남긴다.
 async function lineTexts(
   lines: [string, string][],
 ): Promise<Map<string, string>> {
@@ -127,22 +131,35 @@ async function lineTexts(
     if (keys) keys.add(key);
     else wanted.set(id, new Set([key]));
   }
+  const { detailMs, budgetMs } = lineTextTimes;
+  const budget = AbortSignal.timeout(budgetMs);
+  let skipped = 0;
   for (const [id, keys] of wanted) {
-    const detail = await postingDetail(base, id);
+    if (budget.aborted) {
+      skipped += keys.size;
+      continue;
+    }
+    const signal = AbortSignal.any([AbortSignal.timeout(detailMs), budget]);
+    const detail = await postingDetail(base, id, signal);
     if (detail === undefined) continue;
     for (const [key, text] of itemTexts(detail))
       if (keys.has(key) && !found.has(key)) found.set(key, text);
   }
+  if (skipped > 0) console.error("LV line text skipped", { count: skipped });
   return found;
 }
 
 // 공고 상세 JSON. 받지 못하면 서버 기록(공고 번호와 오류. 회원 id·계정·글은 남기지 않는다)을 남기고 undefined다.
 // 오류는 상태 오류면 'Error: 백엔드 응답 <상태>', 그 밖은 오류 이름(TimeoutError 등)이다.
-async function postingDetail(base: string, postingId: string) {
+async function postingDetail(
+  base: string,
+  postingId: string,
+  signal: AbortSignal,
+) {
   let error: string;
   try {
     const response = await fetch(`${base}/api/postings/${postingId}`, {
-      signal: AbortSignal.timeout(detailTimeout),
+      signal,
       cache: "no-store",
     });
     if (response.ok) return (await response.json()) as unknown;
