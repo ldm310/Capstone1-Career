@@ -10,6 +10,7 @@
 import ast
 import contextlib
 import copy
+import errno
 import fcntl
 import json
 import os
@@ -430,6 +431,17 @@ class MappingTest(unittest.TestCase):
         self.assertEqual((rep['byCause']['cap_reached'], rep['llm']['pendingLines']), (2, 2))
         self.assertTrue(rep['run']['complete'])
 
+    def test_llm_stopping_mid_posting_leaves_unavailable_record_as_is(self):   # 쓸 때 다시 본다: 그때 needs_work가 거짓이면 그대로
+        self.preset(L5, F_UNDECIDED, 'llm_off', 0)
+        self.preset_index({11: [L5]})
+        api = FakeApi({11: detail(11, [('필수', L4, []), ('필수', L5, [])])})
+        before = self.record(L5)
+        fake = FakeLlm(True, None, after_first=True)
+        with mock.patch.object(mapping, 'BATCH', 1):
+            self.run_map(api, fake)
+        self.assertEqual(fake.calls, [[(line_key(L4), L4)]])
+        self.assertEqual(self.record(L5), before)
+
     def test_spend_write_failure_stops_llm_for_the_run(self):   # 판정(Task 11): 비용 기록을 쓰지 못하면 더 보내지 않는다
         api = FakeApi({11: detail(11, [('필수', L1, R1), ('필수', L4, [])]), 12: detail(12, [('필수', L5, []), ('우대', LF, RF)])})
         fake = FakeLlm(True, None, error=PermissionError(13, '합성 경로 표시'))
@@ -548,7 +560,40 @@ class MappingTest(unittest.TestCase):
         self.assertEqual(fake.calls, [[(line_key(L4), L4)]])
         self.assertEqual((rep['postings'], rep['lines']), (2, 2))
 
+    def test_posting_handling_error_counted_and_others_continue(self):   # 판정: 모양이 틀린 공고 하나가 뒤 공고를 막지 않는다
+        bad = [req('백엔드 프레임워크', '모두')]
+        bad[0]['techs'] = ['Spring']                             # techs[]의 항목이 객체가 아님(상세 모양 검사는 지난다)
+        api = FakeApi({11: detail(11, [('필수', L1, R1)]),
+                       12: detail(12, [('필수', L2, []), ('필수', L5, bad)]),
+                       13: detail(13, [('필수', L5, []), ('우대', L3, [])])})
+        with self.assertLogs('mapping', 'INFO') as logs:
+            rep = self.run_map(api, FakeLlm(False, 'llm_off'))
+        self.assertEqual(api.calls, [11, 12, 13])
+        self.assertEqual(sorted(self.index()), ['11', '13'])     # 12는 색인에 없다(일부만 넣지 않음)
+        self.assertIsNone(self.record(L2))                       # 12의 줄은 하나도 쓰지 않는다
+        self.assertEqual(self.record(L5)['cause'], 'llm_off')    # 같은 줄이 뒤 공고에 있으면 그 공고에서 정한다
+        self.assertEqual((rep['postingsFailed'], rep['postingsPending'], rep['postings'], rep['run']['complete']),
+                         (1, 0, 2, False))
+        out = '\n'.join(logs.output)
+        self.assertEqual([line.split('mapping:', 1)[1] for line in logs.output if '처리 실패' in line],
+                         ['공고 처리 실패 12: AttributeError'])
+        for text in ALL_TEXTS:
+            self.assertNotIn(text, out)
+        self.assertNotIn('Spring', out)
+
     # 잠금·끊김
+    def test_lock_fd_closed_when_flock_fails(self):   # flock이 실패하면(잠금 때문이 아니어도) 파일 설명자를 닫는다
+        api = FakeApi({11: detail(11, [('필수', L1, R1)])})
+        for error, raised in ((BlockingIOError(errno.EAGAIN, '합성'), mapping.Busy), (OSError(errno.ENOLCK, '합성'), OSError)):
+            with self.subTest(error=type(error).__name__), \
+                    mock.patch.object(mapping.fcntl, 'flock', side_effect=error) as flock, \
+                    mock.patch.object(mapping.os, 'close', wraps=os.close) as close:
+                with self.assertRaises(raised) as cm:
+                    mapping.run(self.root, api=api, llm=FakeLlm(False, 'llm_off'), defs=self.d, sleep=self.sleeps.append)
+                self.assertIs(type(cm.exception), raised)
+                self.assertEqual([c.args[0] for c in close.call_args_list], [flock.call_args.args[0]])
+        self.assertEqual(api.calls, [])
+
     def test_busy_when_locked(self):
         opened = mock.Mock(side_effect=AssertionError('잠금 전에 LLM을 열면 안 됨'))
         api = FakeApi({11: detail(11, [('필수', L1, R1)])})
@@ -593,7 +638,29 @@ class MappingTest(unittest.TestCase):
         self.assertFalse(rep['run']['complete'])
         self.assertTrue(rep['run']['finishedAt'])
         self.assertEqual((rep['postings'], rep['lines']), (1, 1))
+        self.assertEqual(rep['postingsPending'], 1)              # 끊긴 공고(12)는 받지 않은 공고다
         self.assertTrue(can_lock(os.path.join(self.root, '.mapping.lock')))
+
+    def test_cut_counts_unfetched_postings_pending(self):   # 끊김: 처리하던 공고와 그 뒤 공고가 남은 공고다
+        api = FakeApi({pid: detail(pid, [('필수', L1, R1)]) for pid in (11, 12, 13)})
+
+        def stop(pid):
+            if pid == 12:
+                raise SystemExit(143)
+        api.on_detail = stop
+        with self.assertRaises(SystemExit), self.assertLogs('mapping', 'INFO') as logs:
+            self.run_map(api, FakeLlm(False, 'llm_off'))
+        rep = read_json(os.path.join(self.root, 'lines', 'report.json'))
+        self.assertEqual((rep['postingsPending'], rep['postingsFailed'], rep['postings']), (2, 0, 1))
+        self.assertIn('공고 실패 0, 남은 공고 2', '\n'.join(logs.output))
+
+    def test_cut_in_last_batch_leaves_no_unfetched_posting(self):   # 다 받은 뒤 마지막 묶음에서 끊기면 남은 공고는 0
+        api = FakeApi({11: detail(11, [('필수', L4, [])])})
+        with self.assertRaises(SystemExit):
+            self.run_map(api, FakeLlm(True, None, error=SystemExit(143)))
+        rep = read_json(os.path.join(self.root, 'lines', 'report.json'))
+        self.assertEqual((rep['postingsPending'], rep['postings'], rep['run']['complete']), (0, 0, False))
+        self.assertIsNone(self.record(L4))
 
     def test_cut_run_drops_unsent_batch(self):   # 끊기면 묶음에 남은 줄은 기록하지 않고, 그 공고는 색인에 넣지 않는다
         api = FakeApi({11: detail(11, [('필수', L1, R1), ('우대', L4, [])]), 12: detail(12, [('필수', L5, [])])})
@@ -645,6 +712,23 @@ class MappingTest(unittest.TestCase):
         self.assertEqual([(t, k) for _, t, k in table], VECTORS)
         for _, text, key in table:
             self.assertEqual(line_key(text), key)
+
+    def test_contract_report_example_matches_written_report(self):   # CONTRACT의 report.json 예의 칸·값 꼴이 쓰는 보고서와 같다
+        with open(CONTRACT, encoding='utf-8') as f:
+            section = f.read().split('\n## 공고 줄 기록 (lines/)\n', 1)[1]
+        example = json.loads(re.search(r'```json\n(\{"schema": "lv-stat-report/1".*?)\n```', section, re.S).group(1))
+        api = FakeApi({11: detail(11, [('필수', L1, R1)])})
+        with mock.patch.object(mapping, 'open_llm', lambda data_dir, d: llm.open_llm(data_dir, d, env={})):
+            rep = mapping.run(self.root, api=api, defs=self.d, sleep=self.sleeps.append)
+        for part in (None, 'byStatus', 'bySource', 'byCategory', 'byCause', 'llm', 'run'):
+            with self.subTest(part=part):
+                ex, got = (example, rep) if part is None else (example[part], rep[part])
+                self.assertEqual(set(ex), set(got))
+        for k, v in rep['llm'].items():
+            if k != 'byModel':
+                with self.subTest(llm=k):
+                    self.assertIs(type(example['llm'][k]), type(v))
+        self.assertEqual(example['llm']['capUsd'], llm.CAP_USD)
 
 
 if __name__ == '__main__':

@@ -9,6 +9,12 @@
 - 색인은 없는 기록을 가리키지 않는다. 공고는 그 공고의 모든 키에 기록이 생긴 뒤에만 색인에 들어간다. LLM 묶음을 기다리는 줄이
   있는 공고는 그 묶음을 보낸 뒤에 들어간다. 끊기면(예외·SIGTERM의 SystemExit) 묶음에 남은 줄은 기록하지 않고 그 공고도 색인에
   넣지 않는다(다음 실행이 다시 한다). 시간 상한·연속 실패로 멈춘 것은 끊김이 아니라 남은 묶음을 보낸다.
+- postingsPending은 시간 상한·연속 실패·끊김으로 이번에 받지 않은 공고 수다. 끊기면 그때 처리하던 공고(색인에 넣지 못함)와 그 뒤
+  공고를 센다. 받을 공고를 다 받은 뒤 마지막 묶음에서 끊기면 0이다.
+- 공고 하나를 다루다 BackendError·Gone 밖의 예외(예: 상세 모양 검사를 지난 techs[]의 항목이 객체가 아님)가 나면 그 공고는 실패
+  (postingsFailed)로 세고 다음 공고로 간다. 백엔드는 답했으므로 연속 실패에는 넣지 않는다. 공고의 줄은 먼저 모두 나누고 규칙으로
+  분류만 한 뒤(부작용 없음) 기록을 쓰므로, 그 공고의 줄은 하나도 쓰지 않고 색인에도 넣지 않는다. 같은 줄이 뒤 공고에 있으면 그
+  공고에서 정한다. 기록 쓰기·LLM 묶음의 예외는 공고 하나의 일이 아니라 실행을 끊는다.
 - 목록에 없는 공고는 목록이 완전하고 남은 공고가 없고 끊기지 않았을 때만 색인에서 지운다. 목록 첫 쪽이 실패하면 색인 파일을
   다시 쓰지 않는다. 404(Gone)는 닫힌 공고라 색인에서 빼고, 백엔드가 답한 것이므로 연속 실패를 끊는다.
 - 비용 기록을 쓰다 OSError가 나면(LLM 손잡이가 낸다) 이번 실행에서는 더 보내지 않는다. 그 묶음의 줄과 남은 ask 줄은 대체 답(없으면
@@ -138,6 +144,7 @@ class _Run:
         self.waiting = []          # 묶음을 기다리는 공고: (번호, 키 목록)
         self.spend_broken = False  # 비용 기록을 쓰지 못함: 이번 실행에서는 더 보내지 않는다
         self.ids, self.listed, self.list_ok, self.list_complete = [], 0, False, False
+        self.todo, self.next = [], 0  # 받을 공고와 아직 받지 않은 첫 공고의 자리(postingsPending = len(todo) - next)
         self.failed = self.pending = self.unknown = self.added = 0
         self.report = None
 
@@ -167,13 +174,13 @@ class _Run:
             return
         self.list_ok, self.listed = True, len(self.ids)
         usable = self.usable()
-        todo = [pid for pid in self.ids if self._wanted(pid, usable)]
-        log.info('줄 매핑 시작: 목록 %d, 받을 공고 %d, LLM %s', self.listed, len(todo),
+        self.todo = [pid for pid in self.ids if self._wanted(pid, usable)]
+        log.info('줄 매핑 시작: 목록 %d, 받을 공고 %d, LLM %s', self.listed, len(self.todo),
                  'yes' if usable else f'no({self.cause()})')
         fails = 0
-        for i, pid in enumerate(todo):
+        for i, pid in enumerate(self.todo):
+            self.next = i                        # 끊기면 이 공고부터 남은 공고다
             if fails >= STOP_AFTER_FAILS or self.clock() - t0 > RUN_LIMIT_S:
-                self.pending = len(todo) - i
                 break
             if i:
                 self.sleep(DETAIL_GAP_S)
@@ -190,6 +197,8 @@ class _Run:
                 continue
             fails = 0
             self._posting(pid, detail)
+        else:
+            self.next = len(self.todo)
 
     def _wanted(self, pid, usable):
         """받을 공고인가: 색인에 없거나, 색인의 키 중 needs_work가 참인 것이 있다."""
@@ -198,23 +207,37 @@ class _Run:
                                     for k in entry['lineKeys'])
 
     def _posting(self, pid, detail):
-        keys = []
-        for key, text, requirements in self.api.posting_lines(detail):
-            keys.append(key)
-            if key in self.done:                 # 같은 줄은 이번 실행에서 한 번만
-                continue
+        """공고 하나: 줄을 나누고 분류한 뒤(_decide, 예외면 그 공고만 실패) 기록을 쓰거나 묶음에 넣고, 색인에 넣거나 묶음을 기다린다."""
+        try:
+            keys, work = self._decide(detail)
+        except Exception as e:                   # 모양이 틀린 공고 하나가 뒤 공고를 막지 않게(머리 설명)
+            self.failed += 1
+            log.warning('공고 처리 실패 %d: %s', pid, type(e).__name__)
+            return
+        for key, text, rec, d in work:
             self.done.add(key)
-            rec = self.records.read(key)
-            if rec is None or needs_work(rec, self.mv, self.usable(), self.retry_failed):
-                self._line(key, text, requirements, rec)
-        keys = sorted(set(keys))
+            if rec is None or needs_work(rec, self.mv, self.usable(), self.retry_failed):   # 묶음을 보내며 LLM이 멈췄을 수 있다
+                self._line(key, text, rec, d)
         if {k for k, _, _, _ in self.batch} & set(keys):
             self.waiting.append((pid, keys))
         else:
             self._add(pid, keys)
 
-    def _line(self, key, text, requirements, rec):
-        d = self.rules.decide(text, requirements)
+    def _decide(self, detail):
+        """(정렬한 서로 다른 키, [(키, 글, 옛 기록, Decision)]). 부작용이 없다. 이번 실행에서 다룬 줄과 공고 안의 겹친 줄은 한 번만,
+        기록이 있고 needs_work가 거짓인 줄은 빼고 규칙으로 분류한다."""
+        keys, work, seen = [], [], set()
+        for key, text, requirements in self.api.posting_lines(detail):
+            keys.append(key)
+            if key in self.done or key in seen:  # 같은 줄은 이번 실행에서 한 번만
+                continue
+            seen.add(key)
+            rec = self.records.read(key)
+            if rec is None or needs_work(rec, self.mv, self.usable(), self.retry_failed):
+                work.append((key, text, rec, self.rules.decide(text, requirements)))
+        return sorted(set(keys)), work
+
+    def _line(self, key, text, rec, d):
         self.unknown += d.unknown
         base = rec['attempts'] if rec is not None and rec['mapVersion'] == self.mv else 0
         if not d.ask:
@@ -260,6 +283,7 @@ class _Run:
             self.store.write_index(self.index, now_iso())
 
     def _finish(self, started_at, cut):
+        self.pending = len(self.todo) - self.next
         if not cut and self.list_ok and self.list_complete and self.pending == 0:
             listed = {str(pid) for pid in self.ids}
             for pid in [p for p in self.index if p not in listed]:
@@ -292,9 +316,11 @@ def _take_lock(path):
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+    except OSError as e:                         # 잠금 때문이 아니어도 설명자는 닫는다
         os.close(fd)
-        raise Busy('다른 줄 매핑이 돌고 있습니다') from None
+        if isinstance(e, BlockingIOError):
+            raise Busy('다른 줄 매핑이 돌고 있습니다') from None
+        raise
     return fd
 
 

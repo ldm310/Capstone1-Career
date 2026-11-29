@@ -357,7 +357,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 - `categories`: L O B E D F A 중 이 줄이 재는 카테고리(CODES 차례, Q·S·H 없음).
 - `names`: (이름, 카테고리)마다 한 칸이고 이름은 정의의 정규 이름이다. `relation`은 팀 요건의 관계(예시 → `example`, 택1 → `choose`, 모두 → `all`, 능력만 → `none`)다. 줄 글 훑기·LLM으로 찾은 이름도 `none`이다(아래 예약 칸은 따로). 언어 이름(kind `language`)은 줄의 모든 카테고리마다 칸이 있다(C4 규칙 2의 c ≠ L 언어). 차례는 (이름 casefold, CODES, 종류, relation)이다.
 - `kinds`는 (종류, CODES), `branches`는 (BRANCHES, CODES) 차례다. kind는 정의의 30개 이름만 쓴다. kind `ai_tool`은 `kinds`에 쓰지 않고 `aiTool: true`로 쓴다.
-- `source`: `team`(쓸 수 있는 팀 요건 — '기타'가 아닌 능력이나 정의에 있는 기술 — 이 있는 줄), `rule`(그 밖에 규칙이 정함), `llm`(LLM이 정함).
+- `source`: `team`(정의에 있는 능력('기타' 아님)의 팀 요건이 하나라도 있는 줄. 능력이 '기타'이거나 정의에 없는 요건은 그 기술 이름만 쓰고 팀 자료로 치지 않는다), `rule`(그 밖에 규칙이 정함), `llm`(LLM이 정함).
 - 예약 이름 `정의에 없는 이름`(`classify.UNKNOWN_NAME`)
   - 뜻: 정의(`defs/techs.json`)에 없는 기술이 적힌 줄의 이름 칸이다. 그 기술 이름(공고 글)은 남기지 않고 이 이름으로 대신한다. 정의의 이름·별칭이 아니다. 팀 기술이면 능력의 종류(없으면 `other`)로, 능력이 줄 글로 정한 apply의 카테고리마다 한 칸을 두고, relation은 팀 관계다(같은 칸은 한 번). LLM이 낸 정의에 없는 이름도 LLM 자신의 카테고리마다 (`other`, `all`) 칸이 된다. 다만 규칙 칸이 팀 능력을 주면 그 칸이 대신한다.
   - 웹(C4 규칙 2): 이 이름은 `byTech`·`detectable`에 없으므로 그 칸의 값은 「모름」이다. relation이 `example`일 때만 같은 종류의 값(`byKind[kind].lv`)이 후보가 된다. 그래서 그 카테고리는 카테고리 LV 전체(규칙 5)로 점수를 내지 않는다.
@@ -408,14 +408,14 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
  "unknownTeamNames": 0,
  "llm": {"calls": 0, "timeouts": 0, "inputTokens": 0, "outputTokens": 0, "cacheWriteTokens": 0, "cacheReadTokens": 0, "usd": 0.0,
          "byModel": {"<응답 model>": {"calls": 0, "timeouts": 0, "inputTokens": 0, "outputTokens": 0, "cacheWriteTokens": 0, "cacheReadTokens": 0, "usd": 0.0}},
-         "capUsd": 10, "capReached": false, "pendingLines": 0, "estimateUsd": 0.0},
+         "capUsd": 10.0, "capReached": false, "pendingLines": 0, "estimateUsd": 0.0},
  "run": {"startedAt": "<ISO 8601 Z>", "finishedAt": "<ISO 8601 Z>", "complete": true}}
 ```
 
-- `listed`: 목록의 공고 수(목록을 받지 못하면 0). `listComplete`: 목록을 끝까지 받았는지. `postings`: 색인의 공고 수. `postingsFailed`: 이번에 상세를 받지 못한 공고 수. `postingsPending`: 시간 상한·연속 실패로 이번에 받지 않은 공고 수. `lines`: 색인의 서로 다른 키 수.
+- `listed`: 목록의 공고 수(목록을 받지 못하면 0). `listComplete`: 목록을 끝까지 받았는지. `postings`: 색인의 공고 수. `postingsFailed`: 이번에 상세를 받지 못했거나 다루지 못한 공고 수(아래 '매핑 실행'). `postingsPending`: 시간 상한·연속 실패·끊김으로 이번에 받지 않은 공고 수(끊기면 그때 처리하던 공고와 그 뒤 공고). `lines`: 색인의 서로 다른 키 수.
 - `byStatus`: 상태마다 줄 수(excluded는 reason으로 나눔). `bySource`·`byCategory`·`topNames`는 `mapped` 줄만 센다. `byCategory`는 그 카테고리가 있는 줄 수다. `topNames`는 이름이 나온 줄 수의 `[이름, 수]` 목록이다. 수가 큰 차례, 같으면 이름(casefold) 차례로 20개(「Claude 임시값」)이고, 예약 이름은 넣지 않는다. `byCause`: 원인 8가지마다 줄 수(상태와 무관).
 - `unknownTeamNames`·`mapVersion`은 작업자만 쓰는 칸이다(웹은 옮기지 않는다).
-- `llm`: 비용 기록의 누계(`calls`는 답을 받은 호출, `timeouts`는 답이 없는 클라이언트 시간 초과, `usd`는 누계 금액, `byModel`은 응답 model마다)와 `capUsd`(10), `capReached`(LLM을 쓸 수 없는 원인이 `cap_reached`인지. 이번 실행에서 비용 기록을 쓰지 못했어도 참)다.
+- `llm`: 비용 기록의 누계(`calls`는 답을 받은 호출, `timeouts`는 답이 없는 클라이언트 시간 초과, `usd`는 누계 금액, `byModel`은 응답 model마다)와 `capUsd`(10.0), `capReached`(LLM을 쓸 수 없는 원인이 `cap_reached`인지. 이번 실행에서 비용 기록을 쓰지 못했어도 참)다.
   - `pendingLines`: 다음 실행이 LLM을 쓸 수 있을 때 보낼 줄 수(cause가 UNAVAILABLE인 줄 + cause가 FAILED이고 attempts < 3인 줄). 3번을 다 쓴 줄은 `byStatus`·`byCause`에만 보인다.
   - `estimateUsd`: 그 줄을 지금 누계에서 보낼 때의 추정 금액(「Claude 임시값」, `llm.estimate_usd`. Sonnet은 누계 $5까지, 그 뒤 Haiku, $10에서 멈춤). 키 없이 처음 배포한 뒤 사용자에게 알릴 금액이다.
 - `run`: `finishedAt`은 매 실행 끝에 쓴다(끊겨도). `complete`는 목록을 끝까지 받았고, 남은 공고·상세를 받지 못한 공고가 없고, 끊기지 않았을 때만 참이다.
@@ -435,7 +435,8 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 
 - 작업자가 시작할 때 자식 프로세스로 한 번, 그리고 서버에서 손으로 `--map-postings [--retry-failed]`로 돈다. 매핑 잠금 `.mapping.lock`은 작업자 잠금 `.worker.lock`과 따로다(작업자가 도는 동안 그 자식이 매핑을 돌린다). 다른 매핑이 잠금을 잡고 있으면 돌지 않는다. LLM은 잠금을 잡은 뒤에만 연다(비용 기록은 한 프로세스만 쓴다).
 - 차례: 목록(진행 중 공고)을 받는다 → 받을 공고(새 공고, 그리고 다시 분류할 줄이 있는 공고)의 상세를 목록 차례로 1초 간격으로 받는다 → 줄마다 규칙으로 정하고, 정하지 못한 줄은 LLM 묶음(20줄씩, `llm.BATCH`)으로 보낸다(LLM을 쓸 수 없으면 대체 답이나 `undecided`와 그 원인) → 기록·색인·점검 숫자를 쓴다. 같은 줄은 한 실행에서 한 번만 분류한다.
-- 멈춤: 상세가 5번 연속 실패하거나 실행이 60분을 넘으면 멈추고, 받지 않은 공고는 `postingsPending`이다(「Claude 임시값」 1초·60분·5번·25개). 404는 실패로 세지 않는다. 상세 실패는 `postingsFailed`로 세고 다음 공고로 간다. 분석 요청 대기열은 막지 않는다(작업자와 따로 돈다).
-- 끊김(예외·SIGTERM): 그때까지의 색인·점검 숫자를 쓰고 잠금을 푼 뒤 끝난다. LLM 묶음에 남아 아직 보내지 않은 줄은 기록하지 않고, 그 줄이 있는 공고도 색인에 넣지 않는다(다음 실행이 다시 한다).
+- 멈춤: 상세가 5번 연속 실패하거나 실행이 60분을 넘으면 멈춘다(「Claude 임시값」 1초·60분·5번·25개). 시간 상한·연속 실패·끊김(아래)으로 받지 않은 공고는 `postingsPending`이다. 404는 실패로 세지 않는다. 상세 실패는 `postingsFailed`로 세고 다음 공고로 간다. 분석 요청 대기열은 막지 않는다(작업자와 따로 돈다).
+- 공고 하나를 다루다 백엔드 오류 밖의 예외(예: 상세 모양 검사를 지난 `techs[]`의 항목이 객체가 아님)가 나면 그 공고도 `postingsFailed`로 세고 다음 공고로 간다(연속 실패에는 넣지 않는다). 그 공고의 줄은 하나도 쓰지 않고 색인에도 넣지 않는다(줄을 모두 분류한 뒤에 쓴다). 같은 줄이 뒤 공고에 있으면 그 공고에서 정한다. 그래서 모양이 틀린 공고 하나가 뒤 공고를 막지 않는다. 기록 쓰기·LLM 묶음의 예외는 실행을 끊는다.
+- 끊김(예외·SIGTERM): 그때까지의 색인·점검 숫자를 쓰고 잠금을 푼 뒤 끝난다. 그때 처리하던 공고(색인에 넣지 못함)와 그 뒤 공고는 `postingsPending`으로 센다(받을 공고를 다 받은 뒤 마지막 묶음에서 끊기면 0). LLM 묶음에 남아 아직 보내지 않은 줄은 기록하지 않고, 그 줄이 있는 공고도 색인에 넣지 않는다(다음 실행이 다시 한다).
 - 비용 기록을 쓰지 못하면(OSError) 이번 실행에서는 LLM에 더 보내지 않는다. 그 묶음과 남은 줄은 대체 답(없으면 `undecided`)과 원인 `cap_reached`로 쓴다(다음 시작이 다시 보낸다). 로그에는 예외 종류만 남긴다.
-- 작업자 로그(수만): `줄 매핑 시작: 목록 N, 받을 공고 M, LLM yes|no(원인)`, `공고 목록 실패: <예외 종류>`, `공고 상세 실패 <번호>: <예외 종류>`, `줄 매핑 끝: 공고 a/목록 b, 줄 c, 매핑 d, 뺌 e, 못 정함 f, 실패 g(시도를 다 쓴 줄 j), 공고 실패 h, 남은 공고 i`(j는 attempts 3을 다 쓴 `failed` 줄).
+- 작업자 로그(수만): `줄 매핑 시작: 목록 N, 받을 공고 M, LLM yes|no(원인)`, `공고 목록 실패: <예외 종류>`, `공고 상세 실패 <번호>: <예외 종류>`, `공고 처리 실패 <번호>: <예외 종류>`, `줄 매핑 끝: 공고 a/목록 b, 줄 c, 매핑 d, 뺌 e, 못 정함 f, 실패 g(시도를 다 쓴 줄 j), 공고 실패 h, 남은 공고 i`(j는 attempts 3을 다 쓴 `failed` 줄).
