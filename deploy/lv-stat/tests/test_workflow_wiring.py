@@ -34,6 +34,30 @@ def runs(patterns, files):
     return any(re.search(p, f) for p in patterns for f in files if f)
 
 
+def job_block(text, name):
+    """'  <name>:' 잡의 글. 다음 잡 이름(두 칸 들여쓴 키) 앞에서 끊는다."""
+    start = text.index(f'\n  {name}:')
+    nxt = re.compile(r'\n  [\w-]+:').search(text, start + 1)
+    return text[start:nxt.start() if nxt else len(text)]
+
+
+PIP_FLAG = re.compile(r'--(isolated|no-input|disable-pip-version-check|require-hashes|only-binary=:all:|no-deps)(?=[\s\\]|$)')
+
+
+def pip_flags(text):
+    """pip 을 부르는 곳(-m pip 부터 -r 앞까지)의 플래그만. 주석이나 다른 줄에 적힌 플래그는 세지 않는다."""
+    start = text.index('-m pip')
+    return set(PIP_FLAG.findall(text[start:text.index('-r ', start)]))
+
+
+def drop_flag(text, flag):
+    """플래그를 주석이 아닌 첫 줄(pip 을 부르는 줄)에서만 지운 사본. 주석에 같은 플래그가 있어도 그대로 둔다."""
+    lines = text.split('\n')
+    i = next(i for i, l in enumerate(lines) if flag in l and not l.lstrip().startswith('#'))
+    lines[i] = lines[i].replace(flag + ' ', '', 1)
+    return '\n'.join(lines)
+
+
 class WorkflowWiringTest(unittest.TestCase):
     def setUp(self):
         self.cd = CD.read_text(encoding='utf-8')
@@ -78,8 +102,14 @@ class WorkflowWiringTest(unittest.TestCase):
             self.assertTrue(runs(lv, [path]), path)
 
     def lv_stat_job(self):
+        return job_block(CI.read_text(encoding='utf-8'), 'lv-stat')
+
+    def test_lv_stat_job_text_stops_at_the_next_job(self):
         ci = CI.read_text(encoding='utf-8')
-        return ci[ci.index('\n  lv-stat:'):]
+        later = ci + '\n  later-job:\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n'
+        self.assertNotIn('later-job', job_block(later, 'lv-stat'))
+        self.assertEqual(job_block(later, 'lv-stat'), job_block(ci, 'lv-stat'))
+        self.assertEqual(self.lv_stat_job(), job_block(ci, 'lv-stat'))
 
     def test_lv_stat_ci_builds_the_llm_venv_from_the_lock_and_runs_llm_tests_strictly(self):
         job = self.lv_stat_job()
@@ -104,11 +134,17 @@ class WorkflowWiringTest(unittest.TestCase):
                 self.assertEqual(r.returncode == 0, ok, r.stdout)
 
     def test_ci_and_deploy_install_the_llm_venv_with_the_same_pip_flags(self):
-        flag = r'--(isolated|no-input|disable-pip-version-check|require-hashes|only-binary=:all:|no-deps)(?=[\s\\]|$)'
         script = (ROOT / 'deploy/lv-stat/deploy_worker.sh').read_text(encoding='utf-8')
         want = {'isolated', 'no-input', 'disable-pip-version-check', 'require-hashes', 'only-binary=:all:', 'no-deps'}
-        self.assertEqual(set(re.findall(flag, self.lv_stat_job())), want)
-        self.assertEqual(set(re.findall(flag, script)), want)
+        for name, text in (('ci', self.lv_stat_job()), ('deploy', script)):
+            with self.subTest(text=name):
+                self.assertEqual(text.count('-m pip'), 1)   # pip 을 부르는 곳이 하나뿐이어야 그 플래그를 본다
+                self.assertEqual(pip_flags(text), want)
+            for gone in ('--only-binary=:all:', '--require-hashes'):   # 주석에 적힌 플래그로는 통과하지 않는다
+                with self.subTest(text=name, gone=gone):
+                    cut = drop_flag(text, gone)
+                    self.assertNotEqual(cut, text)
+                    self.assertNotEqual(pip_flags(cut), want)
 
 
 if __name__ == '__main__':
