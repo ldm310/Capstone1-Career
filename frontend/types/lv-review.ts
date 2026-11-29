@@ -46,6 +46,8 @@ export interface ReviewUnitSpec {
   max: number;
   enums?: Record<string, string[]>;
   identifiers?: string[];
+  targetIdentifier?: string;
+  boundEnums?: Record<string, string>;
 }
 export type ReviewSemanticField = { key: string; required: boolean } & (
   | { type: "enum" | "enumList" | "flags"; allowed: string[] }
@@ -57,7 +59,10 @@ export interface ReviewOption {
   verdicts: ReviewVerdict[];
   semanticFields: ReviewSemanticField[];
   requiredFactKinds: string[];
+  conditionalFactKinds?: Record<string, string[]>;
   sdkOperations?: Record<string, string[]>;
+  sdkTargetOperations?: Record<string, Record<string, string[]>>;
+  excludedAuthOperations?: string[];
 }
 export interface ReviewVariable {
   id: string;

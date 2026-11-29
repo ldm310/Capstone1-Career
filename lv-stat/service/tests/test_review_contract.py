@@ -136,6 +136,80 @@ class ReviewContractTest(unittest.TestCase):
         self.assertEqual(validate_link(negative, link(negative, verdict="fail"), self.cat), {})
         self.reject(negative, semantic=semantics)
 
+    def test_api7_needs_facts_for_settings_presence_and_absence(self):
+        def item(*more):
+            return synthetic_item("backend.api.API7", "API7.external_call", ["external_call", *more], "B")
+        def semantic(timeout, handling, kind="external"):
+            return {"callType": kind, "timeout": timeout, "failureHandling": handling}
+        self.reject(item(), verdict="fail", semantic=semantic("no", "yes"))
+        self.reject(item(), semantic=semantic("yes", "yes"))
+        for kinds, verdict, values in [
+            (["timeout", "failure_handler"], "accept", semantic("yes", "yes")),
+            (["timeout_absent", "failure_handler"], "fail", semantic("no", "yes")),
+            (["timeout_absent"], "fail", semantic("no", "unknown")),
+            (["internal_destination"], "exempt", semantic("unknown", "unknown", "internal")),
+        ]:
+            current = item(*kinds)
+            self.assertEqual(validate_link(current, link(current, verdict=verdict, semantic=values), self.cat), values)
+        self.reject(item(), verdict="fail", semantic=semantic("unknown", "unknown"))
+        current = item("timeout", "failure_handler")
+        current["facts"][1]["relation"] = "different_call"
+        self.reject(current, semantic=semantic("yes", "yes"))
+
+    def test_api8_external_and_db_cache_require_activation(self):
+        def item(*kinds):
+            return synthetic_item("backend.api.API8", "API8.cache", ["cache", *kinds], "B")
+        def choice(kind):
+            return {"cacheType": kind, "units": [{"anchorFactId": "f0"}]}
+        for kind, extra in [("external", []), ("db", ["invalidation"])]:
+            current = item("expiry", "activation", *extra)
+            self.assertEqual(validate_link(current, link(current, semantic=choice(kind)), self.cat), choice(kind))
+            self.reject(item("expiry", *extra), semantic=choice(kind))
+        self.reject(item("expiry", "activation"), semantic=choice("db"))
+        self.reject(item("expiry", "invalidation"), semantic={"units": [{"anchorFactId": "f0"}]})
+
+    def test_unruled_tuning_needs_coverage_of_the_selected_operation(self):
+        def item(*kinds):
+            return synthetic_item("database.depth", "db.depth.unruled", ["db_operation", *kinds], "D")
+        def choice(criterion):
+            return {"operations": [{"anchorFactId": "f0", "criterion": criterion}]}
+        self.reject(item(), semantic=choice("tuning"))
+        self.reject(item("tuning"), semantic=choice("tuning"))
+        current = item("tuning", "scope_coverage")
+        self.assertEqual(validate_link(current, link(current, semantic=choice("tuning")), self.cat), choice("tuning"))
+        current["facts"][-1]["relation"] = "different_query"
+        self.reject(current, semantic=choice("tuning"))
+        plain = item()
+        self.assertEqual(validate_link(plain, link(plain, semantic=choice("index")), self.cat), choice("index"))
+        multiple = item("db_operation", "tuning", "scope_coverage")
+        double = {"operations": [{"anchorFactId": k, "criterion": "tuning"} for k in ("f0", "f1")]}
+        self.reject(multiple, semantic=double)
+
+    def test_baas_methods_respect_the_calculators_sdk_and_target(self):
+        for option in ("fe.api_url", "fe.api_file"):
+            item = synthetic_item("api_calls", option, ["request"])
+            def choice(sdk, target, op):
+                return {"baas": [{"anchorFactId": "f0", "sdk": sdk, "collection": target, "operation": op}]}
+            for sdk, target, op in [
+                ("firebase", "items", "getCountFromServer"), ("firebase", "items", "onSnapshot"),
+                ("firebase", "items", "doc.get"), ("firebase", "items", "getDocsFromServer"),
+                ("firebase", "storage", "uploadBytes"), ("firebase", "rtdb:items", "onChildChanged"),
+                ("firebase", "auth", "signInAnonymously"), ("firebase", "functions:summarize", "call"),
+                ("supabase", "rpc:summarize", "call"), ("supabase", "storage:images", "uploadToSignedUrl"),
+            ]:
+                data = choice(sdk, target, op)
+                self.assertEqual(validate_link(item, link(item, semantic=data), self.cat), data)
+            for sdk, target, op in [("supabase","items","getCountFromServer"), ("firebase","items","uploadBytes"),
+                                    ("firebase","functions:../unsafe","call"), ("supabase","auth","getSession")]:
+                self.reject(item, semantic=choice(sdk, target, op))
+            auth = choice("supabase", "auth", "signInWithOtp")
+            self.reject(item, semantic=auth)
+            item["localUnits"][0]["baasOperation"] = "signInWithOtp"
+            self.assertEqual(validate_link(item, link(item, semantic=auth), self.cat), auth)
+            self.reject(item, semantic=choice("supabase", "auth", "signOut"))
+            item["localUnits"][0]["baasOperation"] = "getSession"
+            self.reject(item, semantic=choice("supabase", "auth", "getSession"))
+
     def test_actual_calculator_criteria(self):
         option = self.variables["D"]["database.depth"]["options"][0]
         criteria = option["semanticFields"][0]["allowed"]["enums"]["criterion"]
@@ -190,6 +264,13 @@ class ReviewContractTest(unittest.TestCase):
         for command in self.fx["invalidCommands"]:
             with self.subTest(command=command["case"]), self.assertRaises(ReviewError):
                 validate_link(item, command["command"], self.cat)
+        for row in self.fx["optionCases"]:
+            with self.subTest(case=row["case"]):
+                if row["valid"]:
+                    self.assertEqual(validate_link(row["item"], row["command"], self.cat), row["command"]["semantic"])
+                else:
+                    with self.assertRaises(ReviewError):
+                        validate_link(row["item"], row["command"], self.cat)
         for template in self.fx["commands"]:
             self.assertIn(template["command"]["action"], {"link","revoke","reanalyse"})
             r = template["receipt"]

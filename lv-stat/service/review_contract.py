@@ -154,8 +154,15 @@ def _unit_list(field, value, selected, bindings):
         identity = (local["repo"], local["project"], local["unitId"])
         _require(identity not in seen_units, "duplicate_unit")
         seen_units.add(identity)
-        _require(all(unit[name] in choices for name, choices in enums.items()), "invalid_semantic")
-        _require(all(_identifier(unit[name]) for name in identifiers), "invalid_semantic")
+        for name, choices in enums.items():
+            bound_field = allowed.get("boundEnums", {}).get(name)
+            bound_value = local.get(bound_field) if bound_field else None
+            _require(unit[name] in choices or (_identifier(unit[name]) and unit[name] == bound_value), "invalid_semantic")
+        for name in identifiers:
+            segments = [unit[name]]
+            if name == allowed.get("targetIdentifier") and isinstance(unit[name], str):
+                segments = unit[name].split(":", 1)
+            _require(all(_identifier(segment) for segment in segments), "invalid_semantic")
         if field["type"] == "routeList":
             _require(_route(unit["path"]), "invalid_semantic")
     return sorted((dict(unit) for unit in value), key=_canonical)
@@ -178,6 +185,18 @@ def _field(field, value, selected, bindings):
     return dict(value)
 
 
+def _baas_operation(option, unit, local):
+    sdk, target, operation = unit["sdk"], unit["collection"], unit["operation"]
+    groups = option["sdkTargetOperations"][sdk]
+    if ":" in target:
+        return operation in groups.get(target.split(":", 1)[0] + ":", [])
+    if operation in groups["collection"] or operation in groups.get(target, []):
+        return True
+    # S2는 이 경우에만 고정 동작 표 대신 실제 SDK 메서드 이름을 읽는다.
+    return (sdk == "supabase" and target == "auth" and _identifier(operation)
+            and operation == local.get("baasOperation") and operation not in option["excludedAuthOperations"])
+
+
 def _semantic(option, semantic, selected, bindings):
     fields = {f["key"]: f for f in option["semanticFields"]}
     _require(semantic.keys() <= fields.keys() and all(not f["required"] or k in semantic for k, f in fields.items()),
@@ -186,7 +205,7 @@ def _semantic(option, semantic, selected, bindings):
     if option["id"] in ("fe.api_url", "fe.api_file"):
         _require(len(result) == 1, "invalid_semantic")
         for unit in result.get("baas", []):
-            _require(unit["operation"] in option["sdkOperations"][unit["sdk"]], "invalid_semantic")
+            _require(_baas_operation(option, unit, bindings[unit["anchorFactId"]]), "invalid_semantic")
     return result
 
 
@@ -196,7 +215,11 @@ def _backend_verdict(option, semantic):
     if option == "API7.external_call":
         if semantic["callType"] == "internal":
             return "exempt"
-        return "accept" if semantic["timeout"] == semantic["failureHandling"] == "yes" else "fail"
+        checks = (semantic["timeout"], semantic["failureHandling"])
+        if "no" in checks:
+            return "fail"
+        _require(checks == ("yes", "yes"), "insufficient_evidence")
+        return "accept"
     if option == "sec4_api":
         if semantic["kind"] in ("admin", "none") or (semantic["kind"] == "self" and semantic["target_in"] == "none"):
             return "exempt"
@@ -204,6 +227,33 @@ def _backend_verdict(option, semantic):
         _require(checked == (semantic["owner_check"] == "yes"), "inconsistent_verdict")
         return "accept" if checked else "fail"
     return None
+
+
+def _check_fact_conditions(option, semantic, selected):
+    kinds = {f["kind"] for f in selected.values()}
+    conditions = option.get("conditionalFactKinds", {})
+    required = set(option["requiredFactKinds"])
+    if option["id"] == "db.depth.unruled":
+        # 로컬 단위마다 대응하는 튜닝·범위 증명이 있어야 한다. 다른 쿼리의 증명을 돌려쓸 수 없다.
+        proof_kinds = set(conditions["operations.criterion:tuning"])
+        tuning_relations = []
+        for unit in semantic["operations"]:
+            if unit["criterion"] == "tuning":
+                tuning_relations.append(selected[unit["anchorFactId"]]["relation"])
+        required.update(proof_kinds if tuning_relations else ())
+        _require(len(set(tuning_relations)) == len(tuning_relations), "unrelated_evidence")
+        for kind in proof_kinds:
+            relations = {f["relation"] for f in selected.values() if f["kind"] == kind}
+            _require(relations == set(tuning_relations), "insufficient_evidence")
+    else:
+        selectors = {f"{key}:{value}" for key, value in semantic.items() if isinstance(value, str)}
+        if option["id"] == "API7.external_call" and semantic["callType"] == "internal":
+            selectors = {"callType:internal"}
+        for selector in selectors:
+            required.update(conditions.get(selector, []))
+        if len(kinds) > 1:
+            _require(len({f["relation"] for f in selected.values()}) == 1, "unrelated_evidence")
+    _require(kinds == required, "insufficient_evidence")
 
 
 def validate_link(item, command, catalog):
@@ -230,25 +280,26 @@ def validate_link(item, command, catalog):
     _require(item.get("scope") in ("individual", "common") and selected, "insufficient_evidence")
     bindings = _indexed(item.get("localUnits"), "factId")
     kinds = {f["kind"] for f in selected.values()}
-    required = set(option["requiredFactKinds"])
     typed_verdict = oid in ("API4.response_shape", "API7.external_call", "sec4_api")
-    if verdict == "fail" and not typed_verdict:
-        # 미충족은 실제 반례 또는 전 범위 검토에만 결속한다. 긍정 단위를 지어내지 않는다.
-        _require(not semantic and kinds & {"counterexample", "scope_coverage"}, "insufficient_evidence")
-        _require(kinds <= required | {"counterexample", "scope_coverage"}, "invalid_selection")
-    else:
-        _require(kinds == required, "insufficient_evidence")
     local_ids = set(selected) & bindings.keys()
     _require(local_ids, "unbound_unit")
     for k in local_ids:
         _require(all(isinstance(bindings[k].get(f), str) and bindings[k][f] for f in ("repo", "project", "unitId")), "unbound_unit")
     _require(len({(bindings[k]["repo"], bindings[k]["project"]) for k in local_ids}) == 1, "unrelated_evidence")
-    if len(kinds) > 1:
-        _require(len({f["relation"] for f in selected.values()}) == 1, "unrelated_evidence")
     if verdict == "fail" and not typed_verdict:
+        # 미충족은 실제 반례 또는 전 범위 검토에만 결속한다.
+        _require(not semantic and kinds & {"counterexample", "scope_coverage"}, "insufficient_evidence")
+        permitted = set(option["requiredFactKinds"]) | {"counterexample", "scope_coverage"}
+        for more in option.get("conditionalFactKinds", {}).values():
+            permitted.update(more)
+        _require(kinds <= permitted, "invalid_selection")
+        _require(len({f["relation"] for f in selected.values()}) == 1, "unrelated_evidence")
         return {}
     result = _semantic(option, semantic, selected, bindings)
+    _check_fact_conditions(option, result, selected)
     expected = _backend_verdict(oid, result)
     if expected is not None:
-        _require(len(selected) == 1 and verdict == expected, "inconsistent_verdict")
+        primary = option["requiredFactKinds"][0]
+        candidates = [k for k, f in selected.items() if f["kind"] == primary]
+        _require(len(candidates) == 1 and candidates[0] in bindings and verdict == expected, "inconsistent_verdict")
     return result
