@@ -312,16 +312,18 @@ class EvidenceTests(unittest.TestCase):
 
     def test_normal_task_and_flask_paths_publish_only_their_pinned_lines(self):
         normal = ("src/task-list.ts", "flask-app/routes.py", "src/task-list-renderer-integration.ts")
-        for path in normal:
+        embedded = tuple("src/legacy" + prefix + "x" * 36 + ".ts" for prefix in ("sk-ant-api03-", "sk-proj-"))
+        pinned = normal + embedded
+        for path in pinned:
             source = self.directory / path
             source.parent.mkdir(exist_ok=True)
             source.write_text("request()\n")
-        git(self.directory, "add", *normal)
+        git(self.directory, "add", *pinned)
         git(self.directory, "commit", "-qm", "synthetic ordinary paths")
         commit = git(self.directory, "rev-parse", "HEAD")
         person, index = self.member(sha=commit)
         forbidden = ("sk-proj-" + "z" * 24, "sk-ant-" + "y" * 24, "sk-" + "x" * 24)
-        for path in (*normal, *("src/" + part + "/client.ts" for part in forbidden)):
+        for path in (*pinned, *("src/" + part + "/client.ts" for part in forbidden)):
             with self.subTest(path=path):
                 position = dict(path=path, start=1, end=1)
                 t = dict(target_id="t1", repo="local", var="api_calls", template="fe.api_url",
@@ -334,6 +336,7 @@ class EvidenceTests(unittest.TestCase):
                     self.assertEqual((ref["path"], ref["commit"], ref["start"], ref["end"]), (path, commit, 1, 1))
                 else:
                     self.assertEqual(row["reason"], "sensitive_source")
+                    self.assertEqual(row["facts"], [])
                     self.assertEqual(row["sourceRefs"], [])
 
     def test_only_verified_full_rebinding_emits_original_item_and_current_local_unit(self):

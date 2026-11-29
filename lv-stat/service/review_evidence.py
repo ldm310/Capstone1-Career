@@ -21,7 +21,7 @@ BLOCK_PATH = re.compile(
     r"\.env|(?:^|[._ -])(?:secrets?|credentials?|passwords?|passwd|tokens?|keys?|certificates?|"
     r"keystore|service[-_]?accounts?|private[-_]?keys?|api[-_]?keys?|id_(?:rsa|dsa|ed25519|ecdsa))"
     r"(?:[._ -]|$)|(?:secret|token|privatekey|apikey|credential)"
-    r"|(?:gh[pousr]_|github_pat_|AKIA[0-9A-Z])|(?<![a-z0-9])sk-(?:ant-|proj-)?[a-z0-9_-]{12,}"
+    r"|(?:gh[pousr]_|github_pat_|AKIA[0-9A-Z])|(?:sk-(?:ant|proj)-|(?<![a-z0-9])sk-)[a-z0-9_-]{12,}"
     r"|google[-_]services\.json", re.I)
 BLOCK_CONTENT = re.compile(
     rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|sk-(?:ant-|proj-)?)[A-Za-z0-9_-]{12,}"
