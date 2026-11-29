@@ -149,6 +149,7 @@ export interface ReviewReceipt extends ReviewRequest {
   observedJobId: string | null;
 }
 export interface ReviewHistoryEvent {
+  action: "link" | "revoke" | "apply";
   decisionId: string;
   revision: number;
   at: string;

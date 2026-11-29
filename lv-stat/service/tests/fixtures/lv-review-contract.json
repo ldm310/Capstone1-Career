@@ -2729,6 +2729,7 @@
           "variableId": "api_calls",
           "source": "admin",
           "state": "saved",
+          "action": "link",
           "canRevoke": true
         }
       ]

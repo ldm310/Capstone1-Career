@@ -939,6 +939,7 @@ async function history(
       category,
       variableId: d.variableId,
       source: "admin",
+      action: d.active === false && idOk(d.supersedes) ? "revoke" : "link",
       state,
       canRevoke: active(d),
     });
@@ -996,6 +997,7 @@ async function history(
         category: item.category,
         variableId: d.variableId,
         source: app.source,
+        action: "apply",
         state: app.effect,
         canRevoke: active(d),
       });

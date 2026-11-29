@@ -743,3 +743,52 @@ test("프론트 미지원 스택의 고정 출처 다섯 종류를 열고 민감
     }
   }
 });
+
+test("저장한 판정과 그 취소, 새 관측의 자동 적용 이력을 구별한다", async () => {
+  const { fx, owner, ob } = await currentObservation();
+  const source = { ...fx.ledger.decisions[0], ...owner };
+  const cancellation = {
+    ...source,
+    decisionId: "decision-revoked",
+    active: false,
+    revision: 2,
+    supersedes: source.decisionId,
+  };
+  await put(path.join(relativeReview, "ledger.json"), {
+    ...fx.ledger,
+    revision: 2,
+    decisions: [source, cancellation],
+    receipts: {},
+  });
+  ob.applications = [
+    { ...fx.applications[0], itemId: ob.items[0].itemId, source: "auto" },
+  ];
+  await put(
+    path.join(relativeReview, "members", memberId, jobId + ".json"),
+    ob,
+  );
+  const response = await call("decisions", "?memberId=" + memberId);
+  expect(response.status).toBe(200);
+  expect(response.body.events).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        decisionId: source.decisionId,
+        source: "admin",
+        canRevoke: false,
+        action: "link",
+      }),
+      expect.objectContaining({
+        decisionId: cancellation.decisionId,
+        source: "admin",
+        canRevoke: false,
+        action: "revoke",
+      }),
+      expect.objectContaining({
+        decisionId: source.decisionId,
+        source: "auto",
+        canRevoke: false,
+        action: "apply",
+      }),
+    ]),
+  );
+});
