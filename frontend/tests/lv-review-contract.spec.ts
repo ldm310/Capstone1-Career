@@ -194,12 +194,12 @@ async function put(relative: string, value: unknown) {
   await writeFile(file, JSON.stringify(value));
   return file;
 }
-async function publish() {
+async function publish(review?: { analyzedAt: string; ruleRevision: number }) {
   const profile = v2Profile(subject, (p) => {
     p.jobId = jobId;
     p.namespace = ns;
   });
-  await put("profiles/" + memberId + ".json", profile);
+  await put("profiles/" + memberId + ".json", { ...profile, ...review });
   await put("jobs/" + jobId + ".json", {
     id: jobId,
     namespace: ns,
@@ -345,7 +345,7 @@ async function currentObservation() {
   const fx = await fixture();
   const owner = { memberId, jobId };
   const ob = { ...fx.observations[0], ...owner };
-  await publish();
+  await publish({ analyzedAt: ob.analyzedAt, ruleRevision: ob.ruleRevision });
   await put(
     path.join(relativeReview, "members", memberId, jobId + ".json"),
     ob,
@@ -791,4 +791,70 @@ test("저장한 판정과 그 취소, 새 관측의 자동 적용 이력을 구�
       }),
     ]),
   );
+});
+
+test("게시 프로필과 판·시각이 맞는 관측만 상세·적용 이력·접수에 사용한다", async () => {
+  const { fx, owner, ob } = await currentObservation();
+  const local = path.join(relativeReview, "members", memberId, jobId + ".json");
+  const requests = path.join(dir, "lv-stat", relativeReview, "requests");
+  const decision = {
+    ...fx.ledger.decisions[0],
+    memberId: "b".repeat(32),
+    scope: "common",
+  };
+  await put(path.join(relativeReview, "ledger.json"), {
+    ...fx.ledger,
+    decisions: [decision],
+    receipts: {},
+  });
+  const application = { ...fx.applications[0], itemId: ob.items[0].itemId };
+  const detailQuery = itemsQuery + "&itemId=" + ob.items[0].itemId;
+  for (const mismatch of ["ruleRevision", "analyzedAt", "legacy"]) {
+    const snapshot = { ...ob, applications: [application] };
+    if (mismatch === "ruleRevision") snapshot.ruleRevision++;
+    if (mismatch === "analyzedAt")
+      snapshot.analyzedAt = "2026-11-29T00:00:00.001Z";
+    if (mismatch === "legacy") await publish();
+    await put(local, snapshot);
+    const page = await call("items", itemsQuery);
+    expect(page.body, mismatch).toMatchObject({
+      detailAvailability: "needsReanalysis",
+      catalogRevision: null,
+      total: 0,
+      items: [],
+    });
+    expect(page.body.summary).toContainEqual({ category: "F", unknown: 2 });
+    expect((await call("members")).body.members[0].detailAvailability).toBe(
+      "needsReanalysis",
+    );
+    expect((await call("items", detailQuery)).status).toBe(404);
+    expect(
+      (await call("decisions", "?memberId=" + memberId)).body.events,
+    ).toEqual([]);
+    const cmd = {
+      ...fx.request.command,
+      ...owner,
+      requestId: randomUUID(),
+      expectedRuleRevision: fx.ledger.revision,
+    };
+    expect((await call("decisions", "", cmd)).status).toBe(404);
+    await expect(
+      stat(path.join(requests, cmd.requestId + ".json")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  }
+  await publish({ analyzedAt: ob.analyzedAt, ruleRevision: ob.ruleRevision });
+  await put(local, { ...ob, applications: [application] });
+  expect((await call("items", detailQuery)).status).toBe(200);
+  expect(
+    (await call("decisions", "?memberId=" + memberId)).body.events[0],
+  ).toMatchObject({ action: "apply" });
+  expect(
+    (
+      await call("decisions", "", {
+        ...fx.request.command,
+        ...owner,
+        expectedRuleRevision: fx.ledger.revision,
+      })
+    ).status,
+  ).toBe(202);
 });

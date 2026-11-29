@@ -226,6 +226,7 @@ type Member = {
   memberId: string;
   jobId: string;
   analyzedAt: string;
+  ruleRevision: number | null;
   latest: Job;
   login: string;
   publishedJobs: Set<string>;
@@ -298,6 +299,7 @@ async function membersIn(namespace: string): Promise<Member[]> {
       memberId,
       jobId: p.jobId,
       analyzedAt: p.analyzedAt,
+      ruleRevision: count(p.ruleRevision) ? p.ruleRevision : null,
       login: p.login,
       latest: group[0],
       publishedJobs: new Set(
@@ -323,6 +325,13 @@ function page<T>(items: T[], start = 0) {
     values: items.slice(start, start + 20),
   };
 }
+function matchesPublishedProfile(ob: Row, member: Member) {
+  return (
+    member.ruleRevision !== null &&
+    ob.ruleRevision === member.ruleRevision &&
+    ob.analyzedAt === member.analyzedAt
+  );
+}
 async function observation(ns: string, member: Member) {
   const obj = await record(
     [...nsParts(ns), "members", member.memberId],
@@ -332,7 +341,7 @@ async function observation(ns: string, member: Member) {
     obj.memberId === member.memberId &&
     obj.jobId === member.jobId &&
     idOk(obj.catalogRevision) &&
-    count(obj.ruleRevision) &&
+    matchesPublishedProfile(obj, member) &&
     Array.isArray(obj.items)
     ? obj
     : null;
@@ -954,7 +963,8 @@ async function history(
       ob?.schema !== "lv-review-observation/1" ||
       ob.jobId !== jobId ||
       ob.memberId !== member.memberId ||
-      !timestamp(ob.analyzedAt)
+      !timestamp(ob.analyzedAt) ||
+      (jobId === member.jobId && !matchesPublishedProfile(ob, member))
     )
       continue;
     for (const app of rows(ob.applications)) {
