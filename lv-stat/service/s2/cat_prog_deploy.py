@@ -789,15 +789,47 @@ _SHELL_CLI = re.compile(r'\s*' + _CLI_PREFIX + r"""(?P<quote>['"]?)""" + _CLI_NA
                         + r'(?:@[\w.^~-]+)?(?P=quote)(?=\s|$|[;&|)`])', re.I)
 _SHELL_SSH = re.compile(r'\s*' + _SSH_TARGET, re.I)
 _SHELL_C = re.compile(r'\s*' + _CMD_PREFIX + r'(?:[\w.-]*/)*(?:bash|dash|ksh|sh|zsh)\s+-[a-zA-Z]*c\s+')
-_SHELL_TOKENS = re.compile(rf"""{_SH_QUOTED}|\\.|(?P<separator>[;&|(`\n])|['"].*""", re.S)
 _QUOTED_WORD = re.compile(_SH_QUOTED)
+
+
+def _shell_command_starts(command):
+    """셸 구분자와 명령 치환 뒤의 실행 위치. 치환이 끝나면 바깥 인용 상태로 돌아간다."""
+    yield 0
+    context = 'shell'
+    parents = []
+    pos = 0
+    while pos < len(command):
+        ch = command[pos]
+        pos += 1
+        if ch == '\\':
+            pos += 1
+        elif ch == "'" and context == 'shell':
+            end = command.find("'", pos)
+            if end < 0:
+                return
+            pos = end + 1
+        elif ch == '"' and context != 'arithmetic':
+            context = 'shell' if context == 'double_quote' else 'double_quote'
+        elif ch == '$' and command.startswith('(', pos):
+            pos += 1
+            parents.append(context)
+            # $((…))는 산술식이다. $(…)만 새 셸 명령을 시작한다.
+            context = 'arithmetic' if command.startswith('(', pos) else 'shell'
+            if context == 'shell':
+                yield pos
+        elif ch == '(' and context != 'double_quote':
+            parents.append(context)
+            if context == 'shell':
+                yield pos
+        elif ch == ')' and parents and context != 'double_quote':
+            context = parents.pop()
+        elif context == 'shell' and ch in ';&|`\n':
+            yield pos
 
 
 def _shell_cli_providers(command, nested=False):
     """설정값의 셸 명령과 SSH 대상 뒤 원격 명령에서 실행한 PaaS CLI."""
-    starts = [0]
-    starts.extend(m.end() for m in _SHELL_TOKENS.finditer(command) if m.lastgroup == 'separator')
-    for start in starts:
+    for start in _shell_command_starts(command):
         ssh = _SHELL_SSH.match(command, start)
         if ssh:
             start = ssh.end()

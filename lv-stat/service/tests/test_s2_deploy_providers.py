@@ -291,6 +291,31 @@ class DeployProvidersTest(unittest.TestCase):
         self.assertEqual([(i["line"], i["rule"], i["providers"]) for i in items],
                          [(1, rule, ["Dokku"]), (1, rule, [])])
 
+    def test_command_substitution_in_npm_and_workflow_run_block(self):
+        cases = [
+            ('url="$(vercel deploy --prod)"', ["Vercel"]),
+            ("url='$(vercel deploy --prod)'", []),
+            (r'url="\$(vercel deploy --prod)"', []),
+            (r'url="\\$(vercel deploy --prod)"', ["Vercel"]),
+            ('''url="$(printf '%s' "$(vercel deploy --prod)") ; netlify deploy"''', ["Vercel"]),
+            ('''url="$(printf '%s' '; netlify deploy' && vercel deploy --prod)"''', ["Vercel"]),
+            ("""count="$((vercel + 1))"; printf '%s' 'netlify deploy'""", []),
+        ]
+        scripts = {f"deploy:{index}": command for index, (command, _) in enumerate(cases)}
+        workflow = ("name: ship\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n"
+                    "      - run: |\n" + "".join(f"          {command}\n" for command, _ in cases))
+        wf_path = ".github/workflows/ship.yml"
+        files = {"package.json": json.dumps({"scripts": scripts}, indent=2), wf_path: workflow}
+        home = build_person(self.tmp, [("ship", [(OWN, "ship config", files, "2026-01-07")])])
+        run_s2(home, "cat_prog_deploy.py")
+        items = out_json(home, "vars-deploy.json")["stats"]["repos"]["01-ship"]["items"]
+        for path, first, rule in (("package.json", 3, "deploy.npm-script.cmd.paas-cli@spike1"),
+                                  (wf_path, 8, "deploy.wf.cmd.paas-cli@spike1")):
+            for line, (command, expected) in enumerate(cases, first):
+                with self.subTest(path=path, command=command):
+                    self.assertEqual([(i["rule"], i["providers"]) for i in items if i["path"] == path and i["line"] == line],
+                                     [(rule, expected)])
+
     def test_items_of_unknown_target_kinds_have_no_names_of_their_own(self):
         # 배포 항목도 같다: 대상을 모르는 근거(배포·꺼진 배포·다른 CI)는 줄 글의 PaaS 낱말과 관계없이 []이고,
         # 같은 줄·같은 잡의 클라우드·k8s·PaaS 근거는 제 이름을 받는다. 그런 근거와 같은 줄의 ssh 항목(9번 줄 gcloud compute ssh,
