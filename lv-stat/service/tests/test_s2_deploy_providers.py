@@ -81,6 +81,40 @@ TARGET_LINE_CASES = [("deploy.npm-script.cmd.ssh-scp-rsync@spike1", '    "deploy
                      ("deploy.wf.cmd.ssh-scp-rsync@spike1", "          rsync -avz dist/ u@h:/srv  # then: kubectl apply -f k8s/", []),
                      ("deploy.wf.cmd.deploy-script-call@spike1", "        run: ./deploy.sh && ssh u@localhost 'kubectl apply -f k8s/'", [])]
 
+# 낱말 하나로 맞던 PaaS 이름(Vercel·Netlify·Heroku·Railway·Firebase Hosting·Dokku·CapRover·Koyeb)은 명령 꼴에서만 낸다(최종 검토 고침):
+# 명령의 시작(줄 맨 앞·YAML '- '·'키:' 뒤, ; & | ( ` 따옴표 뒤, sudo·env·환경 변수·npx 등 패키지 실행기·경로 다음)에 쓴 그 CLI,
+# 'git push heroku|dokku', 'uses:' 액션 이름. PaaS 설정 파일은 규칙 이름(RULE_PROVIDERS)으로 낸다. 대상이 적힌 근거(S3·Lambda·k8s·
+# Cloud Run·Terraform)의 버킷·함수·파일·서비스·변수 이름에 든 낱말은 이름이 아니다.
+ANCHOR_FALSE_CASES = [("deploy.wf.cmd.cloud-deploy@spike1", "        run: aws s3 sync dist s3://my-netlify-mirror", ["AWS", "S3"]),
+                      ("deploy.wf.cmd.cloud-deploy@spike1", "        run: aws s3 cp build s3://koyeb-assets/ --recursive", ["AWS", "S3"]),
+                      ("deploy.wf.cmd.cloud-deploy@spike1", "        run: aws lambda update-function-code --function-name heroku-sync", ["AWS", "Lambda"]),
+                      ("deploy.wf.cmd.k8s-apply@spike1", "        run: kubectl apply -f k8s/vercel-proxy.yml", ["Kubernetes"]),
+                      ("deploy.wf.cmd.cloud-deploy@spike1", "        run: gcloud run deploy firebase-bridge --source .", ["GCP"]),
+                      ("deploy.wf.cmd.iac-apply@spike1", "        run: terraform apply -var app=dokku-box -var host=caprover.example.com", ["Terraform"]),
+                      ("deploy.npm-script.cmd.cloud-deploy@spike1", '    "deploy": "aws s3 sync dist s3://railway-static",', ["AWS", "S3"]),
+                      ("deploy.other-ci.cmd.cloud-deploy@spike1", "    - aws s3 sync dist s3://vercel-old --delete", ["AWS", "S3"])]
+ANCHOR_KEEP_CASES = [("deploy.wf.cmd.paas-cli@spike1", "        run: npx vercel --prod --token=X", ["Vercel"]),
+                     ("deploy.wf.cmd.paas-cli@spike1", "        run: VERCEL_ORG_ID=x vercel deploy --prod", ["Vercel"]),
+                     ("deploy.npm-script.cmd.paas-cli@spike1", '    "deploy": "vercel --prod",', ["Vercel"]),
+                     ("deploy.wf.cmd.paas-cli@spike1", "        run: npx netlify-cli@17 deploy --prod --dir=dist", ["Netlify"]),
+                     ("deploy.other-ci.cmd.paas-cli@spike1", "    sh 'npx netlify deploy --prod'", ["Netlify"]),
+                     ("deploy.wf.cmd.paas-cli@spike1", "        run: npx firebase-tools deploy --only hosting", ["Firebase Hosting"]),
+                     ("deploy.wf.cmd.paas-cli@spike1", "        run: heroku container:release web -a app", ["Heroku"]),
+                     ("deploy.wf.cmd.paas-cli@spike1", "        run: git push -f heroku HEAD:main", ["Heroku"]),
+                     ("deploy.wf.cmd.paas-cli@spike1", "          railway up --service api", ["Railway"]),
+                     ("deploy.wf.cmd.paas-cli@spike1", "        run: npx @railway/cli up", ["Railway"]),
+                     ("deploy.script.name+cmd.paas-cli@spike1", "caprover deploy -h https://captain.example.com -a app", ["CapRover"]),
+                     ("deploy.script.name+cmd.paas-cli@spike1", "sudo koyeb service redeploy app/api", ["Koyeb"]),
+                     ("deploy.wf.cmd.ssh-scp-rsync@spike1", "        run: ssh u@h 'cd app && git pull' && dokku ps:rebuild app", ["Dokku"]),
+                     ("deploy.wf.uses.paas-deploy-action@spike1", "      - uses: amondnet/vercel-action@v25", ["Vercel"]),
+                     ("deploy.wf.uses.paas-deploy-action@spike1", "      - uses: nwtgck/actions-netlify@v3.0", ["Netlify"]),
+                     ("deploy.wf.uses.paas-deploy-action@spike1", "      - uses: netlify/actions/cli@master", ["Netlify"]),
+                     ("deploy.wf.uses.paas-deploy-action@spike1", "      - uses: FirebaseExtended/action-hosting-deploy@v0", ["Firebase Hosting"]),
+                     ("deploy.wf.uses.paas-deploy-action@spike1", "      - uses: w9jds/firebase-action@master", ["Firebase Hosting"]),
+                     ("deploy.wf.uses.paas-deploy-action@spike1", "      - uses: bervProject/railway-deploy@main", ["Railway"]),
+                     ("deploy.wf.uses.paas-deploy-action@spike1", "      - uses: dokku/github-action@master", ["Dokku"]),
+                     ("deploy.wf.uses.paas-deploy-action@spike1", "      - uses: caprover/deploy-from-github@v1.1.2", ["CapRover"]),
+                     ("deploy.wf.uses.paas-deploy-action@spike1", "      - {name: ship, uses: koyeb/action-git-deploy@v1}", ["Koyeb"])]
 # 한 레포에 내보내는 근거와 아닌 것을 섞는다. 워크플로: 꺼진 배포 단계(if: false, 7번 줄)와 레지스트리 push만 하는 단계(9번 줄).
 # GitLab CI: 한 줄에 Terraform 적용과 kubectl 배포(4번 줄). README: 배포 주소(3번 줄, 흔적).
 OFF_WF = ("name: ship\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n"
@@ -159,6 +193,12 @@ class DeployProvidersTest(unittest.TestCase):
                           (9, "deploy", "deploy.wf.cmd.ssh-scp-rsync@spike1", []),
                           (10, "deploy", "deploy.wf.cmd.cloud-deploy@spike1", ["AWS", "S3"])])
         self.assertEqual(dep["variables"]["deploy.repos"]["value"], 1)
+
+    def test_paas_word_names_need_a_command_form(self):
+        # 낱말 하나로 맞던 PaaS 이름은 명령 꼴(명령 시작의 CLI·git push 원격·uses: 액션 이름)에서만 낸다. 버킷·함수·파일·변수 이름의
+        # 낱말은 대상이 아니다(최종 검토 고침). 명령 꼴의 이름은 그대로 받는다.
+        self.assertEqual(probe(self.home, PROBE, json.dumps([(r, t) for r, t, _ in ANCHOR_FALSE_CASES + ANCHOR_KEEP_CASES])),
+                         [w for _, _, w in ANCHOR_FALSE_CASES + ANCHOR_KEEP_CASES])
 
     def test_unknown_target_evidence_has_no_names(self):
         # ssh·scp·rsync·셀프 호스트·배포 스크립트 이름만인 근거는 대상을 모른다 → [](부록 A 23번 「꼬리표」 EC2·NCP).

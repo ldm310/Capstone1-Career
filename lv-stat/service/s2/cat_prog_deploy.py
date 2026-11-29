@@ -737,6 +737,29 @@ PAAS_FILES = [  # (규칙 이름, 경로 정규식, 내용 조건(없으면 None
     ('cloud.codedeploy-appspec', re.compile(r'(^|/)appspec\.ya?ml$'), re.compile(r'^\s*(hooks|files)\s*:', re.M), 'cloud'),
 ]
 # 2판 고침 1: 배포 근거의 대상 이름(「Claude 정의」, 2026-11-28). 이름은 정의 파일의 이름·별칭이다(techtags가 정규 이름으로 바꿈).
+# 낱말 하나로 맞던 PaaS 줄(Vercel·Netlify·Heroku·Railway·Firebase Hosting·Dokku·CapRover·Koyeb)은 명령 꼴에만 맞춘다(최종 검토 고침):
+# 명령의 시작에 쓴 그 CLI(_cli), 'git push heroku|dokku', 'uses:' 액션 이름(_uses). PaaS 설정 파일은 규칙 이름(RULE_PROVIDERS)이 맡는다.
+# 대상이 적힌 근거의 버킷·함수·파일·호스트·변수 이름에 든 낱말(s3://my-netlify-mirror 등)은 대상이 아니다.
+# 명령의 시작: 줄 맨 앞(YAML '- '·'키:'·블록 스칼라 표시 뒤 포함), 흐름 매핑의 '{키:'·', 키:' 뒤, ; & | ( ` 따옴표 뒤. 그다음 sudo·env·
+# 환경 변수 대입, 패키지 실행기(npx·bunx·pnpx와 그 옵션, pnpm·yarn·bun(dlx·exec·x), npm exec), 경로(./node_modules/.bin/ 등)는 건너뛴다.
+# 명령 이름 끝은 @판(npx netlify-cli@17) 뒤의 빈칸·줄 끝·따옴표·; & | ) `다(vercel-deploy.sh 같은 다른 이름은 아님).
+_CMD_AT = (r'(?:^\s*(?:-\s+)?(?:[\w-]+\s*:\s*(?:[|>][-+]?\s*)?)?|[{,]\s*[\w-]+\s*:\s*|[;&|(`\'"]\s*)'
+           r'(?:sudo\s+)?(?:env\s+)?(?:\w+=\S*\s+)*'
+           r'(?:(?:npx|bunx|pnpx)\s+(?:-{1,2}[\w-]+(?:=\S+)?\s+)*|(?:pnpm|yarn|bun)\s+(?:dlx\s+|exec\s+|x\s+)?|npm\s+exec\s+(?:--\s+)?)?'
+           r'(?:[\w.-]*/)*')
+_CMD_END = r'(?:@[\w.^~-]+)?(?=\s|$|[\'";&|)`])'
+
+
+def _cli(names):
+    """명령의 시작에 쓴 CLI 이름(names: 정규식 '|' 목록)"""
+    return _CMD_AT + '(?:' + names + ')' + _CMD_END
+
+
+def _uses(word):
+    """'uses:' 뒤 액션 이름(@판 앞, owner/repo/경로)에 든 낱말"""
+    return r'\buses\s*:\s*["\']?[^\s"\'@#]*' + word
+
+
 PROVIDERS = [  # (정규식(대소문자 무시), 원어 이름). 근거 줄 글에 맞는 줄의 이름을 모두 합친다
     (r'aws-actions/amazon-ecs-deploy|\baws\s+ecs\s|\bcopilot\s+(svc|app|job)\s+deploy', ['AWS', 'ECS']),
     (r'aws-lambda-deploy|appleboy/lambda-action|\baws\s+lambda\s|\bsam\s+deploy', ['AWS', 'Lambda']),
@@ -747,14 +770,18 @@ PROVIDERS = [  # (정규식(대소문자 무시), 원어 이름). 근거 줄 글
     (r'aws-actions/|\baws\s+(deploy|ssm|lightsail)\s', ['AWS']),
     (r'google-github-actions/|\bgcloud\s', ['GCP']),
     (r'\bazure/|\baz\s+(webapp|containerapp|functionapp|staticwebapp)\b', ['Azure']),
-    (r'vercel', ['Vercel']), (r'netlify', ['Netlify']), (r'superfly/|\bfly(ctl)?\s+deploy', ['Fly.io']),
-    (r'railway', ['Railway']), (r'render-deploy|api\.render\.com', ['Render']), (r'heroku', ['Heroku']),
-    (r'firebase', ['Firebase Hosting']), (r'cloudflare/|\bwrangler\s', ['Cloudflare']),
+    (_cli('vercel') + '|' + _uses('vercel'), ['Vercel']), (_cli('netlify|netlify-cli') + '|' + _uses('netlify'), ['Netlify']),
+    (r'superfly/|\bfly(ctl)?\s+deploy', ['Fly.io']),
+    (_cli('railway|@railway/cli') + '|' + _uses('railway'), ['Railway']), (r'render-deploy|api\.render\.com', ['Render']),
+    (_cli('heroku') + r'|\bgit\s+push\s+(?:-{1,2}[\w-]+\s+)*heroku\b|' + _uses('heroku'), ['Heroku']),
+    (_cli('firebase|firebase-tools') + '|' + _uses('firebase'), ['Firebase Hosting']), (r'cloudflare/|\bwrangler\s', ['Cloudflare']),
     (r'serverless/github-action|\b(serverless|sls)\s+deploy', ['Serverless Framework']),
     (r'\bhelm\s+(upgrade|install)\b', ['Kubernetes', 'Helm']), (r'\bargocd\s+app\s+sync', ['Kubernetes', 'ArgoCD']),
     (r'\bkubectl\b|\bskaffold\s|azure/k8s-deploy', ['Kubernetes']),
     (r'\bterraform\s+apply\b|hashicorp/tfc-workflows', ['Terraform']), (r'\bpulumi\s+up\b|pulumi/actions', ['Pulumi']),
-    (r'\bansible-playbook\b', ['Ansible']), (r'dokku', ['Dokku']), (r'caprover', ['CapRover']), (r'koyeb', ['Koyeb'])]
+    (r'\bansible-playbook\b', ['Ansible']),
+    (_cli('dokku') + r'|\bgit\s+push\s+(?:-{1,2}[\w-]+\s+)*dokku\b|' + _uses('dokku'), ['Dokku']),
+    (_cli('caprover') + '|' + _uses('caprover'), ['CapRover']), (_cli('koyeb') + '|' + _uses('koyeb'), ['Koyeb'])]
 RULE_PROVIDERS = {'paas.vercel': ['Vercel'], 'paas.netlify': ['Netlify'], 'paas.fly': ['Fly.io'], 'paas.render': ['Render'], 'paas.railway': ['Railway'],
                   'paas.heroku-procfile': ['Heroku'], 'paas.heroku-yml': ['Heroku'], 'paas.heroku-appjson': ['Heroku'], 'paas.gae': ['GCP'],
                   'paas.do-app': ['DigitalOcean'], 'paas.amplify': ['AWS', 'Amplify'], 'paas.firebase': ['Firebase Hosting'], 'paas.apprunner': ['AWS', 'App Runner'],
