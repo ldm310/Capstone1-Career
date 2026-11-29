@@ -15,6 +15,7 @@ import path from "node:path";
 import type * as MappingLinesRoute from "@/app/api/lv-stat/mapping/lines/route";
 import type * as MappingRoute from "@/app/api/lv-stat/mapping/route";
 import type * as Lines from "@/lib/lv-stat/lines";
+import type * as MappingView from "@/lib/lv-stat/mapping-view";
 import type * as DemoAccount from "@/lib/server/demo-account";
 import type * as Competitors from "@/lib/server/lv-competitors";
 import type * as LvLines from "@/lib/server/lv-lines";
@@ -1762,4 +1763,92 @@ test.describe("mapping lines api", () => {
     ]);
     expect(requests).toEqual([]);
   });
+});
+
+// 관리자 매핑 화면(/admin?tab=lv-mapping)의 숫자 줄과 이름표. 화면 분기는 RDS 관리자 확인 뒤라 여기서는 순수 함수만 본다.
+test.describe("mapping view", () => {
+  let mappingSummaryLines: typeof MappingView.mappingSummaryLines;
+  let lineStatusLabels: typeof MappingView.lineStatusLabels;
+
+  // 순수 모듈이지만 위 describe처럼 beforeAll에서 읽는다(모듈이 없으면 이 describe만 실패한다).
+  test.beforeAll(async () => {
+    ({ mappingSummaryLines, lineStatusLabels } =
+      await import("@/lib/lv-stat/mapping-view"));
+  });
+
+  test("summary lines leave excluded lines out of the mapping rate", () => {
+    expect(mappingSummaryLines(mappingReport())).toEqual([
+      "공고 12개 · 줄 100개",
+      "매핑 60줄 (85.7%) · 뺀 줄 30줄은 매핑률 분모에서 뺌",
+      "뺀 줄: 코드 품질·보안·임베디드 10 · 카테고리 변수에 해당하지 못함 20",
+      "못 정한 줄 7 · 실패한 줄 3",
+      "이유별 줄: LLM 꺼짐 7 · 호출 실패 2 · 답 모양이 틀림 1",
+      "출처: 팀 자료 30 · 규칙 20 · LLM 10",
+      "카테고리별 줄: 프로그래밍 활용 12 · 운영 배포 9 · 백엔드 개발 30 · 데이터 엔지니어 4 · 데이터베이스 15 · 프론트엔드 앱 3 · AI 기술 6",
+      "자주 나온 이름: Java 14 · Spring 11",
+      "마지막 실행: 목록 13개(다 받음) · 상세 실패 0개 · 남은 공고 0개 · 다 끝남",
+      "LLM 4번(Sonnet 3 · Haiku 1) · $0.0426 / $10",
+      "LLM을 기다리는 줄 10 · 예상 $0.0310",
+    ]);
+  });
+
+  test("the LLM cap shows, and no countable lines gives a dash (Review Focus 4, web side)", () => {
+    const r = mappingReport();
+    expect(
+      mappingSummaryLines({
+        ...r,
+        llm: { ...r.llm, usd: 10, capReached: true },
+      })[9],
+    ).toBe("LLM 4번(Sonnet 3 · Haiku 1) · $10.0000 / $10 · 상한에 닿아 멈춤");
+    expect(
+      mappingSummaryLines({
+        ...r,
+        lines: 30,
+        byStatus: {
+          mapped: 0,
+          excluded_qsh: 10,
+          excluded_none: 20,
+          undecided: 0,
+          failed: 0,
+        },
+      })[1],
+    ).toBe("매핑 0줄 (—) · 뺀 줄 30줄은 매핑률 분모에서 뺌");
+  });
+
+  test("an incomplete run, zero causes and an unknown cause key show as written (Review Focus 3, web side)", () => {
+    const r = mappingReport(),
+      zero = Object.fromEntries(Object.keys(r.byCause).map((c) => [c, 0]));
+    const partial = mappingSummaryLines({
+      ...r,
+      listComplete: false,
+      postingsFailed: 5,
+      postingsPending: 3,
+      run: { ...r.run, complete: false },
+      byCause: { ...zero, new_cause: 2 },
+    });
+    expect(partial[8]).toBe(
+      "마지막 실행: 목록 13개(일부만 받음) · 상세 실패 5개 · 남은 공고 3개 · 다 끝나지 않음",
+    );
+    // 끝까지 돌았지만 상세 실패가 있으면 run.complete가 거짓이다(Task A9). 끝 글은 run.complete만 본다.
+    expect(
+      mappingSummaryLines({
+        ...r,
+        postingsFailed: 2,
+        run: { ...r.run, complete: false },
+      })[8],
+    ).toBe(
+      "마지막 실행: 목록 13개(다 받음) · 상세 실패 2개 · 남은 공고 0개 · 다 끝나지 않음",
+    );
+    expect(partial[4]).toBe("이유별 줄: new_cause 2");
+    expect(mappingSummaryLines({ ...r, byCause: zero })[4]).toBe(
+      "이유별 줄: 없음",
+    );
+  });
+
+  test("status labels", () =>
+    expect(lineStatusLabels).toEqual({
+      excluded_none: "카테고리 변수에 해당하지 못함",
+      undecided: "못 정한 줄",
+      failed: "실패한 줄",
+    }));
 });

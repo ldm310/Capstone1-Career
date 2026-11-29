@@ -244,3 +244,49 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 - `관리자만 접근할 수 있습니다.` — `adminOnly`(mapping/lines/route.ts) · 줄 목록 GET 403: 로그인한 회원이 관리자(`memberRole`이 `ADMIN`)가 아닐 때(조회 조건보다 먼저 본다)
 - `조회 조건을 확인해 주세요.` — `badQuery`(mapping/lines/route.ts) · 줄 목록 GET 400: `status`가 `excluded_none`·`undecided`·`failed`가 아니거나 `offset`이 0~100000 정수가 아닐 때
 - `매핑 줄 목록을 불러오지 못했어요.` — `GET`(mapping/lines/route.ts `unexpected`) · 줄 목록 GET 500: 세션·역할·공고 색인·줄 기록을 읽다 예상하지 못한 오류(DB, 파일 권한, 그 자리가 폴더 등)가 났을 때
+
+### 관리자 매핑 화면
+
+`/admin?tab=lv-mapping`이 그리는 글이다. 관리자만 열고, 스테이징 스위치가 꺼진 서버에서는 404다. 관리자 탭 목록에는 넣지 않는다. 파일은 `frontend/components/admin/lv-mapping-board.tsx`와 `frontend/lib/lv-stat/mapping-view.ts`다. 위 `### 매핑 점검`의 API 글(`error`)은 받은 그대로 보인다. 답에 글이 없으면(끊김·JSON 아님) 그 API의 500 글(`매핑 점검 숫자를 불러오지 못했어요.`·`매핑 줄 목록을 불러오지 못했어요.`)을 보인다.
+
+- `LV 공고 줄 매핑` — 제목(lv-mapping-board.tsx) · 화면을 그릴 때. 화면 영역 이름(aria-label)도 같다
+- `불러오는 중…` — 읽는 글(lv-mapping-board.tsx) · 점검 숫자나 줄 목록을 읽는 동안 그 자리에
+- `아직 매핑 점검 숫자가 없어요.` — 숫자 자리(lv-mapping-board.tsx) · 숫자 API의 `report`가 null일 때
+
+숫자 줄 11개(mapping-view.ts `mappingSummaryLines`)는 `report`가 있을 때 숫자 자리에 아래 차례로 한 줄씩 보인다.
+
+- `공고 {n}개 · 줄 {n}개` — 숫자 줄 1 · `postings`·`lines`
+- `매핑 {n}줄 ({n.n}%) · 뺀 줄 {n}줄은 매핑률 분모에서 뺌` — 숫자 줄 2 · 매핑률 = `mapped` ÷ (`mapped` + `undecided` + `failed`), 소수 첫째 자리(0.1 단위 반올림). 분모가 0이면 `({n.n}%)` 자리에 `(—)`. 뺀 줄 = `excluded_qsh` + `excluded_none`
+- `뺀 줄: 코드 품질·보안·임베디드 {n} · 카테고리 변수에 해당하지 못함 {n}` — 숫자 줄 3 · `excluded_qsh`·`excluded_none`
+- `못 정한 줄 {n} · 실패한 줄 {n}` — 숫자 줄 4 · `undecided`·`failed`
+- `이유별 줄: <이유> {n} · …` — 숫자 줄 5 · `byCause`에서 0이 아닌 이유. 아래 이유 이름을 그 차례로 쓰고, 모르는 키는 그 뒤에 report의 키 차례로 키 그대로 쓴다. 모두 0이거나 없으면 `이유별 줄: 없음`
+- `출처: 팀 자료 {n} · 규칙 {n} · LLM {n}` — 숫자 줄 6 · `bySource`(`team`·`rule`·`llm`, mapped 줄만 셈)
+- `카테고리별 줄: 프로그래밍 활용 {n} · 운영 배포 {n} · 백엔드 개발 {n} · 데이터 엔지니어 {n} · 데이터베이스 {n} · 프론트엔드 앱 {n} · AI 기술 {n}` — 숫자 줄 7 · `byCategory`(`L`·`O`·`B`·`E`·`D`·`F`·`A`). 0도 쓴다. 이름은 s2/calc.py `NAMES`다
+- `자주 나온 이름: <이름> {n} · …` — 숫자 줄 8 · `topNames` 차례. 없으면 `자주 나온 이름: 없음`
+- `마지막 실행: 목록 {n}개(다 받음) · 상세 실패 {n}개 · 남은 공고 {n}개 · 다 끝남` — 숫자 줄 9 · `listed`·`postingsFailed`·`postingsPending`. `listComplete`가 거짓이면 `(다 받음)` 자리에 `(일부만 받음)`. 끝 글은 `run.complete`만 본다: 거짓이면 `다 끝남` 자리에 `다 끝나지 않음`(끝까지 돌았어도 상세 실패가 있으면 거짓이다)
+- `LLM {n}번(Sonnet {n} · Haiku {n}) · ${n.nnnn} / $<상한>` — 숫자 줄 10 · `llm.calls`, `llm.byModel` 중 이름이 `claude-sonnet-`·`claude-haiku-`로 시작하는 모델의 `calls` 합, `llm.usd`(소수 넷째 자리), `<상한>`은 `capUsd` 그대로. `capReached`가 참이면 끝에 ` · 상한에 닿아 멈춤`
+- `LLM을 기다리는 줄 {n} · 예상 ${n.nnnn}` — 숫자 줄 11 · `llm.pendingLines`·`llm.estimateUsd`(소수 넷째 자리)
+
+이유 이름(숫자 줄 5가 쓰는 차례)이다.
+
+- `LLM 꺼짐` — 이유 `llm_off`(mapping-view.ts `lineCauseLabels`) · 숫자 줄 5에서 그 이유가 0이 아닐 때
+- `키 없음` — 이유 `no_key`(mapping-view.ts `lineCauseLabels`) · 숫자 줄 5에서 그 이유가 0이 아닐 때
+- `SDK 없음` — 이유 `no_sdk`(mapping-view.ts `lineCauseLabels`) · 숫자 줄 5에서 그 이유가 0이 아닐 때
+- `$10 상한` — 이유 `cap_reached`(mapping-view.ts `lineCauseLabels`) · 숫자 줄 5에서 그 이유가 0이 아닐 때
+- `키 거절` — 이유 `key_rejected`(mapping-view.ts `lineCauseLabels`) · 숫자 줄 5에서 그 이유가 0이 아닐 때
+- `호출 실패` — 이유 `api_error`(mapping-view.ts `lineCauseLabels`) · 숫자 줄 5에서 그 이유가 0이 아닐 때
+- `답 모양이 틀림` — 이유 `bad_output`(mapping-view.ts `lineCauseLabels`) · 숫자 줄 5에서 그 이유가 0이 아닐 때
+- `LLM 거절` — 이유 `refusal`(mapping-view.ts `lineCauseLabels`) · 숫자 줄 5에서 그 이유가 0이 아닐 때
+
+줄 목록(`GET /api/lv-stat/mapping/lines`)의 글이다. 줄 글은 API가 그때 백엔드에서 찾아 준 글(`text`)을 그대로 보인다.
+
+- `카테고리 변수에 해당하지 못함` — 상태 단추(mapping-view.ts `lineStatusLabels`, `excluded_none`) · 화면을 그릴 때. 처음 고른 단추다. 단추를 누르면 그 종류의 첫 쪽을 읽는다
+- `못 정한 줄` — 상태 단추(mapping-view.ts `lineStatusLabels`, `undecided`) · 화면을 그릴 때
+- `실패한 줄` — 상태 단추(mapping-view.ts `lineStatusLabels`, `failed`) · 화면을 그릴 때
+- `줄 상태` — 상태 단추 묶음 이름(lv-mapping-board.tsx, aria-label) · 화면을 그릴 때
+- `줄 글을 불러오지 못했어요.` — 줄 글 자리(lv-mapping-board.tsx) · 그 줄의 `text`가 null일 때
+- `<출처> · 공고 {n}개` — 줄마다(lv-mapping-board.tsx) · `<출처>`는 `팀 자료`·`규칙`·`LLM`(mapping-view.ts `lineSourceLabels`), `{n}`은 `postingCount`
+- `공고 <번호>` — 공고 링크(lv-mapping-board.tsx) · 줄의 `postings`(3개까지)마다. `<번호>`는 `jobId`의 `be:` 뒤이고, 링크(`href`)는 새 탭에서 연다
+- `해당하는 줄이 없어요.` — 줄 목록(lv-mapping-board.tsx) · 그 종류의 줄이 없을 때(`total` 0)
+- `LV 공고 줄 페이지` — 쪽 넘김 이름(lv-mapping-board.tsx, `ListPagination`의 aria-label) · 줄 목록 아래. 쪽마다 20줄
+- `다시 시도` — 단추(lv-mapping-board.tsx) · 점검 숫자나 줄 목록을 읽지 못해 그 오류 글을 보일 때 그 아래에. 누르면 그것만 다시 읽는다
