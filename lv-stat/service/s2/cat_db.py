@@ -532,6 +532,7 @@ def extract(person):
     # ---------------- S5 대상
     targets = []
     tid = Counter()
+    omitted = defaultdict(Counter)
 
     def add_target(var, short, rk, template, material, rule_result, tr, priority, group=None, stop_rule=None, why=None):
         tid[short] += 1
@@ -578,14 +579,26 @@ def extract(person):
             if not files:
                 continue
             mat = dict(files=files[:3], commits=[], text=f'규칙 밖 스택: {tech}')
-            add_target(V_TABLES, 'tables', rk, 'db.tables.unruled', mat, f'안 뽑힌 것(규칙 밖 스택 {tech})', 'has_trace', 1, why='안 뽑힌 것')
-            add_target(V_DEPTH, 'depth', rk, 'db.depth.unruled', mat, f'안 뽑힌 것(규칙 밖 스택 {tech}), 규칙 깊이 {rdepth}', 'has_trace', 1 if rdepth < 5 else 6, why='안 뽑힌 것')
+            table_target = add_target(V_TABLES, 'tables', rk, 'db.tables.unruled', mat, f'안 뽑힌 것(규칙 밖 스택 {tech})', 'has_trace', 1, why='안 뽑힌 것')
+            depth_target = add_target(V_DEPTH, 'depth', rk, 'db.depth.unruled', mat, f'안 뽑힌 것(규칙 밖 스택 {tech}), 규칙 깊이 {rdepth}', 'has_trace', 1 if rdepth < 5 else 6, why='안 뽑힌 것')
+            if tech == 'peewee':
+                missing_paths = {tr['path'] for tr in trs} - {f['path'] for f in mat['files']}
+                for target in (table_target, depth_target):
+                    proof = _peewee_proof(r, target, bool(missing_paths))
+                    if proof:
+                        target['review'] = proof
         # 애매한 것: transaction() 매니저 사용
         if rdepth < 4:
-            for d in [x for x in sc.amb_tx if x['mine']][:5]:
+            ambiguous = [x for x in sc.amb_tx if x['mine']]
+            if len(ambiguous) > 5:
+                omitted[V_DEPTH][rk] += len(ambiguous) - 5
+            for d in ambiguous[:5]:
                 mat = dict(files=[dict(path=d['path'], start=d['line'], end=min(d.get('end') or d['line'] + 40, d['line'] + 80))], commits=[])
-                add_target(V_DEPTH, 'depth', rk, 'db.tx.ambiguous', mat, '애매한 것(transaction() 매니저 사용 확인 못 함)', 'has_trace',
+                target = add_target(V_DEPTH, 'depth', rk, 'db.tx.ambiguous', mat, '애매한 것(transaction() 매니저 사용 확인 못 함)', 'has_trace',
                            2 if depth_val < 4 else 6, group=f'{person.pid}.{KEY}.tx.{rk}', stop_rule='first_yes', why='애매한 것')
+                proof = _review_tx(r, target)
+                if proof:
+                    target['review'] = proof
         # 애매한 것: Prisma 목록·문서형 DB 튜닝
         if rdepth < 5:
             pl = [d for d in sc.access if d['mine'] and d['stack'] == 'prisma' and 'Prisma 호출' == d.get('what')]
@@ -595,6 +608,8 @@ def extract(person):
                 lines = t.split('\n')
                 if d['line'] - 1 < len(lines) and 'findMany' in lines[d['line'] - 1]:
                     pl_files.append(d)
+            if len(pl_files) > 4:
+                omitted[V_DEPTH][rk] += len(pl_files) - 4
             for d in pl_files[:4]:
                 mat = dict(files=[dict(path=d['path'], start=max(1, d['line'] - 15), end=d['line'] + 45)], commits=[])
                 add_target(V_DEPTH, 'depth', rk, 'db.tuning.prisma_list', mat, 'Prisma 목록 조회(규칙으로 판정 안 함)', 'has_trace', 2 if depth_val < 5 else 6,
@@ -606,8 +621,8 @@ def extract(person):
                         lines = (r.text(d['path']) or '').split('\n')
                         if d['line'] - 1 < len(lines) and __import__('re').search(r'\.(find|aggregate)\s*\(', lines[d['line'] - 1]):
                             dd.append(d)
-                    if len(dd) >= 3:
-                        break
+            if len(dd) > 3:
+                omitted[V_DEPTH][rk] += len(dd) - 3
             for d in dd[:3]:
                 mat = dict(files=[dict(path=d['path'], start=max(1, d['line'] - 20), end=d['line'] + 40)], commits=[])
                 add_target(V_DEPTH, 'depth', rk, 'db.tuning.docdb', mat, '문서형 DB 목록 조회(규칙으로 판정 안 함)', 'has_trace', 3 if depth_val < 5 else 7,
@@ -638,8 +653,12 @@ def extract(person):
                 if x['path'] not in seenp:
                     seenp.add(x['path']); uniq.append(x)
             mat = dict(files=uniq[:4], commits=[], text=f'대상 기술: {k} · 흔적: ' + ', '.join(sorted({w for _, _, w in lst}))[:120])
-            add_target(V_EXTRAS, 'extras', rk, 'db.extras.trace', mat, f'안 뽑힌 것({k} 흔적만)', 'has_trace', 5 if k not in VECTOR else 8,
+            target = add_target(V_EXTRAS, 'extras', rk, 'db.extras.trace', mat, f'안 뽑힌 것({k} 흔적만)', 'has_trace', 5 if k not in VECTOR else 8,
                        group=f'{person.pid}.{KEY}.extras.{k}', stop_rule='first_yes', why='안 뽑힌 것')
+            if k == 'Redis':
+                proof = _redis_review(r, target)
+                if proof:
+                    target.update(review=proof, reviewTechnology=k)
     # 흔적 없는 0: 레포마다 최대 3개(표본은 실행기가 고른다)
     for sc in scans:
         r, rk = sc.r, sc.r.key
@@ -756,7 +775,7 @@ def extract(person):
         tx_private=sum(1 for sc in scans for d in sc.tx if d['mine'] and '(private)' in d['what']),
         tx_readonly_only_repos=[sc.r.key for sc in scans if stage_ev[sc.r.key][4] and all('readOnly' in d['what'] for k, d in stage_ev[sc.r.key][4])],
         notes=[n for sc in scans for n in sc.notes][:30],
-        any_rule_db=any_rule_db,
+        any_rule_db=any_rule_db, projects=proj, reviewOmittedByRepo={var:dict(by) for var, by in omitted.items()},
         merge=dict(tables_A=[[p, h] for (p, h) in seen_A], project=proj, stages_by_repo=stages_by_repo,
                    used={rk: sorted(set(used[rk]) - devonly[rk]) for rk in repo_keys}, primary=primary, person_primary=person_primary, countable=sorted(countable),
                    rule_values={V_DEPTH: depth_val, V_TABLES: len(seen_A), V_EXTRAS: extras_val}),
@@ -893,6 +912,219 @@ def finalize(person, data, answers):
         V[V_POSTING]['value'] = sorted(set(V[V_POSTING]['value'] or []) | {k for s in llm_used.values() for k in s})
         V[V_POSTING]['from_llm'] = sorted({k for s in llm_used.values() for k in s})
     data['complete'] = not any(t.get('s5', {}).get('status') == '대기' for t in data['s5_targets'])
+    return data
+
+
+def _peewee_proof(repo, target, truncated=False):
+    """규칙 밖 Peewee 모델의 명시적 테이블 이름 줄과 그 클래스·import를 연결한다."""
+    import ast
+    import re
+    import review_data as R
+    from cat_db_scan import norm_table
+    anchors, references = {}, []
+    exhaustive = not truncated
+    for w in target['material']['files']:
+        path = w['path']
+        if (not path.endswith('.py') or not R.safe_path(path) or L.TEST.search(path)
+                or GEN_SCHEMA_PATH.search(path) or DJANGO_GEN_MIG.search(path)):
+            exhaustive = False
+            continue
+        text = repo.text(path)
+        if not R.safe_text(path, text) or w['start'] != 1 or w['end'] < len(text.splitlines()):
+            exhaustive = False
+            continue
+        try:
+            body = ast.parse(text).body
+        except (ValueError, SyntaxError, RecursionError):
+            exhaustive = False
+            continue
+        if (not body or not isinstance(body[0], ast.ImportFrom) or body[0].level or body[0].module != 'peewee'
+                or any(n.asname for n in body[0].names) or 'Model' not in {n.name for n in body[0].names}):
+            exhaustive = False
+            continue
+        imported = {n.name for n in body[0].names}
+        fields = {name for name in imported if name.endswith('Field')}
+        for cls in body[1:]:
+            if (not isinstance(cls, ast.ClassDef) or cls.name in imported or cls.decorator_list or cls.keywords
+                    or len(cls.bases) != 1 or not isinstance(cls.bases[0], ast.Name) or cls.bases[0].id != 'Model'):
+                exhaustive = False
+                break
+            meta = [b for b in cls.body if isinstance(b, ast.ClassDef) and b.name == 'Meta']
+            columns = [b for b in cls.body if b not in meta]
+            if (len(meta) != 1 or meta[0].bases or meta[0].keywords or meta[0].decorator_list or len(meta[0].body) != 1
+                    or not columns or not all(isinstance(c, ast.Assign) and len(c.targets) == 1
+                        and isinstance(c.targets[0], ast.Name) and c.targets[0].id not in imported | {'Meta'}
+                        and isinstance(c.value, ast.Call) and isinstance(c.value.func, ast.Name) and c.value.func.id in fields
+                        and not c.value.args and not c.value.keywords for c in columns)):
+                exhaustive = False
+                continue
+            name = meta[0].body[0]
+            if (not isinstance(name, ast.Assign) or len(name.targets) != 1 or not isinstance(name.targets[0], ast.Name)
+                    or name.targets[0].id != 'table_name' or not isinstance(name.value, ast.Constant)
+                    or not isinstance(name.value.value, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,127}', name.value.value)):
+                exhaustive = False
+                continue
+            uid = hkey(norm_table(name.value.value))
+            kind = 'db_operation' if target['var'] == V_DEPTH else 'table'
+            if uid in anchors:
+                continue
+            anchors[uid] = R.site(kind, path, name.lineno, name.end_lineno, unitId=uid, role='table_design')
+            references.append(R.site('definition', path, cls.lineno, cls.end_lineno))
+        references.append(R.site('import', path, body[0].lineno, body[0].end_lineno))
+    if not anchors or len(anchors) > 32:
+        return None
+    return R.proof(list(anchors.values()), references, exhaustive=exhaustive)
+
+
+def _review_tx(repo, target):
+    """TypeORM의 트랜잭션 매니저 별칭으로 실제 쓰기를 호출하는 고정 범위."""
+    import re
+    import review_data as R
+    window, = target['material']['files']
+    path = window['path']
+    if not path.endswith(('.ts', '.js')) or not R.safe_path(path) or L.TEST.search(path):
+        return None
+    text = repo.text(path)
+    if not R.safe_text(path, text):
+        return None
+    lines = text.splitlines()
+    start = window['start']
+    if not 1 < start <= len(lines) - 3 or start + 2 > window['end']:
+        return None
+    # 외부 주입·재정의·조건문은 범위를 증명하지 못하므로 단순한 한 파일 흐름만 지원한다.
+    header = [s.strip() for s in lines[:start-1] if s.strip()]
+    if (len(header) != 3 or not re.fullmatch(r"""import\s*\{\s*DataSource\s*\}\s*from\s*['"]typeorm['"];?""", header[0])
+            or not re.fullmatch(r"""const (\w+) = new DataSource\(\{\s*type:\s*['"]sqlite['"],\s*database:\s*['"]:memory:['"]\s*\}\);?""", header[1])):
+        return None
+    db = header[1].split()[1]
+    if header[2].rstrip(';') != 'await ' + db + '.initialize()':
+        return None
+    begin = re.fullmatch(r'await '+re.escape(db)+r'\.transaction\(async\s*\((\w+)\)\s*=>\s*\{', lines[start-1].strip())
+    alias = re.fullmatch(r'const (\w+) = (\w+);?', lines[start].strip())
+    if not begin or not alias or alias[2] != begin[1] or alias[1] == alias[2]:
+        return None
+    if (not re.fullmatch(r"""await """+re.escape(alias[1])+r"""\.query\(['"](?:INSERT INTO|UPDATE|DELETE FROM) [\w (),=?]+['"]\);?""",
+                         lines[start+1].strip(), re.I)
+            or [ln.strip().rstrip(';') for ln in lines[start+2:] if ln.strip()] != ['})']):
+        return None
+    own = repo.own_line_set(path) or set()
+    if not {start, start+1, start+2} <= own:
+        return None
+    return R.proof([R.site('transaction', path, start, start+2, unitId=R.key('tx', path, start))],
+                   [R.site('db_write', path, start+2), R.site('definition', path, 1, start-1)])
+
+
+def _redis_review(repo, target):
+    """고정된 Redis 생성자와 같은 클라이언트의 읽기·쓰기 호출."""
+    import ast
+    import review_data as R
+    for w in target['material']['files']:
+        path = w['path']
+        if not path.endswith('.py') or not R.safe_path(path) or L.TEST.search(path):
+            continue
+        text = repo.text(path)
+        if not R.safe_text(path, text) or w['start'] != 1 or w['end'] < len(text.splitlines()):
+            continue
+        try:
+            body = ast.parse(text).body
+        except (ValueError, SyntaxError, RecursionError):
+            continue
+        if len(body) != 3:
+            continue
+        decl, assign, stmt = body
+        if (not isinstance(decl, ast.Import) or len(decl.names) != 1 or decl.names[0].name != 'redis'
+                or not isinstance(assign, ast.Assign) or len(assign.targets) != 1 or not isinstance(assign.targets[0], ast.Name)
+                or not isinstance(assign.value, ast.Call) or assign.value.args or assign.value.keywords
+                or not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call)):
+            continue
+        module = decl.names[0].asname or 'redis'
+        client = assign.targets[0].id
+        getter = assign.value.func
+        call = stmt.value
+        if (module == 'getattr' or not isinstance(getter, ast.Call) or not isinstance(getter.func, ast.Name)
+                or getter.func.id != 'getattr' or getter.keywords or len(getter.args) != 2
+                or not isinstance(getter.args[0], ast.Name) or getter.args[0].id != module
+                or not isinstance(getter.args[1], ast.Constant) or getter.args[1].value not in ('Redis', 'StrictRedis')
+                or not isinstance(call.func, ast.Attribute) or not isinstance(call.func.value, ast.Name)
+                or call.func.value.id != client or call.func.attr not in ('get', 'set', 'delete', 'hget', 'hset')
+                or not call.args):
+            continue
+        anchor = R.site('active_use', path, call.lineno, call.end_lineno, role='Redis',
+                        unitId=R.key('Redis', path, call.lineno))
+        return R.proof([anchor], [R.site('definition', path, decl.lineno, assign.end_lineno)])
+    return None
+
+
+def apply_reviews(person, data, accepted):
+    import review_data as R
+    data = finalize(person, data, {})
+    v, mg = data['variables'], data['stats']['merge']
+    seen = {tuple(k) for k in mg['tables_A']}
+    table_count = mg['rule_values'][V_TABLES]
+    stages = {rk:set(values) for rk, values in mg['stages_by_repo'].items()}
+    used = {rk:set(values) for rk, values in mg['used'].items()}
+    criteria = {'connection':1, 'table_design':2, 'index':3, 'transaction':4, 'tuning':5}
+
+    def apply(target, decision, units):
+        nonlocal table_count
+        repo, var, template = target['repo'], target['var'], target['template']
+        refs = target['review']['references']
+        if (var, template) == (V_TABLES, 'db.tables.unruled'):
+            selected = R.rows(decision, units, 'tables', 'table')
+            if not selected or repo not in mg['project']:
+                return None
+            keys = {(mg['project'][repo], a['unitId']) for a, _ in selected}
+            delta = len(keys - seen)
+            table_count += delta
+            by = v[var]['by_repo']
+            by[repo] = by.get(repo, 0) + delta
+            seen.update(keys)
+        elif (var, template) == (V_DEPTH, 'db.depth.unruled'):
+            selected = R.rows(decision, units, 'operations', 'db_operation', ('criterion',))
+            if (not selected or any(row['criterion'] not in criteria or a['role'] != row['criterion']
+                    for a, row in selected)):
+                return None
+            for a, row in selected:
+                if row['criterion'] == 'tuning' and not {'tuning', 'scope_coverage'} <= {
+                        r['kind'] for r in refs if r.get('relation') == a.get('relation')}:
+                    return None
+            stages.setdefault(repo, set()).update(criteria[row['criterion']] for _, row in selected)
+        elif var == V_DEPTH and template in ('db.tx.ambiguous', 'db.tuning.prisma_list', 'db.tuning.docdb'):
+            tx = template == 'db.tx.ambiguous'
+            selected = R.rows(decision, units, 'units', 'transaction' if tx else 'list_query')
+            needed = {'db_write'} if tx else {'tuning', 'scope_coverage'}
+            if len(selected) != 1 or not needed <= {r['kind'] for r in refs if r.get('relation') == selected[0][0].get('relation')}:
+                return None
+            stages.setdefault(repo, set()).add(4 if tx else 5)
+        elif (var, template) == (V_EXTRAS, 'db.extras.trace'):
+            selected = R.rows(decision, units, 'units', 'active_use')
+            if len(selected) != 1:
+                return None
+            tech = selected[0][0]['role']
+            if tech not in mg['countable'] or tech == mg['primary'].get(repo) or tech != target.get('reviewTechnology'):
+                return None
+            used.setdefault(repo, set()).add(tech)
+            post = v[V_POSTING]
+            by = post.setdefault('by_repo', {})
+            by[repo] = sorted(set(by.get(repo, [])) | {tech})
+            post['value'] = sorted(set(post['value'] or []) | {tech})
+            post['state'] = 'value_review'
+        else:
+            return None
+        return {a['unitId'] for a, _ in selected}
+
+    sources = R.resolve(data, accepted, apply)
+    depth = v[V_DEPTH]
+    depth['stages_by_repo'] = {rk:sorted(s) for rk, s in stages.items()}
+    depth['stages'] = sorted({s for st in stages.values() for s in st})
+    depth['by_repo'] = {rk:max(st, default=0) for rk, st in stages.items()}
+    extras = v[V_EXTRAS]
+    extras['by_repo'] = {rk:sorted(t for t in kinds if t in mg['countable'] and t != mg['primary'].get(rk))
+                         for rk, kinds in used.items()}
+    extras['techs'] = sorted({t for values in extras['by_repo'].values() for t in values})
+    values = {V_DEPTH:max(depth['stages'], default=0), V_TABLES:table_count, V_EXTRAS:len(extras['techs'])}
+    waits = [R.settle(data, var, n, sources) for var, n in values.items()]
+    data['complete'] = not data['s5_targets'] and not any(waits)
     return data
 
 

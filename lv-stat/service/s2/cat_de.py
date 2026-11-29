@@ -1194,6 +1194,7 @@ def extract(person):
             print(pid, r.key, 'scan 실패', repr(e)[:200], file=sys.stderr)
     targets, choices = [], []
     tnum = collections.Counter()
+    omitted = collections.defaultdict(collections.Counter)
 
     def new_target(var, repo, template, files, commits=(), text='', rule_result=None, trace='has_trace', priority=5, group=None, stop_rule=None):
         tnum[var] += 1
@@ -1550,6 +1551,8 @@ def extract(person):
                 continue
             cands.append((-(mine_score + de_mine), sc, paths))
         cands.sort(key=lambda x: x[0])
+        for _, skipped, _paths in cands[5:]:
+            omitted[f'{CAT}.extras'][skipped.r.key] += 1
         for _, sc, paths in cands[:5]:
             files = []
             for (p, cell, ln, k) in sorted(paths, key=lambda x: (x[3] == 'dependency', not sc.own.has_mine(x[0])))[:6]:
@@ -1641,9 +1644,12 @@ def extract(person):
     if pyA and not sqlA and sql_traces:
         seen = set()
         for sc, p, cell, ln in sql_traces:
-            if sc.r.key in seen or len(seen) >= 5:
+            if sc.r.key in seen:
                 continue
             seen.add(sc.r.key)
+            if len(seen) > 5:
+                omitted[f'{CAT}.py_sql'][sc.r.key] += 1
+                continue
             files = [_mat(sc, pp, cc, ll, ll, pad=12) for (s2_, pp, cc, ll) in sql_traces if s2_ is sc][:6]
             new_target(f'{CAT}.py_sql', sc.r, 'de.sql_use', files,
                        text='안 뽑힌 것: 데이터 엔지니어 Python 파일의 내 줄에 SQL로 보이는 문자열이 있는데 규칙이 쿼리 API에 넘기는 곳을 못 찾음',
@@ -1802,6 +1808,20 @@ def extract(person):
         s5=dict(has_trace=sum(1 for t in targets if t['trace'] == 'has_trace'), no_trace=sum(1 for t in targets if t['trace'] == 'no_trace'),
                 by_var=dict(collections.Counter(f"{t['var']}:{t['trace']}" for t in targets))),
     )
+    import review_data as R
+    by_repo = {sc.r.key:sc for sc in scans if sc}
+    stats['reviewDagIds'] = sorted(R.key('dag_id', name) for tag, name in dag_keys['A'] if tag == 'dag_id')
+    stats['reviewOmittedByRepo'] = {var:dict(by) for var, by in omitted.items()}
+    for target in targets:
+        scan = by_repo[target['repo']]
+        if target['template'] == 'de.dag_count' and target['rule_result'].get('kind') == 'loop':
+            proof = _dag_review(scan, target)
+        elif target['template'] in ('de.extra_use', 'de.sql_use'):
+            proof = _de_use_review(scan, target)
+        else:
+            continue
+        if proof:
+            target['review'] = proof
     for v in variables.values():
         v['instances'] = _dedup(v['instances'])[:MAX_INST]
         v['evidence'] = _dedup(v['evidence'])[:200]
@@ -2062,6 +2082,162 @@ S5_TEMPLATES = {
                  'yes = 있다(value = 경로 목록). no = 없다(웹 서버·화면·단순 분석·크롤러 결과 저장만 등). unknown = 못 정함. '
                  '이 답은 기간에 넣지 않고 범위 점검 참고로만 쓴다.'),
 }
+
+
+def _review_module(scan, window):
+    import review_data as R
+    path = window['path']
+    src = scan.texts.get(path)
+    if (not path.endswith('.py') or scan.is_test(path) or scan.is_example(path)
+            or not R.safe_text(path, src) or window['start'] != 1 or window['end'] < len(src.splitlines())):
+        return []
+    try:
+        return ast.parse(src).body
+    except (SyntaxError, ValueError, RecursionError):
+        return []
+
+
+def _name(node, value):
+    return isinstance(node, ast.Name) and node.id == value
+
+
+def _assigned(stmt):
+    if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+        return stmt.targets[0].id
+    return None
+
+
+def _dag_review(scan, target):
+    """모듈의 고정 튜플에서 각각 독립된 전역 DAG를 만드는 경우. 동적 목록은 보류."""
+    import review_data as R
+    w, = target['material']['files']
+    path = w['path']
+    body = _review_module(scan, w)
+    if len(body) != 3:
+        return None
+    decl, names, loop = body
+    if (not isinstance(decl, ast.ImportFrom) or decl.level or decl.module not in ('airflow', 'airflow.sdk')
+            or len(decl.names) != 1 or decl.names[0].name != 'DAG' or not _assigned(names)
+            or not isinstance(names.value, ast.Tuple) or not isinstance(loop, ast.For) or loop.orelse
+            or not _name(loop.iter, _assigned(names)) or not isinstance(loop.target, ast.Name)
+            or len(loop.body) != 1 or not isinstance(loop.body[0], ast.Assign)):
+        return None
+    binding = loop.body[0]
+    if len(binding.targets) != 1:
+        return None
+    slot, call = binding.targets[0], binding.value
+    alias = decl.names[0].asname or 'DAG'
+    if (len({alias, _assigned(names), loop.target.id, 'globals'}) != 4 or not isinstance(slot, ast.Subscript)
+            or not isinstance(slot.value, ast.Call) or not _name(slot.value.func, 'globals')
+            or slot.value.args or slot.value.keywords or not _name(slot.slice, loop.target.id)
+            or not isinstance(call, ast.Call) or not _name(call.func, alias) or call.args or len(call.keywords) != 1
+            or call.keywords[0].arg != 'dag_id' or not _name(call.keywords[0].value, loop.target.id)
+            or call.lineno != target['rule_result']['line'] or not scan.mine(path, call.lineno)):
+        return None
+    anchors = {}
+    for element in names.value.elts:
+        if (not isinstance(element, ast.Constant) or not isinstance(element.value, str)
+                or not re.fullmatch(r'[\w.-]{1,200}', element.value) or re.match(r'(?i)^(example_|tutorial)', element.value)
+                or element.value in (alias, _assigned(names), loop.target.id, 'globals')):
+            return None
+        unit = R.key('dag_id', element.value)
+        anchors[unit] = R.site('dag', path, element.lineno, element.end_lineno, unitId=unit)
+    if not 1 <= len(anchors) <= 32 or len({a['start'] for a in anchors.values()}) != len(anchors):
+        return None
+    refs = [R.site('definition', path, decl.lineno, decl.end_lineno),
+            R.site('registration', path, loop.lineno, loop.end_lineno)]
+    return R.proof(list(anchors.values()), refs)
+
+
+def _de_use_review(scan, target):
+    """고정된 수신자와 호출까지 보인 SQL·Kafka 사례. import나 SQL 문자열만으로는 인정하지 않는다."""
+    import review_data as R
+    for w in target['material']['files']:
+        body = _review_module(scan, w)
+        if len(body) not in (3, 4):
+            continue
+        decl, create, *rest = body
+        receiver = _assigned(create)
+        if not receiver or not isinstance(create.value, ast.Call) or not isinstance(rest[-1], ast.Expr):
+            continue
+        do = rest[-1].value
+        if (not isinstance(do, ast.Call) or not isinstance(do.func, ast.Call) or not _name(do.func.func, 'getattr')
+                or len(do.func.args) != 2 or do.func.keywords or not _name(do.func.args[0], receiver)
+                or not isinstance(do.func.args[1], ast.Constant) or not scan.mine(w['path'], do.lineno)):
+            continue
+        method = do.func.args[1].value
+        if (target['template'] == 'de.extra_use' and target['rule_result']['tech'] == 'Kafka'
+                and isinstance(decl, ast.ImportFrom) and not decl.level and decl.module == 'kafka'
+                and len(decl.names) == 1 and decl.names[0].name == 'KafkaProducer'
+                and _name(create.value.func, decl.names[0].asname or 'KafkaProducer')
+                and len(rest) == 1 and method == 'send' and do.args):
+            kind, role = 'active_use', 'Kafka'
+        elif (target['template'] == 'de.sql_use' and isinstance(decl, ast.Import) and len(decl.names) == 1
+                and decl.names[0].name == 'sqlite3' and isinstance(create.value.func, ast.Attribute)
+                and _name(create.value.func.value, decl.names[0].asname or 'sqlite3') and create.value.func.attr == 'connect'
+                and len(rest) == 2 and _assigned(rest[0]) not in (None, receiver, 'getattr')
+                and isinstance(rest[0].value, ast.Constant) and isinstance(rest[0].value.value, str)
+                and looks_sql(rest[0].value.value) and method == 'execute' and len(do.args) == 1
+                and _name(do.args[0], _assigned(rest[0])) and scan.mine(w['path'], rest[0].lineno)):
+            kind, role = 'sql_use', 'query'
+        else:
+            continue
+        if receiver == 'getattr' or (decl.names[0].asname or decl.names[0].name) == 'getattr':
+            continue
+        anchor = R.site(kind, w['path'], do.lineno, do.end_lineno, role=role, unitId=R.key(kind, w['path'], do.lineno))
+        return R.proof([anchor], [R.site('definition', w['path'], decl.lineno, rest[-2].end_lineno if len(rest) == 2 else create.end_lineno)])
+    return None
+
+
+def apply_reviews(person, data, accepted):
+    import review_data as R
+    data = finalize(person, data, {})
+    stats, v = data['stats'], data['variables']
+    dags, extras, sql = (v[CAT + '.' + suffix] for suffix in ('dags', 'extras', 'py_sql'))
+    seen = set(stats.get('reviewDagIds', []))
+    dag_value = dags['value'] or 0
+
+    def apply(target, decision, units):
+        nonlocal dag_value
+        repo, template, var = target['repo'], target['template'], target['var']
+        if (template, var) == ('de.dag_count', CAT+'.dags'):
+            parts = R.rows(decision, units, 'dags', 'dag')
+            if not parts or 'reviewDagIds' not in stats:
+                return None
+            ids = {a['unitId'] for a, _ in parts}
+            added = len(ids - seen)
+            dags['by_repo'][repo] = dags['by_repo'].get(repo, 0) + added
+            dag_value += added
+            seen.update(ids)
+            rec = stats['tech_records']['Airflow']
+            rec.update(T=True, repos=sorted(set(rec['repos']) | {repo}), trace_only=False)
+            return ids
+        if (template, var) == ('de.extra_use', CAT+'.extras'):
+            tech = target['rule_result']['tech']
+            if (tech not in TECHS or decision['semantic'] != {'technology':tech} or len(units) != 1
+                    or not all(a['kind'] == 'active_use' and a['role'] == tech for a in units.values())):
+                return None
+            by = extras['by_repo']
+            by[repo] = sorted(set(by.get(repo, [])) | {tech})
+            rec = extras['by_tech'][tech]
+            rec.update(value=True, state='value_review', repos=sorted(set(rec['repos']) | {repo}))
+            stats['tech_records'][tech].update(T=True, repos=rec['repos'], trace_only=False)
+        elif (template, var) == ('de.sql_use', CAT+'.py_sql'):
+            if len(R.rows(decision, units, 'units', 'sql_use')) != 1:
+                return None
+            sql['by_repo'].setdefault(repo, dict(python=False, sql=False))['sql'] = True
+        else:
+            return None
+        return {a['unitId'] for a in units.values()}
+
+    sources = R.resolve(data, accepted, apply)
+    stats['reviewDagIds'] = sorted(seen)
+    total = {CAT+'.dags':dag_value, CAT+'.extras':sum(bool(row['value']) for row in extras['by_tech'].values()),
+             CAT+'.py_sql':all(any(row[lang] for row in sql['by_repo'].values()) for lang in ('python', 'sql'))}
+    waits = {var:R.settle(data, var, value, sources) for var, value in total.items()}
+    data['complete'] = not data['s5_targets'] and not any(waits.values())
+    data['s5_summary']['waiting'] = {var:n for var, n in waits.items() if n}
+    return data
 
 
 def main():
