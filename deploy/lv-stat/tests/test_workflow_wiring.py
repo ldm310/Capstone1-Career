@@ -1,6 +1,8 @@
 """CD·CI 워크플로 글 시험: LV 작업자 배포·시험이 언제 도는지 글로 본다(test_web_lv_switch.py 와 같은 방식)."""
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -74,6 +76,39 @@ class WorkflowWiringTest(unittest.TestCase):
         for path in ('.github/workflows/cd.yml', '.github/workflows/ci.yml', 'deploy/lv-stat/tests/test_workflow_wiring.py',
                      'lv-stat/service/worker.py', 'deploy/web/deploy.sh'):
             self.assertTrue(runs(lv, [path]), path)
+
+    def lv_stat_job(self):
+        ci = CI.read_text(encoding='utf-8')
+        return ci[ci.index('\n  lv-stat:'):]
+
+    def test_lv_stat_ci_builds_the_llm_venv_from_the_lock_and_runs_llm_tests_strictly(self):
+        job = self.lv_stat_job()
+        self.assertIn("python-version: '3.10'", job)
+        self.assertIn('run: python -m unittest discover -s lv-stat/service/tests -v', job)   # 표준 라이브러리만
+        self.assertIn('-r lv-stat/service/requirements-llm.lock', job)
+        self.assertIn("LV_REQUIRE_LLM: '1'", job)
+        self.assertIn("-m unittest discover -s lv-stat/service/tests -p 'test_llm_*.py' -v", job)
+        self.assertIn('set -o pipefail', job[job.index('LLM 모듈 시험'):])
+        self.assertIn('timeout-minutes: 15', job)
+
+    def test_llm_test_guard_fails_when_no_test_ran_or_any_was_skipped(self):   # R6
+        step = self.lv_stat_job()[self.lv_stat_job().index('LLM 모듈 시험'):]
+        guards = [l.strip() for l in step.splitlines() if l.strip().startswith(('grep -Eq', 'if grep -Eq'))]
+        self.assertEqual(len(guards), 2, guards)
+        for log, ok in (('Ran 0 tests in 0.000s\n\nOK\n', False), ('Ran 2 tests in 0.1s\n\nOK (skipped=2)\n', False),
+                        ('Ran 3 tests in 0.2s\n\nOK\n', True)):
+            with self.subTest(log=log.splitlines()[0]), tempfile.TemporaryDirectory() as d:
+                Path(d, 'llm-tests.log').write_text(log)
+                r = subprocess.run(['bash', '-c', '\n'.join(guards).replace('$RUNNER_TEMP', d)],
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode == 0, ok, r.stdout)
+
+    def test_ci_and_deploy_install_the_llm_venv_with_the_same_pip_flags(self):
+        flag = r'--(isolated|no-input|disable-pip-version-check|require-hashes|only-binary=:all:|no-deps)(?=[\s\\]|$)'
+        script = (ROOT / 'deploy/lv-stat/deploy_worker.sh').read_text(encoding='utf-8')
+        want = {'isolated', 'no-input', 'disable-pip-version-check', 'require-hashes', 'only-binary=:all:', 'no-deps'}
+        self.assertEqual(set(re.findall(flag, self.lv_stat_job())), want)
+        self.assertEqual(set(re.findall(flag, script)), want)
 
 
 if __name__ == '__main__':

@@ -18,7 +18,7 @@
 | `pipeline/` | GitHub 레포에서 본인 줄을 뽑아 근거 묶음을 만드는 코드(Python 표준 라이브러리 + git). 설명은 `pipeline/HANDOFF-20261112.md` |
 | `schemas/` | 결과 JSON 형식 |
 | `examples/shopmall-eun/` | 직접 만든 가짜 레포로 낸 예시 |
-| `service/` | 스테이징 LV 서비스 작업자(Python 3.10 이상, 표준 라이브러리 + git). 웹이 만든 분석 요청을 하나씩 집어 계정의 공개 레포를 받고 카테고리 LV를 계산합니다. 웹과 주고받는 형식은 `service/CONTRACT.md`, 배포는 `deploy/lv-stat/README.md` |
+| `service/` | 스테이징 LV 서비스 작업자(Python 3.10 이상, 표준 라이브러리 + git. 공고 줄 분류의 LLM 모듈 `llm.py`만 작업자 venv의 `anthropic`(해시 고정 `service/requirements-llm.lock`)을 씁니다). 웹이 만든 분석 요청을 하나씩 집어 계정의 공개 레포를 받고 카테고리 LV를 계산합니다. 웹과 주고받는 형식은 `service/CONTRACT.md`, 배포는 `deploy/lv-stat/README.md` |
 
 - 받은 레포의 코드는 실행하지 않고 git 기록만 읽습니다.
 - 공고 글과 측정에 쓴 다른 사람의 레포 목록은 공개 레포라 넣지 않았습니다.
@@ -37,6 +37,6 @@ python3 -m unittest discover -s lv-stat/service/tests
 python3 -m unittest discover -s deploy/lv-stat/tests
 ```
 
-작업자 시험은 합성 레포와 127.0.0.1의 가짜 GitHub API만 씁니다. 배포 시험은 가짜 HOME·sudo·systemctl로 작업자 배포 스크립트와 웹 배포의 LV 스위치(`CAREER_LV_STAT`)를 봅니다.
+작업자 시험은 합성 레포와 127.0.0.1의 가짜 GitHub API만 씁니다. LLM 모듈 시험(`service/tests/test_llm_*.py`)은 `anthropic`이 없으면 건너뜁니다(돌리는 법은 `deploy/lv-stat/README.md` '시험'). 배포 시험은 가짜 HOME·sudo·systemctl로 작업자 배포 스크립트와 웹 배포의 LV 스위치(`CAREER_LV_STAT`)를 보고, CD·CI 워크플로(`.github/workflows/cd.yml`·`ci.yml`)의 배선을 글로 읽어 봅니다.
 
-CI의 `lv-stat` 잡(`.github/workflows/ci.yml`)은 `lv-stat/`·`deploy/lv-stat/`·`deploy/web/deploy.sh`가 바뀌면 Python 3.10으로 위 세 시험을 돌립니다.
+CI의 `lv-stat` 잡(`.github/workflows/ci.yml`)은 `lv-stat/`·`deploy/lv-stat/`·`deploy/web/deploy.sh`·`.github/workflows/ci.yml`·`cd.yml`이 바뀌면 Python 3.10으로 위 세 시험을 돌립니다(작업자 시험은 표준 라이브러리만, LLM 모듈 시험은 건너뜀). 그다음 `service/requirements-llm.lock`(해시 고정)으로 배포와 같은 pip 플래그의 venv를 만들어 `LV_REQUIRE_LLM=1`로 LLM 모듈 시험을 돌립니다. 하나도 돌지 않았거나 건너뛴 시험이 있으면 실패합니다.
