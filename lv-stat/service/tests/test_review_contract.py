@@ -210,6 +210,27 @@ class ReviewContractTest(unittest.TestCase):
             item["localUnits"][0]["baasOperation"] = "getSession"
             self.reject(item, semantic=choice("supabase", "auth", "getSession"))
 
+    def test_baas_bound_method_precedes_sdk_enum(self):
+        for oid in ("fe.api_url", "fe.api_file"):
+            item = synthetic_item("api_calls", oid, ["request"])
+            local = item["localUnits"][0]
+            def choice(op):
+                return {"baas": [{"anchorFactId":"f0","sdk":"supabase","collection":"auth","operation":op}]}
+            table = choice("update")
+            self.assertEqual(validate_link(item, link(item, semantic=table), self.cat), table)
+            local["baasOperation"] = "signInWithOtp"
+            auth = choice("signInWithOtp")
+            self.assertEqual(validate_link(item, link(item, semantic=auth), self.cat), auth)
+            self.reject(item, semantic=table)
+            local["baasOperation"] = "update"
+            self.assertEqual(validate_link(item, link(item, semantic=table), self.cat), table)
+
+    def test_baas_operation_choices_are_unique(self):
+        for option in self.variables["F"]["api_calls"]["options"]:
+            baas = next(f for f in option["semanticFields"] if f["key"] == "baas")
+            methods = baas["allowed"]["enums"]["operation"]
+            self.assertEqual(len(methods), len(set(methods)))
+
     def test_actual_calculator_criteria(self):
         option = self.variables["D"]["database.depth"]["options"][0]
         criteria = option["semanticFields"][0]["allowed"]["enums"]["criterion"]

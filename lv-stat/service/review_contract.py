@@ -157,6 +157,8 @@ def _unit_list(field, value, selected, bindings):
         for name, choices in enums.items():
             bound_field = allowed.get("boundEnums", {}).get(name)
             bound_value = local.get(bound_field) if bound_field else None
+            if bound_field and bound_field in local:
+                _require(isinstance(bound_value, str) and unit[name] == bound_value, "invalid_semantic")
             _require(unit[name] in choices or (_identifier(unit[name]) and unit[name] == bound_value), "invalid_semantic")
         for name in identifiers:
             segments = [unit[name]]
