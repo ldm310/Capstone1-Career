@@ -170,6 +170,18 @@ class ReviewContractTest(unittest.TestCase):
             self.assertIsNone(context_key(dict(first["context"], **patch)))
         self.assertIsNone(context_key({"digest":"f"*64}))
 
+    def test_fixture_anchors_and_references_map_to_pinned_source(self):
+        for observation in self.fx["observations"]:
+            item = observation["items"][0]
+            for anchor in item["context"]["anchors"] + item["context"]["references"]:
+                sources = []
+                for ref in item["sourceRefs"]:
+                    encoded = json.dumps(ref["path"], ensure_ascii=False, separators=(",", ":")).encode()
+                    if (hashlib.sha256(encoded).hexdigest() == anchor["pathDigest"]
+                            and ref["start"] <= anchor["start"] <= anchor["end"] <= ref["end"]):
+                        sources.append(ref)
+                self.assertEqual(len(sources), 1)
+
     def test_shared_fixture_consumable_and_receipts_complete(self):
         self.assertEqual(self.fx["catalog"]["schema"], "lv-review-catalog/1")
         item = self.fx["observations"][0]["items"][0]

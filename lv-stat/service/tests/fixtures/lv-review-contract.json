@@ -1555,6 +1555,16 @@
               "path": "src/client.ts",
               "start": 4,
               "end": 8
+            },
+            {
+              "id": "config-ref-1",
+              "repoId": 900001,
+              "repoFullName": "fixture-example/sample-1",
+              "public": true,
+              "commit": "1111111111111111111111111111111111111111",
+              "path": "src/client.ts",
+              "start": 1,
+              "end": 2
             }
           ],
           "context": {
@@ -1571,7 +1581,7 @@
                 "kind": "request",
                 "role": "call",
                 "relation": "request_flow",
-                "pathDigest": "25d66d74617fe2e23d7946bd6e3ba95640ab1b9bc8947445d604fc271c7c1f12",
+                "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
                 "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
                 "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
                 "start": 4,
@@ -1583,7 +1593,7 @@
                 "kind": "config",
                 "role": "client_config",
                 "relation": "request_flow",
-                "pathDigest": "25d66d74617fe2e23d7946bd6e3ba95640ab1b9bc8947445d604fc271c7c1f12",
+                "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
                 "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
                 "digest": "6add23d03adf6c5dfc469ea401031bb3b5cf03a0c76ebee6265c7ab938858e9b",
                 "start": 1,
@@ -1632,6 +1642,16 @@
               "path": "src/client.ts",
               "start": 4,
               "end": 8
+            },
+            {
+              "id": "config-ref-2",
+              "repoId": 900002,
+              "repoFullName": "fixture-example/sample-2",
+              "public": true,
+              "commit": "2222222222222222222222222222222222222222",
+              "path": "src/client.ts",
+              "start": 1,
+              "end": 2
             }
           ],
           "context": {
@@ -1648,7 +1668,7 @@
                 "kind": "request",
                 "role": "call",
                 "relation": "request_flow",
-                "pathDigest": "25d66d74617fe2e23d7946bd6e3ba95640ab1b9bc8947445d604fc271c7c1f12",
+                "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
                 "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
                 "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
                 "start": 4,
@@ -1660,7 +1680,7 @@
                 "kind": "config",
                 "role": "client_config",
                 "relation": "request_flow",
-                "pathDigest": "25d66d74617fe2e23d7946bd6e3ba95640ab1b9bc8947445d604fc271c7c1f12",
+                "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
                 "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
                 "digest": "6add23d03adf6c5dfc469ea401031bb3b5cf03a0c76ebee6265c7ab938858e9b",
                 "start": 1,
@@ -1717,7 +1737,7 @@
         "selectedFactIds": ["fact-1"],
         "scope": "common",
         "matcher": {
-          "contextKey": "ba1c155a3ef4d57562393b57ba9e25139894ced6368c998202aa54bfc2fe9229",
+          "contextKey": "e1082334c57e2894d481718c33aaeb0bb3c5e9568a955a7448906f2902ad0ba8",
           "context": {
             "template": "fe.api_url",
             "meterRevision": "fe.1",
@@ -1732,7 +1752,7 @@
                 "kind": "request",
                 "role": "call",
                 "relation": "request_flow",
-                "pathDigest": "25d66d74617fe2e23d7946bd6e3ba95640ab1b9bc8947445d604fc271c7c1f12",
+                "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
                 "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
                 "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
                 "start": 4,
@@ -1744,7 +1764,7 @@
                 "kind": "config",
                 "role": "client_config",
                 "relation": "request_flow",
-                "pathDigest": "25d66d74617fe2e23d7946bd6e3ba95640ab1b9bc8947445d604fc271c7c1f12",
+                "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
                 "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
                 "digest": "6add23d03adf6c5dfc469ea401031bb3b5cf03a0c76ebee6265c7ab938858e9b",
                 "start": 1,
@@ -1757,7 +1777,7 @@
               "kind": "request",
               "role": "call",
               "relation": "request_flow",
-              "pathDigest": "25d66d74617fe2e23d7946bd6e3ba95640ab1b9bc8947445d604fc271c7c1f12",
+              "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
               "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
               "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
               "start": 4,
@@ -1771,7 +1791,7 @@
                   "kind": "request",
                   "role": "call",
                   "relation": "request_flow",
-                  "pathDigest": "25d66d74617fe2e23d7946bd6e3ba95640ab1b9bc8947445d604fc271c7c1f12",
+                  "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
                   "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
                   "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
                   "start": 4,
@@ -2018,7 +2038,7 @@
             "kind": "request",
             "role": "call",
             "relation": "request_flow",
-            "pathDigest": "25d66d74617fe2e23d7946bd6e3ba95640ab1b9bc8947445d604fc271c7c1f12",
+            "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
             "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
             "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
             "start": 4,
@@ -2030,7 +2050,7 @@
             "kind": "config",
             "role": "client_config",
             "relation": "request_flow",
-            "pathDigest": "25d66d74617fe2e23d7946bd6e3ba95640ab1b9bc8947445d604fc271c7c1f12",
+            "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
             "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
             "digest": "6add23d03adf6c5dfc469ea401031bb3b5cf03a0c76ebee6265c7ab938858e9b",
             "start": 1,
@@ -2038,7 +2058,7 @@
           }
         ]
       },
-      "expectedKey": "0382b988b205683b2434583a74ac64920d1a8bd3efa5b310a4713cbb8dc1195e"
+      "expectedKey": "c44ae506d742beee933ea0c0781a71d14807c4a699b9aa53f75b558917e0df6e"
     },
     {
       "case": "unverified_author",
@@ -2056,7 +2076,7 @@
             "kind": "request",
             "role": "call",
             "relation": "request_flow",
-            "pathDigest": "25d66d74617fe2e23d7946bd6e3ba95640ab1b9bc8947445d604fc271c7c1f12",
+            "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
             "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
             "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
             "start": 4,
@@ -2068,7 +2088,7 @@
             "kind": "config",
             "role": "client_config",
             "relation": "request_flow",
-            "pathDigest": "25d66d74617fe2e23d7946bd6e3ba95640ab1b9bc8947445d604fc271c7c1f12",
+            "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
             "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
             "digest": "6add23d03adf6c5dfc469ea401031bb3b5cf03a0c76ebee6265c7ab938858e9b",
             "start": 1,
