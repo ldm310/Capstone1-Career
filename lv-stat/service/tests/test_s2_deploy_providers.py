@@ -267,6 +267,30 @@ class DeployProvidersTest(unittest.TestCase):
         self.assertEqual(probe(self.home, PROBE, json.dumps([(r, t) for r, t, _ in TARGET_LINE_CASES])),
                          [w for _, _, w in TARGET_LINE_CASES])
 
+    def test_npm_ssh_only_names_commands_in_the_script(self):
+        sync = "aws s3 sync dist s3://bucket"
+        scripts = {"ship": f'ssh u@h uptime && {sync} --exclude "netlify"',
+                   "ship:remote": f"ssh u@h uptime && ssh -p 22 u@h dokku ps:rebuild app && {sync} --exclude 'vercel'",
+                   "ship:local": """ssh u@h uptime && sh -c 'netlify deploy' && "vercel" --prod"""}
+        package = json.dumps({"scripts": scripts}, indent=2)
+        home = build_person(self.tmp, [("ship", [(OWN, "ship", {"package.json": package}, "2026-01-07")])])
+        run_s2(home, "cat_prog_deploy.py")
+        items = out_json(home, "vars-deploy.json")["stats"]["repos"]["01-ship"]["items"]
+        rule = "deploy.npm-script.cmd.ssh-scp-rsync@spike1"
+        self.assertEqual([(i["line"], i["rule"], i["providers"]) for i in items],
+                         [(3, rule, ["AWS", "S3"]), (4, rule, ["AWS", "Dokku", "S3"]),
+                          (5, rule, ["Netlify", "Vercel"])])
+
+    def test_npm_scripts_on_one_line_own_their_providers(self):
+        scripts = {"ship-a": "npm run build && ssh u@h dokku ps:rebuild app", "ship-b": "ssh u@elsewhere uptime"}
+        package = json.dumps({"scripts": scripts})
+        home = build_person(self.tmp, [("ship", [(OWN, "ship", {"package.json": package}, "2026-01-07")])])
+        run_s2(home, "cat_prog_deploy.py")
+        items = out_json(home, "vars-deploy.json")["stats"]["repos"]["01-ship"]["items"]
+        rule = "deploy.npm-script.cmd.ssh-scp-rsync@spike1"
+        self.assertEqual([(i["line"], i["rule"], i["providers"]) for i in items],
+                         [(1, rule, ["Dokku"]), (1, rule, [])])
+
     def test_items_of_unknown_target_kinds_have_no_names_of_their_own(self):
         # 배포 항목도 같다: 대상을 모르는 근거(배포·꺼진 배포·다른 CI)는 줄 글의 PaaS 낱말과 관계없이 []이고,
         # 같은 줄·같은 잡의 클라우드·k8s·PaaS 근거는 제 이름을 받는다. 그런 근거와 같은 줄의 ssh 항목(9번 줄 gcloud compute ssh,

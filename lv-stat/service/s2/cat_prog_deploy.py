@@ -665,13 +665,12 @@ def _node_range(n):
 
 
 def analyze_workflow(text):
-    """스텝별 분류 결과와 대상 이름을 찾을 때 쓸 줄별 셸 본문."""
+    """스텝별 근거와 각 명령 근거의 셸 본문."""
     node = Y.parse(text)
     jobs = Y.get(node, 'jobs')
     if not jobs or jobs.get('t') != 'map':
         raise Y.YamlError('jobs 없음')
     steps = []
-    command_lines = {}
     for jid, jl, job in jobs['items']:
         if not job or job.get('t') != 'map':
             continue
@@ -682,9 +681,9 @@ def analyze_workflow(text):
         ju = Y.get(job, 'uses')
         if ju is not None and Y.scalar(ju):
             ref = Y.scalar(ju)
-            hits = [('reusable-local' if ref.startswith('./') else 'unknown', 'reusable', 'job.uses-reusable-workflow', ju['line'])]
+            hits = [('reusable-local' if ref.startswith('./') else 'unknown', 'reusable', 'job.uses-reusable-workflow', ju['line'], None)]
             if not ref.startswith('./') and A_DEPLOYISH.search(ref) is None:
-                hits = [('reusable-remote', 'reusable', 'job.uses-reusable-workflow', ju['line'])]
+                hits = [('reusable-remote', 'reusable', 'job.uses-reusable-workflow', ju['line'], None)]
             steps.append(dict(job=jid, idx=None, start=jl, end=ju['line'], hits=hits, disabled=jdis, selfhosted=selfhosted, ref=ref))
         st = Y.get(job, 'steps')
         if not st or st.get('t') != 'seq':
@@ -699,25 +698,24 @@ def analyze_workflow(text):
             w = Y.get(s, 'with')
             if u is not None and Y.scalar(u):
                 for c, kind, rule in classify_action(Y.scalar(u), w):
-                    hits.append((c, kind, rule, u['line']))
+                    hits.append((c, kind, rule, u['line'], None))
             r = Y.get(s, 'run')
-            lines = Y.scalar_lines(r) if r is not None else []
+            fields = [(r, s.get('flow'))]
             if w is not None:
                 for k, kl, v in w.get('items', []):
                     if k in ('script', 'command', 'commands', 'args', 'run', 'cmd', 'entrypoint', 'inlineScript', 'script_path'):
-                        lines += Y.scalar_lines(v)
-            for ln, t in lines:
-                for c, kind, rule in classify_cmd(SECRET_TAIL.sub('X', t)):
-                    hits.append((c, kind, rule, ln))
-            # 흐름 매핑의 scalar_lines는 설정값 바깥 따옴표를 포함할 수 있다.
-            sources = [(r['line'], Y.scalar(r))] if s.get('flow') and r is not None else lines
-            for ln, t in sources:
-                command_lines.setdefault(ln, []).append(t)
-            if selfhosted:
-                hits = [(('deploy', 'selfhosted', 'wf.selfhosted-run', ln) if c == 'run' else (c, kind, rule, ln)) for c, kind, rule, ln in hits]
+                        fields.append((v, w.get('flow')))
+            for field, flow in fields:
+                for ln, t in Y.scalar_lines(field):
+                    # 흐름 매핑의 scalar_lines에는 YAML 바깥 따옴표가 남을 수 있다.
+                    command = Y.scalar(field) if flow else t
+                    for c, kind, rule in classify_cmd(SECRET_TAIL.sub('X', t)):
+                        if selfhosted and c == 'run':
+                            c, kind, rule = 'deploy', 'selfhosted', 'wf.selfhosted-run'
+                        hits.append((c, kind, rule, ln, command))
             lo, hi = _node_range(s)
             steps.append(dict(job=jid, idx=idx, start=lo, end=hi, hits=hits, disabled=dis, selfhosted=selfhosted))
-    return dict(steps=steps, command_lines=command_lines)
+    return dict(steps=steps)
 
 
 PAAS_FILES = [  # (규칙 이름, 경로 정규식, 내용 조건(없으면 None), kind)
@@ -758,16 +756,17 @@ _SH_QUOTED = r"""(?:'[^']*'|"(?:[^"\\]|\\.)*")"""
 _SSH_WORD = rf"""(?:[^\s;&|()`'"\\]|\\.|{_SH_QUOTED})+"""
 _SSH_FLAGS = r'[46AaCfGgKkMNnqsTtVvXxYy]'
 _SSH_VALUE_FLAGS = r'[BbcDEeFIiJLlmOopPQRSWw]'
-_SSH_REMOTE_AT = (
-    rf"""(?:(?:{_CMD_LINE_AT}|^\s*"[\w:-]+"\s*:\s*)(?:['"]\s*)?"""
-    rf"""|^(?:[^'"\\]|\\.|{_SH_QUOTED})*?[;&|(`]\s*)"""
+_SSH_TARGET = (
     rf'{_CMD_PREFIX}(?:[\w.-]*/)*ssh\s+'
     rf'(?:-(?-i:{_SSH_FLAGS}+|{_SSH_FLAGS}*{_SSH_VALUE_FLAGS}\s*{_SSH_WORD})\s+)*'
     rf'(?:--\s+)?(?!-){_SSH_WORD}\s+'
 )
-_CMD_AT = (rf'(?:{_CMD_LINE_AT}|[{{,]\s*[\w-]+\s*:\s*|[;&|(`\'"]\s*|{_SSH_REMOTE_AT}){_CMD_PREFIX}'
-           r'(?:(?:npx|bunx|pnpx)\s+(?:-{1,2}[\w-]+(?:=\S+)?\s+)*|(?:pnpm|yarn|bun)\s+(?:dlx\s+|exec\s+|x\s+)?|npm\s+exec\s+(?:--\s+)?)?'
-           r'(?:\$\([^()\s]*(?:\s+[^()\s]+)*\)/)?(?:[\w.-]*/)*')
+_SSH_REMOTE_AT = (rf"""(?:(?:{_CMD_LINE_AT}|^\s*"[\w:-]+"\s*:\s*)(?:['"]\s*)?"""
+                  rf"""|^(?:[^'"\\]|\\.|{_SH_QUOTED})*?[;&|(`]\s*){_SSH_TARGET}""")
+_CLI_PREFIX = (_CMD_PREFIX
+               + r'(?:(?:npx|bunx|pnpx)\s+(?:-{1,2}[\w-]+(?:=\S+)?\s+)*|(?:pnpm|yarn|bun)\s+(?:dlx\s+|exec\s+|x\s+)?|npm\s+exec\s+(?:--\s+)?)?'
+               r'(?:\$\([^()\s]*(?:\s+[^()\s]+)*\)/)?(?:[\w.-]*/)*')
+_CMD_AT = rf'(?:{_CMD_LINE_AT}|[{{,]\s*[\w-]+\s*:\s*|[;&|(`\'"]\s*|{_SSH_REMOTE_AT})' + _CLI_PREFIX
 _CMD_END = r'(?:@[\w.^~-]+)?(?=\s|$|[\'";&|)`])'
 
 
@@ -781,6 +780,38 @@ def _uses(word):
     return r'\buses\s*:\s*["\']?[^\s"\'@#]*' + word
 
 
+PAAS_CLI = {'vercel': 'Vercel', 'netlify': 'Netlify', 'netlify-cli': 'Netlify', 'railway': 'Railway', '@railway/cli': 'Railway',
+            'heroku': 'Heroku', 'firebase': 'Firebase Hosting', 'firebase-tools': 'Firebase Hosting', 'dokku': 'Dokku',
+            'caprover': 'CapRover', 'koyeb': 'Koyeb'}
+_CLI_NAME = '(?P<cli>(?a:' + '|'.join(map(re.escape, PAAS_CLI)) + '))'
+_SOURCE_CLI = [(re.compile(_cli(re.escape(word)), re.I), name) for word, name in PAAS_CLI.items()]
+_SHELL_CLI = re.compile(r'\s*' + _CLI_PREFIX + r"""(?P<quote>['"]?)""" + _CLI_NAME
+                        + r'(?:@[\w.^~-]+)?(?P=quote)(?=\s|$|[;&|)`])', re.I)
+_SHELL_SSH = re.compile(r'\s*' + _SSH_TARGET, re.I)
+_SHELL_C = re.compile(r'\s*' + _CMD_PREFIX + r'(?:[\w.-]*/)*(?:bash|dash|ksh|sh|zsh)\s+-[a-zA-Z]*c\s+')
+_SHELL_TOKENS = re.compile(rf"""{_SH_QUOTED}|\\.|(?P<separator>[;&|(`\n])|['"].*""", re.S)
+_QUOTED_WORD = re.compile(_SH_QUOTED)
+
+
+def _shell_cli_providers(command, nested=False):
+    """설정값의 셸 명령과 SSH 대상 뒤 원격 명령에서 실행한 PaaS CLI."""
+    starts = [0]
+    starts.extend(m.end() for m in _SHELL_TOKENS.finditer(command) if m.lastgroup == 'separator')
+    for start in starts:
+        ssh = _SHELL_SSH.match(command, start)
+        if ssh:
+            start = ssh.end()
+        shell_c = _SHELL_C.match(command, start)
+        if not nested and (ssh or shell_c):
+            quoted = _QUOTED_WORD.match(command, shell_c.end() if shell_c else start)
+            if quoted:
+                yield from _shell_cli_providers(quoted[0][1:-1], nested=True)
+                continue
+        cli = _SHELL_CLI.match(command, start)
+        if cli:
+            yield PAAS_CLI[cli['cli'].lower()]
+
+
 PROVIDERS = [  # (정규식(대소문자 무시), 원어 이름). 근거 줄 글에 맞는 줄의 이름을 모두 합친다
     (r'aws-actions/amazon-ecs-deploy|\baws\s+ecs\s|\bcopilot\s+(svc|app|job)\s+deploy', ['AWS', 'ECS']),
     (r'aws-lambda-deploy|appleboy/lambda-action|\baws\s+lambda\s|\bsam\s+deploy', ['AWS', 'Lambda']),
@@ -791,18 +822,18 @@ PROVIDERS = [  # (정규식(대소문자 무시), 원어 이름). 근거 줄 글
     (r'aws-actions/|\baws\s+(deploy|ssm|lightsail)\s', ['AWS']),
     (r'google-github-actions/|\bgcloud\s', ['GCP']),
     (r'\bazure/|\baz\s+(webapp|containerapp|functionapp|staticwebapp)\b', ['Azure']),
-    (_cli('vercel') + '|' + _uses('vercel'), ['Vercel']), (_cli('netlify|netlify-cli') + '|' + _uses('netlify'), ['Netlify']),
+    (_uses('vercel'), ['Vercel']), (_uses('netlify'), ['Netlify']),
     (r'superfly/|\bfly(ctl)?\s+deploy', ['Fly.io']),
-    (_cli('railway|@railway/cli') + '|' + _uses('railway'), ['Railway']), (r'render-deploy|api\.render\.com', ['Render']),
-    (_cli('heroku') + r'|\bgit\s+push\s+(?:-{1,2}[\w-]+\s+)*heroku\b|' + _uses('heroku'), ['Heroku']),
-    (_cli('firebase|firebase-tools') + '|' + _uses('firebase'), ['Firebase Hosting']), (r'cloudflare/|\bwrangler\s', ['Cloudflare']),
+    (_uses('railway'), ['Railway']), (r'render-deploy|api\.render\.com', ['Render']),
+    (r'\bgit\s+push\s+(?:-{1,2}[\w-]+\s+)*heroku\b|' + _uses('heroku'), ['Heroku']),
+    (_uses('firebase'), ['Firebase Hosting']), (r'cloudflare/|\bwrangler\s', ['Cloudflare']),
     (r'serverless/github-action|\b(serverless|sls)\s+deploy', ['Serverless Framework']),
     (r'\bhelm\s+(upgrade|install)\b', ['Kubernetes', 'Helm']), (r'\bargocd\s+app\s+sync', ['Kubernetes', 'ArgoCD']),
     (r'\bkubectl\b|\bskaffold\s|azure/k8s-deploy', ['Kubernetes']),
     (r'\bterraform\s+apply\b|hashicorp/tfc-workflows', ['Terraform']), (r'\bpulumi\s+up\b|pulumi/actions', ['Pulumi']),
     (r'\bansible-playbook\b', ['Ansible']),
-    (_cli('dokku') + r'|\bgit\s+push\s+(?:-{1,2}[\w-]+\s+)*dokku\b|' + _uses('dokku'), ['Dokku']),
-    (_cli('caprover') + '|' + _uses('caprover'), ['CapRover']), (_cli('koyeb') + '|' + _uses('koyeb'), ['Koyeb'])]
+    (r'\bgit\s+push\s+(?:-{1,2}[\w-]+\s+)*dokku\b|' + _uses('dokku'), ['Dokku']),
+    (_uses('caprover'), ['CapRover']), (_uses('koyeb'), ['Koyeb'])]
 RULE_PROVIDERS = {'paas.vercel': ['Vercel'], 'paas.netlify': ['Netlify'], 'paas.fly': ['Fly.io'], 'paas.render': ['Render'], 'paas.railway': ['Railway'],
                   'paas.heroku-procfile': ['Heroku'], 'paas.heroku-yml': ['Heroku'], 'paas.heroku-appjson': ['Heroku'], 'paas.gae': ['GCP'],
                   'paas.do-app': ['DigitalOcean'], 'paas.amplify': ['AWS', 'Amplify'], 'paas.firebase': ['Firebase Hosting'], 'paas.apprunner': ['AWS', 'App Runner'],
@@ -820,31 +851,31 @@ UNKNOWN_TARGET = frozenset({'ssh-scp-rsync', 'ssh-deploy-action', 'selfhosted-ru
 TARGET_KINDS = frozenset({'k8s', 'cloud', 'paas', 'iac'})
 
 
-def deploy_providers(rule, line, command_lines=()):
+def deploy_providers(rule, line, *, shell=False):
     """배포 근거 하나(규칙 이름 'deploy.<규칙>@…', 근거 줄 글) -> 대상 원어 이름 목록(정렬·고유). 대상을 모르면 []
     규칙 이름의 끝 마디가 UNKNOWN_TARGET(ssh·scp·rsync·셀프 호스트·배포 스크립트 이름만)이면 []다. 다만 그 줄에 대상이 적힌 배포 명령
     (classify_cmd의 kind가 TARGET_KINDS)이 함께 있으면 '만'이 아니라서 그 명령과 같은 이름(줄 글에 맞는 PROVIDERS 이름 모두)을 낸다.
     줄 글의 주석(따옴표 밖 맨 앞 # 또는 공백 뒤 #부터, mask_sh)은 근거가 아니라서 보지 않는다. 분류기(YAML 읽개·classify_cmd)도 주석을 떼고 본다.
     ${{ … }}(Actions 식)는 워크플로 분류기와 같이 먼저 X로 바꾼다(SECRET_TAIL. 그 안의 빈칸·# 때문에 명령 시작을 놓치지 않게).
-    JSON·YAML 설정값의 셸 본문에서 SSH 원격 명령의 시작을 찾고, 원문 줄에서 찾은 이름과 합친다."""
+    shell은 해당 항목에서 해독한 셸 본문임을 뜻한다. 인용된 인자는 CLI 시작으로 보지 않는다."""
     key = rule.split('@', 1)[0].removeprefix('deploy.')
     if key in RULE_PROVIDERS:
         return sorted(set(RULE_PROVIDERS[key]))
     t = mask_sh(SECRET_TAIL.sub('X', line))
     if key.rsplit('.', 1)[-1] in UNKNOWN_TARGET and not any(kind in TARGET_KINDS for _, kind, _ in classify_cmd(t)):
         return []
-    sources = [t]
-    for command in command_lines:
-        shell = mask_sh(SECRET_TAIL.sub('X', command))
-        if shell != t and re.search(_SSH_REMOTE_AT, shell, re.I):
-            sources.append(shell)
-    return sorted({n for rx, names in PROVIDERS if any(re.search(rx, s, re.I) for s in sources) for n in names})
+    names = {name for rx, providers in PROVIDERS if re.search(rx, t, re.I) for name in providers}
+    if shell:
+        names.update(_shell_cli_providers(t))
+    else:
+        names.update(name for rx, name in _SOURCE_CLI if rx.search(t))
+    return sorted(names)
 
 
 PROVIDER_CLS = ('deploy', 'disabled', 'other-ci', 'pages')     # 대상 이름을 다는 근거(내보내는 근거)
 
 
-def item_providers(it, t, command_lines=()):
+def item_providers(it, t, command=None):
     """배포 항목 하나(cls·rule·line)와 그 파일 글 t -> providers. cls가 PROVIDER_CLS가 아니거나 글이 없거나 줄 번호가 글 밖이면 [].
     워크플로 근거(규칙 'deploy.wf.…')의 줄 번호는 YAML 읽개가 CRLF·CR을 줄바꿈으로 보고 매긴 것이라, 글도 같은 방식(CRLF·CR → LF)으로
     나눠 그 줄을 찾는다(홀로 쓴 CR이 있어도 줄이 밀리지 않게). 그 밖의 근거는 줄 번호를 LF로 나눈 줄로 매겼으므로 LF로만 나눈다."""
@@ -853,7 +884,11 @@ def item_providers(it, t, command_lines=()):
     if it['rule'].startswith('deploy.wf.'):
         t = t.replace('\r\n', '\n').replace('\r', '\n')
     ls = t.split('\n')
-    return deploy_providers(it['rule'], ls[it['line'] - 1], command_lines) if 0 < it['line'] <= len(ls) else []
+    if not 0 < it['line'] <= len(ls):
+        return []
+    if command is not None:
+        return deploy_providers(it['rule'], command, shell=True)
+    return deploy_providers(it['rule'], ls[it['line'] - 1])
 
 
 OTHER_CI = re.compile(r'(^|/)(Jenkinsfile|\.gitlab-ci\.yml|\.travis\.yml|bitbucket-pipelines\.yml|azure-pipelines\.ya?ml|cloudbuild\.ya?ml|buildspec\.ya?ml)$|^\.circleci/config\.ya?ml$')
@@ -885,10 +920,11 @@ def scan_deploy_repo(repo, cx):
     tf = [p for p in files if TF.search(p)]
     rd = [p for p in files if README.search(p) and p.count('/') <= 1]
     texts = cx.texts(wf_paths + [p for p, _ in paas] + scripts + pkg + others + yml[:200] + tf[:50] + rd)
-    command_lines = {}
 
-    def add(cls_, kind, rule, path, line, end=None, example=False, step=None, note=None):
-        items.append(dict(cls=cls_, kind=kind, rule=f'deploy.{rule}@{RULE_VER}', path=path, line=line, end=end or line, example=example, step=step, note=note))
+    def add(cls_, kind, rule, path, line, end=None, example=False, step=None, note=None, command=None):
+        it = dict(cls=cls_, kind=kind, rule=f'deploy.{rule}@{RULE_VER}', path=path, line=line, end=end or line, example=example, step=step, note=note)
+        it['providers'] = item_providers(it, texts.get(path), command)
+        items.append(it)
 
     for p in wf_paths:
         t = texts.get(p)
@@ -901,16 +937,15 @@ def scan_deploy_repo(repo, cx):
             errors.append(dict(path=p, why=f'YAML 못 읽음: {str(e)[:80]}', parser=Y.PARSER,
                                trace=bool(any(classify_cmd(x) for x in t.split('\n')) or A_SERVER.search(t) or A_CLOUD.search(t) or A_PAAS.search(t))))
             continue
-        command_lines[p] = a['command_lines']
         wcls = set()
         for s in a['steps']:
-            for c, kind, rule, ln in s['hits']:
+            for c, kind, rule, ln, command in s['hits']:
                 cc = c
                 if s['disabled'] and c == 'deploy':
                     cc = 'disabled'
                 wcls.add(cc)
                 if cc in ('deploy', 'disabled', 'pages', 'registry', 'pkg', 'store', 'unknown', 'reusable-remote', 'run'):
-                    add(cc, kind, 'wf.' + rule, p, ln, step=(s['job'], s['idx'], s['start'], s['end']))
+                    add(cc, kind, 'wf.' + rule, p, ln, step=(s['job'], s['idx'], s['start'], s['end']), command=command)
         wfs.append(dict(path=p, classes=sorted(wcls), parser=Y.PARSER))
     for p, (rule, rx, cond, kind) in paas:
         t = texts.get(p)
@@ -976,8 +1011,7 @@ def scan_deploy_repo(repo, cx):
             c, kind, rule = hs[0]
             if c == 'deploy' and kind == 'script':
                 continue          # npm run deploy를 부르는 다른 스크립트: 그 대상 스크립트가 근거
-            add(c, kind, 'npm-script.' + rule, p, ln)
-            command_lines.setdefault(p, {}).setdefault(ln, []).append(v)
+            add(c, kind, 'npm-script.' + rule, p, ln, command=v)
     for p in others:
         t = texts.get(p)
         if t is None:
@@ -1006,9 +1040,6 @@ def scan_deploy_repo(repo, cx):
         if ln:
             add('readme', 'readme', 'trace.readme-deploy-mention', p, ln[0], note=f'줄 {len(ln)}개')
     dirs = sorted({m.group(0) for p in files for m in [DEPLOY_DIR.search(p)] if m})
-    for it in items:   # 2판 고침 1: 내보내는 근거(배포·꺼진 배포·다른 CI·Pages)만 근거 줄 글로 대상 이름을 단다. 그 밖과 줄 글이 없으면 []
-        p = it['path']
-        it['providers'] = item_providers(it, texts.get(p), command_lines.get(p, {}).get(it['line'], ()))
     return dict(items=items, wf=wfs, errors=errors, wf_paths=wf_paths, deploy_dirs=dirs[:10], files=files)
 
 
