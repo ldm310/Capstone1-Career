@@ -1,17 +1,31 @@
 import { test, expect } from "@playwright/test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { registerHooks } from "node:module";
+import { createHash } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type * as MappingLinesRoute from "@/app/api/lv-stat/mapping/lines/route";
 import type * as MappingRoute from "@/app/api/lv-stat/mapping/route";
 import type * as Lines from "@/lib/lv-stat/lines";
 import type * as DemoAccount from "@/lib/server/demo-account";
 import type * as Competitors from "@/lib/server/lv-competitors";
 import type * as LvLines from "@/lib/server/lv-lines";
+import type * as LvMapping from "@/lib/server/lv-mapping";
 import type * as Store from "@/lib/server/store";
+import type { LvLineRecord } from "@/types/lv-stat";
 import {
+  answer,
   captureErrors,
   closeDb,
+  fakeRouteSession,
   registerServerOnlyHook,
 } from "./fixtures/contract-hooks";
 import {
@@ -1066,14 +1080,12 @@ test.describe("competitors", () => {
 });
 
 // app/api/lv-stat/mapping/route.ts의 GET(공고 줄 매핑의 점검 숫자)을 직접 부른다. route의 store(@/lib/server/store)만
-// 시험용으로 바꾼다(store.ts의 user·isGuest는 Next 요청 안에서만 쿠키를 읽는다). 로그인 사용자와 손님 id는 시험이
-// 정하고, route가 부른 user·isGuest와 인자는 calls에 차례대로 쌓인다. 점검 숫자 파일(lines/report.json)은 진짜로
-// 읽고, 시험마다 새 CAREER_DATA_DIR에 쓴다.
+// 시험용으로 바꾼다(fixtures/contract-hooks.ts fakeRouteSession). 로그인 사용자와 손님 id는 시험이 정하고, route가
+// 부른 user·isGuest와 인자는 calls에 차례대로 쌓인다. 점검 숫자 파일(lines/report.json)은 진짜로 읽고, 시험마다 새
+// CAREER_DATA_DIR에 쓴다.
 test.describe("mapping api", () => {
   let GET: typeof MappingRoute.GET;
   let demoAccount: typeof DemoAccount.demoAccount;
-  let loginHook: ReturnType<typeof registerHooks> | undefined;
-  let fakeDir: string;
   let dataDir: string;
   // 읽지 못하거나 버린 점검 숫자의 서버 기록(시험 출력이 깨끗하게 모은다)
   let errors: ReturnType<typeof captureErrors>;
@@ -1081,19 +1093,9 @@ test.describe("mapping api", () => {
   const envKeys = ["CAREER_DATA_DIR", "CAREER_LV_STAT"] as const;
   const savedEnv: Partial<Record<(typeof envKeys)[number], string>> = {};
 
-  type Account = { id: string; email: string; name: string };
-  type Double = { user: Account | null; guest?: string; calls: unknown[][] };
-  // route가 부른 store 함수와 인자. 시험마다 비운다.
-  const calls: unknown[][] = [];
-  let double: Double;
-  const as = (user: Account | null, guest?: string) => {
-    double.user = user;
-    double.guest = guest;
-  };
-  const member = (id: string) =>
-    as({ id, email: `${id}@example.invalid`, name: "합성 회원" });
-  const guest = (id: string) =>
-    as({ id, email: `${id}@example.invalid`, name: "손님" }, id);
+  const login = fakeRouteSession("/app/api/lv-stat/mapping/route.ts");
+  // calls: route가 부른 store 함수와 인자(시험마다 비운다)
+  const { calls, as, member, guest } = login;
   const demo = () =>
     as({ id: "demo-user", email: demoAccount.email, name: demoAccount.name });
 
@@ -1104,14 +1106,7 @@ test.describe("mapping api", () => {
     await writeLines(dataDir, {}, []);
     await writeFile(reportFile(), JSON.stringify(value));
   }
-  async function get() {
-    const response = await GET();
-    return {
-      status: response.status,
-      cacheControl: response.headers.get("cache-control"),
-      body: await response.json(),
-    };
-  }
+  const get = async () => answer(await GET());
   const found = (report: unknown) => ({
     status: 200,
     cacheControl: "private, no-store",
@@ -1119,34 +1114,13 @@ test.describe("mapping api", () => {
   });
 
   test.beforeAll(async () => {
-    fakeDir = await mkdtemp(path.join(tmpdir(), "lv-stat-mapping-login-"));
-    const fakeStore = path.join(fakeDir, "store.cjs");
-    await writeFile(
-      fakeStore,
-      [
-        "// 시험용 store: 시험이 globalThis.lvStatMappingTest에 둔 사람으로 답하고, 부른 함수와 인자를 calls에 남긴다.",
-        "const t = () => globalThis.lvStatMappingTest;",
-        "exports.user = async () => { t().calls.push(['user']); return t().user; };",
-        "exports.isGuest = (id) => { t().calls.push(['isGuest', id]); return t().guest === id; };",
-      ].join("\n"),
-    );
-    loginHook = registerHooks({
-      resolve: (specifier, context, nextResolve) =>
-        nextResolve(
-          specifier === "@/lib/server/store" &&
-            context.parentURL?.endsWith("/app/api/lv-stat/mapping/route.ts")
-            ? fakeStore
-            : specifier,
-          context,
-        ),
-    });
+    await login.install();
     ({ demoAccount } = await import("@/lib/server/demo-account"));
     ({ GET } = await import("@/app/api/lv-stat/mapping/route"));
   });
 
   test.afterAll(async () => {
-    loginHook?.deregister();
-    await rm(fakeDir, { recursive: true, force: true });
+    await login.teardown();
   });
 
   test.beforeEach(async () => {
@@ -1155,15 +1129,12 @@ test.describe("mapping api", () => {
     process.env.CAREER_DATA_DIR = dataDir;
     // 스테이징 웹처럼 스위치를 켠다. 꺼진 경우(운영)는 따로 시험한다.
     process.env.CAREER_LV_STAT = "on";
-    calls.length = 0;
-    double = { user: null, calls };
-    (globalThis as { lvStatMappingTest?: Double }).lvStatMappingTest = double;
+    login.reset();
     errors = captureErrors();
   });
 
   test.afterEach(async () => {
     errors.restore();
-    delete (globalThis as { lvStatMappingTest?: Double }).lvStatMappingTest;
     for (const variable of envKeys) {
       const value = savedEnv[variable];
       if (value === undefined) delete process.env[variable];
@@ -1274,5 +1245,460 @@ test.describe("mapping api", () => {
     expect(errors.calls).toEqual([
       ["LV mapping report failed", { error: "Error" }],
     ]);
+  });
+});
+
+// 웹 lineKey(lib/server/lv-mapping.ts)가 작업자 line_key·백엔드 fingerprint와 같은 키를 내는지 본다.
+test.describe("line key", () => {
+  let lineKey: typeof LvMapping.lineKey;
+
+  test.beforeAll(async () => {
+    ({ lineKey } = await import("@/lib/server/lv-mapping"));
+  });
+
+  // Task A2 `VECTORS`(= Task A9가 CONTRACT.md `## 공고 줄 기록 (lines/)`에 적는 표)와 같은 19행, 같은 차례다. 행을 더하거나 빼지 않는다.
+  // 특수 글자는 `\u{…}`·`\xHH` 이스케이프로만 쓴다(날 글자 금지). 제어 글자도 `\x85`·`\x1f`·`\x01`로 쓴다.
+  const K1 = "50a54246292e40ad9fca77c2d7748134717ce14f6f1003227c15260b2c8abbec"; // "Java 기반 백엔드 개발 경험"
+  const K2 = "8e31ace2b569f18190366142dccff1840545faa2429612b6bd7e3ef9ee4684fd"; // "자바 개발 경험"
+  const KD = "d8218eaac94dee969a01d960cdc353781257a1b7d5af9d992cf49f43bb6ecc35"; // "Java / Spring 경험"
+  const KAB =
+    "c8687a08aa5d6ed2044328fa6a697ab8e96dc34291e8c2034ae8c38e6fcc6d65"; // "a b"
+  const KJ = "c1ba60ce13586503a21a05e9ef0bb959f1ba74a1d37bcfcbf5fc6bfb548f684d"; // "Java"
+  const VECTORS: [string, string | null][] = [
+    ["Java 기반 백엔드 개발 경험", K1],
+    ["  Java\t기반 백엔드\n\n개발\u{3000}경험 ", K1],
+    ["자바 개발 경험", K2],
+    ["자바 개발 경험".normalize("NFD"), K2],
+    [" Java\u{3000}/\t Spring\n경험 ", KD],
+    ["Java / Spring 경험".normalize("NFD"), KD],
+    ["a b", KAB],
+    ["a\x85b", KAB],
+    ["a\xa0b", KAB],
+    ["a\u{2028}b", KAB],
+    // U+001F는 White_Space가 아님
+    [
+      "a\x1fb",
+      "f04cdced9736a69da6103f08a4daaf8c485dd481217d218a1b4993c8c3968e13",
+    ],
+    // 앞뒤 U+0000–U+0020은 지움
+    ["\x01Java", KJ],
+    ["Java", KJ],
+    ["\xa0Java\u{2028}", KJ],
+    // U+FEFF는 공백이 아님
+    [
+      "a\u{feff}b",
+      "47a12dcb64e9ad8dc2c0819464d72388679ea0da7811edea2acedaf2f13deda7",
+    ],
+    // U+200B는 공백이 아님
+    [
+      "a\u{200b}b",
+      "8df62aef5f92e4c30c0c938497f55f60078c361a476e7e0448485194ad79f884",
+    ],
+    [
+      "\u{200b}React 경험",
+      "58c557147857973b807b0aac302d55f6eb95fad17dd21d18dcf5317207e595d4",
+    ],
+    [
+      "React 경험",
+      "842ad8714f9b2f40e34a9830fe83eca54f6ff7d85fd202e0746f82489b6e0d89",
+    ],
+    [" \t\n", null],
+  ];
+
+  test("matches the worker and the backend fingerprint: NFC, Unicode White_Space runs, U+0000-U+0020 trimmed, sha256 hex", () => {
+    for (const [text, want] of VECTORS)
+      expect(lineKey(text), JSON.stringify(text)).toBe(want);
+  });
+});
+
+// app/api/lv-stat/mapping/lines/route.ts의 GET(관리자 전용 매핑 줄 목록)을 직접 부른다. route의 store·notices만
+// 시험용으로 바꾼다(fixtures/contract-hooks.ts fakeRouteSession, 관리자는 admin-a). 줄 기록·색인은 진짜로 읽고, 줄 글은
+// 가짜 백엔드의 공고 상세(GET /api/postings/{id})에서 그때 받는다. 이 describe만 지어낸 줄 글('합성 줄 …')을 쓴다.
+test.describe("mapping lines api", () => {
+  let GET: typeof MappingLinesRoute.GET;
+  let server: Server;
+  let backend: string;
+  let dataDir: string;
+  // 가짜 백엔드가 받은 요청 경로(시험마다 비운다)
+  let requests: string[] = [];
+  let errors: ReturnType<typeof captureErrors>;
+  // 이 describe가 바꾸는 환경 변수. 시험마다 처음 값으로 되돌린다.
+  const envKeys = ["CAREER_DATA_DIR", "CAREER_LV_STAT", "BACKEND_URL"] as const;
+  const savedEnv: Partial<Record<(typeof envKeys)[number], string>> = {};
+
+  const login = fakeRouteSession("/app/api/lv-stat/mapping/lines/route.ts", {
+    notices: true,
+  });
+  // calls: route가 부른 store·notices 함수와 인자(시험마다 비운다)
+  const { calls, as, member, guest } = login;
+
+  // 시험 글은 이미 정리된 글이라 sha256이 곧 lineKey다.
+  const k = (t: string) => createHash("sha256").update(t).digest("hex");
+  // 지어낸 키(fixtures key). sha256 키보다 앞에 온다.
+  const k5 = key(5);
+  const k6 = key(6);
+  const href = (id: number) => `/jobs?job=be%3A${id}&view=posting`;
+  const none = { status: "excluded", reason: "none" } as const;
+  // 줄 글 text의 줄 기록(글은 기록에 없고 키만 있다)
+  const record = (text: string, fields: Partial<LvLineRecord>) =>
+    line(0, { lineKey: k(text), ...fields });
+
+  // 공고 상세(Spring PostingDetailResponse 모양, 합성 글). units는 단위마다 [category, text] 목록이다.
+  const detail = (postingId: number, units: [string, string][][]) =>
+    JSON.stringify({
+      postingId,
+      analysis: {
+        recruitUnits: units.map((items, unit) => ({
+          name: `합성 단위 ${unit + 1}`,
+          items: items.map(([category, text], seq) => ({
+            itemId: postingId * 100 + unit * 10 + seq,
+            category,
+            seq: seq + 1,
+            text,
+            quote: "합성 인용",
+            requirements: [],
+          })),
+        })),
+      },
+    });
+  // 경로 → [상태, 본문]. 9304는 답하지 않고, 없는 경로는 404다.
+  const answers: Record<string, [number, string]> = {
+    "/api/postings/9301": [
+      200,
+      detail(9301, [
+        [
+          ["필수", "합성 줄 하나"],
+          ["우대", "합성 줄 둘"],
+          ["업무", "합성 업무 줄"],
+        ],
+      ]),
+    ],
+    // 두 단위: 셋의 글은 둘째 단위에만 있다.
+    "/api/postings/9302": [
+      200,
+      detail(9302, [[["우대", "합성 줄 하나"]], [["필수", "합성 줄 셋"]]]),
+    ],
+    "/api/postings/9303": [500, "{}"],
+  };
+
+  const indexFile = () =>
+    path.join(dataDir, "lv-stat", "lines", "postings.json");
+  // 그 자리를 폴더로 바꾼다. 읽으면 던진다(EISDIR).
+  async function breakAt(file: string) {
+    await rm(file, { force: true });
+    await mkdir(file, { recursive: true });
+  }
+  async function filesUnder(dir: string): Promise<string[]> {
+    const entries = await readdir(dir, {
+      recursive: true,
+      withFileTypes: true,
+    });
+    return entries
+      .filter((entry) => entry.isFile())
+      .map((entry) => path.join(entry.parentPath, entry.name));
+  }
+  const get = async (query: string) =>
+    answer(
+      await GET(new Request(`http://local/api/lv-stat/mapping/lines?${query}`)),
+    );
+  const refused = (status: number, error: string) => ({
+    status,
+    cacheControl: "private, no-store",
+    body: { error },
+  });
+
+  test.beforeAll(async () => {
+    server = createServer((request, response) => {
+      requests.push(request.url!);
+      if (request.url === "/api/postings/9304") return; // 답하지 않음
+      const [status, body] = answers[request.url!] ?? [404, "{}"];
+      response
+        .writeHead(status, { "Content-Type": "application/json" })
+        .end(body);
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    backend = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    await login.install();
+    ({ GET } = await import("@/app/api/lv-stat/mapping/lines/route"));
+  });
+
+  test.afterAll(async () => {
+    await login.teardown();
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) =>
+      server.close((error) => (error ? reject(error) : resolve())),
+    );
+  });
+
+  test.beforeEach(async () => {
+    for (const variable of envKeys) savedEnv[variable] = process.env[variable];
+    dataDir = await mkdtemp(path.join(tmpdir(), "lv-stat-mapping-lines-"));
+    process.env.CAREER_DATA_DIR = dataDir;
+    // 스테이징 웹처럼 스위치를 켠다. 꺼진 경우(운영)는 따로 시험한다.
+    process.env.CAREER_LV_STAT = "on";
+    process.env.BACKEND_URL = backend;
+    login.reset();
+    login.session.admins = ["admin-a"];
+    requests = [];
+    errors = captureErrors();
+    // 하나는 LLM이 '카테고리 변수에 해당하지 못함'으로, 둘은 못 정함, 셋은 규칙이 '해당하지 못함'으로 둔 줄이다.
+    await writeLines(
+      dataDir,
+      {
+        "9301": [k("합성 줄 하나"), k("합성 줄 둘")],
+        "9302": [k("합성 줄 하나"), k("합성 줄 셋")],
+      },
+      [
+        record("합성 줄 하나", { ...none, source: "llm" }),
+        record("합성 줄 둘", { status: "undecided", cause: "llm_off" }),
+        record("합성 줄 셋", none),
+      ],
+    );
+  });
+
+  test.afterEach(async () => {
+    errors.restore();
+    for (const variable of envKeys) {
+      const value = savedEnv[variable];
+      if (value === undefined) delete process.env[variable];
+      else process.env[variable] = value;
+    }
+    await rm(dataDir, { recursive: true, force: true });
+  });
+
+  test("an admin lists 카테고리 변수에 해당하지 못함 lines with posting links and the live text", async () => {
+    member("admin-a");
+    const listed = await get("status=excluded_none");
+    expect([listed.status, listed.cacheControl]).toEqual([
+      200,
+      "private, no-store",
+    ]);
+    expect(listed.body).toEqual({
+      status: "excluded_none",
+      total: 2,
+      offset: 0,
+      items: [
+        {
+          lineKey: k("합성 줄 하나"),
+          source: "llm",
+          postingCount: 2,
+          postings: [
+            { jobId: "be:9301", href: href(9301) },
+            { jobId: "be:9302", href: href(9302) },
+          ],
+          text: "합성 줄 하나",
+        },
+        {
+          lineKey: k("합성 줄 셋"),
+          source: "rule",
+          postingCount: 1,
+          postings: [{ jobId: "be:9302", href: href(9302) }],
+          text: "합성 줄 셋",
+        },
+      ],
+    });
+    // 쪽의 줄마다 첫 공고를 공고마다 한 번, 차례로 받는다.
+    expect(requests).toEqual(["/api/postings/9301", "/api/postings/9302"]);
+    expect(
+      (await get("status=undecided")).body.items.map(
+        (i: { text: string }) => i.text,
+      ),
+    ).toEqual(["합성 줄 둘"]);
+    expect((await get("status=failed")).body).toEqual({
+      status: "failed",
+      total: 0,
+      offset: 0,
+      items: [],
+    });
+    // 글은 필수·우대 항목에서만 찾는다: 업무 항목과 키가 같아도 글은 null이다.
+    await writeLines(dataDir, { "9301": [k("합성 업무 줄")] }, [
+      record("합성 업무 줄", none),
+    ]);
+    expect((await get("status=excluded_none")).body.items).toEqual([
+      {
+        lineKey: k("합성 업무 줄"),
+        source: "rule",
+        postingCount: 1,
+        postings: [{ jobId: "be:9301", href: href(9301) }],
+        text: null,
+      },
+    ]);
+    expect(errors.calls).toEqual([]);
+  });
+
+  test("line text is fetched each time and is never written to disk or logs", async () => {
+    member("admin-a");
+    await get("status=excluded_none");
+    await get("status=excluded_none");
+    expect(requests).toHaveLength(4);
+    for (const file of await filesUnder(dataDir))
+      expect(await readFile(file, "utf8"), file).not.toContain("합성 줄");
+    expect(JSON.stringify(errors.calls)).not.toContain("합성");
+  });
+
+  test("a posting detail that fails or hangs leaves only that line's text null (Review Focus 3, web side)", async () => {
+    await writeLines(
+      dataDir,
+      { "9303": [k5], "9304": [k6], "9301": [k("합성 줄 하나")] },
+      [
+        line(5, none),
+        line(6, none),
+        record("합성 줄 하나", { ...none, source: "llm" }),
+      ],
+    );
+    member("admin-a");
+    const items = (await get("status=excluded_none")).body.items as {
+      lineKey: string;
+      text: string | null;
+    }[];
+    expect(Object.fromEntries(items.map((i) => [i.lineKey, i.text]))).toEqual({
+      [k5]: null,
+      [k6]: null,
+      [k("합성 줄 하나")]: "합성 줄 하나",
+    });
+    // 공고 번호와 오류만 남는다(차례는 쪽의 차례: k5, k6이 sha256 키보다 앞).
+    expect(errors.calls).toEqual([
+      [
+        "LV posting detail failed",
+        { postingId: "9303", error: "Error: 백엔드 응답 500" },
+      ],
+      [
+        "LV posting detail failed",
+        { postingId: "9304", error: "TimeoutError" },
+      ],
+    ]);
+  });
+
+  test("20 lines a page, most postings first then line key; no backend address means no text", async () => {
+    delete process.env.BACKEND_URL;
+    const keys = Array.from({ length: 21 }, (_, i) => key(100 + i));
+    await writeLines(
+      dataDir,
+      { "9310": keys },
+      keys.map((_, i) => line(100 + i, none)),
+    );
+    member("admin-a");
+    const first = (await get("status=excluded_none")).body;
+    expect([
+      first.total,
+      first.items.length,
+      first.items[0].lineKey,
+      first.items[0].text,
+    ]).toEqual([21, 20, key(100), null]);
+    expect(
+      (await get("status=excluded_none&offset=20")).body.items.map(
+        (i: { lineKey: string }) => i.lineKey,
+      ),
+    ).toEqual([key(120)]);
+    expect((await get("status=excluded_none&offset=40")).body).toMatchObject({
+      total: 21,
+      offset: 40,
+      items: [],
+    });
+    // key(120)이 공고 5개에 있으면 키가 가장 뒤여도 맨 앞이고, 링크는 3개까지다(공고 수는 다 센다).
+    // 백엔드 공고 번호가 아닌 색인 칸(작업자는 쓰지 않는다)은 세지 않는다.
+    await writeLines(
+      dataDir,
+      {
+        "9310": keys,
+        "9311": [key(120)],
+        "9312": [key(120)],
+        "9313": [key(120)],
+        "9314": [key(120)],
+        "0931": [key(120)],
+        x931: [key(120)],
+      },
+      [],
+    );
+    expect((await get("status=excluded_none")).body.items[0]).toEqual({
+      lineKey: key(120),
+      source: "rule",
+      postingCount: 5,
+      postings: [9310, 9311, 9312].map((id) => ({
+        jobId: `be:${id}`,
+        href: href(id),
+      })),
+      text: null,
+    });
+    expect(requests).toEqual([]);
+  });
+
+  test("only an ADMIN gets the list; the switch off is 404 before the session", async () => {
+    // 읽으면 던지는 색인 자리(관리자면 500: 아래 시험). 꺼짐·401·403은 그 자리를 읽지 않는다.
+    await breakAt(indexFile());
+    process.env.CAREER_LV_STAT = "off";
+    member("admin-a");
+    expect(await get("status=excluded_none")).toEqual(
+      refused(404, "GitHub 분석을 쓸 수 없어요."),
+    );
+    expect(calls).toEqual([]);
+    process.env.CAREER_LV_STAT = "on";
+    as(null);
+    expect(await get("status=excluded_none")).toEqual(
+      refused(401, "로그인이 필요합니다."),
+    );
+    expect(calls.splice(0)).toEqual([["user"]]);
+    guest("synthetic-guest");
+    expect(await get("status=excluded_none")).toEqual(
+      refused(401, "로그인이 필요합니다."),
+    );
+    expect(calls.splice(0)).toEqual([["user"], ["isGuest", "synthetic-guest"]]);
+    member("member-a");
+    expect(await get("status=excluded_none")).toEqual(
+      refused(403, "관리자만 접근할 수 있습니다."),
+    );
+    expect(calls.splice(0)).toEqual([
+      ["user"],
+      ["isGuest", "member-a"],
+      ["memberRole", "member-a"],
+    ]);
+    // 역할을 조회 조건보다 먼저 본다.
+    expect((await get("status=mapped")).status).toBe(403);
+    expect(requests).toEqual([]);
+    expect(errors.calls).toEqual([]);
+  });
+
+  test("a bad status or offset is 400", async () => {
+    member("admin-a");
+    for (const q of [
+      "",
+      "status=mapped",
+      "status=excluded_qsh",
+      "status=failed&offset=-1",
+      "status=failed&offset=1.5",
+      "status=failed&offset=x",
+      "status=failed&offset=100001",
+    ])
+      expect(await get(q), q).toEqual(
+        refused(400, "조회 조건을 확인해 주세요."),
+      );
+    // 끝값은 받는다.
+    expect((await get("status=failed&offset=100000")).body).toEqual({
+      status: "failed",
+      total: 0,
+      offset: 100000,
+      items: [],
+    });
+  });
+
+  test("an unreadable line store is 500 and the log has the error name only", async () => {
+    member("admin-a");
+    const failed = refused(500, "매핑 줄 목록을 불러오지 못했어요.");
+    // 줄 기록 자리가 폴더
+    await breakAt(
+      path.join(dataDir, "lv-stat", "lines", `${k("합성 줄 셋")}.json`),
+    );
+    expect(await get("status=excluded_none")).toEqual(failed);
+    // 색인 자리가 폴더
+    await breakAt(indexFile());
+    expect(await get("status=excluded_none")).toEqual(failed);
+    // 오류 글(message)의 경로·오류 코드는 남기지 않는다.
+    expect(errors.calls).toEqual([
+      ["LV mapping lines failed", { error: "Error" }],
+      ["LV mapping lines failed", { error: "Error" }],
+    ]);
+    expect(requests).toEqual([]);
   });
 });

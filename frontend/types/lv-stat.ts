@@ -163,6 +163,25 @@ export interface LvPostingIndex {
   >;
 }
 
+// 관리자 줄 목록(GET /api/lv-stat/mapping/lines)의 종류: 카테고리 변수에 해당하지 못함(excluded·reason none),
+// 못 정함(undecided), 실패(failed).
+export type LvLineListStatus = "excluded_none" | "undecided" | "failed";
+
+// 관리자 줄 목록의 한 쪽. total은 그 종류의 줄 수, offset은 이 쪽의 시작이다. 줄마다 그 줄이 있는 공고 수
+// (postingCount)와 앞 공고 몇 개의 링크, 첫 공고 상세에서 그때 찾은 줄 글(text, 못 찾으면 null)이다.
+export interface LvMappingLines {
+  status: LvLineListStatus;
+  total: number;
+  offset: number;
+  items: {
+    lineKey: string;
+    source: LvLineSource;
+    postingCount: number;
+    postings: { jobId: string; href: string }[];
+    text: string | null;
+  }[];
+}
+
 // report.json의 llm과 byModel 칸마다 같은 일곱 칸이다(Task A7·A9가 씀). usd 말고는 0 이상 정수다.
 // timeouts = 답이 없는 클라이언트 시간 초과 수, cacheWriteTokens·cacheReadTokens = 프롬프트 캐시 토큰 수.
 export interface LvSpend {

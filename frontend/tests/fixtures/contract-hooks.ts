@@ -1,4 +1,7 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 // 계약 시험 파일(lv-stat-contract.spec.ts·lv-stat-lines-contract.spec.ts)이 같이 쓰는 도우미다.
 // 이 파일 이름은 어느 Playwright 설정의 testMatch에도 맞지 않아 시험 파일로 읽히지 않는다.
@@ -41,4 +44,97 @@ export function closeDb() {
   const shared = globalThis as unknown as { careerDb?: { close(): void } };
   shared.careerDb?.close();
   delete shared.careerDb;
+}
+
+export type FakeAccount = { id: string; email: string; name: string };
+
+// route 하나가 읽는 store(@/lib/server/store의 user·isGuest)를 시험용으로 바꾼다. notices를 켜면 notices
+// (@/lib/server/notices의 memberRole)도 바꾼다. store.ts의 user·isGuest는 Next 요청 안에서만 쿠키를 읽고 memberRole은
+// RDS를 읽기 때문이다. 그 route 파일(가져오는 모듈의 주소가 route로 끝남)이 가져올 때만 바꾸고, 다른 모듈은 진짜를 읽는다.
+// 로그인 사용자·손님 id·관리자 id(admins)는 시험이 정하고, route가 부른 함수와 인자는 calls에 차례대로 쌓인다.
+// describe 몸에서 만들고, beforeAll에서 install을 부른 뒤 route를 동적 import하고, beforeEach에서 reset,
+// afterAll에서 teardown을 부른다.
+export function fakeRouteSession(route: string, { notices = false } = {}) {
+  // 시험용 모듈이 읽는 globalThis 칸. route마다 다르다.
+  const slot = `lvStatRouteSession:${route}`;
+  const session = {
+    user: null as FakeAccount | null,
+    guest: undefined as string | undefined,
+    // memberRole이 ADMIN으로 답할 회원 id
+    admins: [] as string[],
+    calls: [] as unknown[][],
+  };
+  const as = (user: FakeAccount | null, guest?: string) => {
+    session.user = user;
+    session.guest = guest;
+  };
+  let dir: string | undefined;
+  let hook: ReturnType<typeof registerHooks> | undefined;
+  const head = [
+    "// 시험용 모듈: 시험이 globalThis 칸에 둔 값으로 답하고, 부른 함수와 인자를 calls에 남긴다.",
+    `const t = () => globalThis[${JSON.stringify(slot)}];`,
+  ];
+  return {
+    session,
+    calls: session.calls,
+    as,
+    member: (id: string) =>
+      as({ id, email: `${id}@example.invalid`, name: "합성 회원" }),
+    guest: (id: string) =>
+      as({ id, email: `${id}@example.invalid`, name: "손님" }, id),
+    async install() {
+      dir = await mkdtemp(path.join(tmpdir(), "lv-stat-route-session-"));
+      const fakes = new Map<string, string>();
+      const store = path.join(dir, "store.cjs");
+      await writeFile(
+        store,
+        [
+          ...head,
+          "exports.user = async () => { t().calls.push(['user']); return t().user; };",
+          "exports.isGuest = (id) => { t().calls.push(['isGuest', id]); return t().guest === id; };",
+        ].join("\n"),
+      );
+      fakes.set("@/lib/server/store", store);
+      if (notices) {
+        const file = path.join(dir, "notices.cjs");
+        await writeFile(
+          file,
+          [
+            ...head,
+            "exports.memberRole = async (id) => { t().calls.push(['memberRole', id]); return t().admins.includes(id) ? 'ADMIN' : 'MEMBER'; };",
+          ].join("\n"),
+        );
+        fakes.set("@/lib/server/notices", file);
+      }
+      (globalThis as Record<string, unknown>)[slot] = session;
+      hook = registerHooks({
+        resolve: (specifier, context, nextResolve) =>
+          nextResolve(
+            (context.parentURL?.endsWith(route) && fakes.get(specifier)) ||
+              specifier,
+            context,
+          ),
+      });
+    },
+    // 시험마다: 로그인 없음, 손님·관리자 없음, 부름 기록 비움(calls는 같은 배열)
+    reset() {
+      as(null);
+      session.admins = [];
+      session.calls.length = 0;
+    },
+    async teardown() {
+      hook?.deregister();
+      delete (globalThis as Record<string, unknown>)[slot];
+      if (dir) await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+// route 답을 상태·Cache-Control·본문(JSON)으로 편다.
+export async function answer(response: Response) {
+  return {
+    status: response.status,
+    cacheControl: response.headers.get("cache-control"),
+    body: await response.json(),
+  };
 }

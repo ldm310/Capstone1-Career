@@ -112,6 +112,16 @@
 - `report`는 파일이 없거나 반쯤 쓴 JSON이면 null이다. 옮기는 칸이 하나라도 없거나 틀려도(`schema`가 `lv-stat-report/1`이 아님, 수가 0 이상 정수가 아님, 금액(`usd`·`capUsd`·`estimateUsd`)이 0 이상 유한수가 아니거나 `capUsd`가 0임, 시각을 날짜로 읽을 수 없음 등) 숫자 전체를 버려 null이고, 서버 기록 `LV mapping report ignored` 한 줄을 남긴다.
 - 세션이나 숫자를 읽다가 그 밖의 오류(DB, 파일 권한, 그 자리가 폴더 등)가 나면 500 `매핑 점검 숫자를 불러오지 못했어요.`이고, 서버 기록 `LV mapping report failed`에는 오류 이름만 남긴다.
 
+줄 목록(공고 글 포함)은 관리자만 본다.
+
+- 목록 API `GET /api/lv-stat/mapping/lines?status=<종류>&offset=<n>`(`frontend/lib/server/lv-mapping.ts` `mappingLines`): 보는 차례는 스위치(꺼짐 404, 세션 전) → 비로그인·게스트 401 → 관리자(`memberRole`이 `ADMIN`)가 아니면 403 → 조회 조건이 틀리면 400 → 200이다. 답은 `Cache-Control: private, no-store`다.
+  - `status`: `excluded_none`(`status` `excluded`·`reason` `none`, '카테고리 변수에 해당하지 못함') · `undecided` · `failed` 중 하나(Q·S·H로 뺀 줄과 `mapped` 줄은 목록이 없다). `offset`: 0~100000 정수, 없으면 0.
+  - 답: `{"status", "total": <그 종류의 줄 수>, "offset", "items": [{"lineKey", "source": "team|rule|llm", "postingCount": <그 줄이 있는 공고 수>, "postings": [{"jobId": "be:<번호>", "href": "/jobs?job=be%3A<번호>&view=posting"}], "text": <줄 글 또는 null>}]}`.
+  - 목록은 따로 둔 파일 없이 공고 색인(`lines/postings.json`)과 줄 기록으로 그때 만든다. 줄마다 그 줄이 있는 공고를 색인 차례(공고 번호 순)로 모으고, 기록은 64개씩 읽는다(「Claude 임시값」). 공고가 많은 줄이 먼저이고, 같으면 lineKey 순이다. 쪽마다 20줄, 줄마다 공고 링크 3개까지다(「Claude 임시값」, `postingCount`는 다 센다). 기록이 없거나 모양이 틀린 줄은 목록에 없다.
+  - 줄 글(`text`): 그 쪽의 줄마다 첫 공고의 상세(`GET <BACKEND_URL>/api/postings/<번호>`, 5초)를 공고마다 한 번, 차례로 받아 모든 모집 단위의 필수·우대 항목에서 lineKey가 같은 글을 찾는다. 저장·캐시하지 않고 서버 기록에도 남기지 않으므로 요청마다 다시 받는다. 백엔드 주소가 없으면 받지 않고 모두 null이다. 찾지 못하거나 상세를 받지 못하면 그 줄만 null이다. 받지 못하면 서버 기록 `LV posting detail failed {postingId, error}`를 남긴다(회원 id·계정 없음(공고 번호는 남김)). `error`는 상태 오류면 `Error: 백엔드 응답 <상태>`, 그 밖은 오류 이름(`TimeoutError` 등)이다.
+  - lineKey는 `## 공고 줄 기록 (lines/)`의 정의와 시험 값을 웹(`lineKey`)도 그대로 쓴다(표는 그 절에만 둔다).
+  - 세션·역할·색인·줄 기록을 읽다가 그 밖의 오류(DB, 파일 권한, 그 자리가 폴더 등)가 나면 500 `매핑 줄 목록을 불러오지 못했어요.`이고, 서버 기록 `LV mapping lines failed`에는 오류 이름만 남긴다.
+
 ## 작업자 실행
 
 ```
@@ -133,7 +143,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 
 사용자가 보는 글의 단일 목록이다. 글을 더하거나 바꾸는 작업은 이 절도 고친다(다른 화면의 글은 그 작업이 하위 절을 더한다). 줄 하나에 글 하나: `` - `글` — 이름(파일) · 언제 ``. `{n}`·`{n.n}`은 그때의 수, `<…>`는 그때의 값이다. 「Claude 임시값」 숫자가 든 글은 그 표시를 붙인다. 공고 글·계정 이름은 넣지 않는다.
 
-줄의 파일: `github-lv-analysis.tsx`는 `frontend/components/analysis/`, `personal-job-comparison.tsx`·`saved-level-radar.tsx`는 `frontend/components/jobs/`, `analysis/route.ts`·`mapping/route.ts`는 `frontend/app/api/lv-stat/`, `lv-route.ts`·`lv-stat.ts`·`store.ts`는 `frontend/lib/server/`, `worker.py`·`analyze.py`·`s2/ghapi.py`·`s2/calc.py`는 `lv-stat/service/` 아래에 있다.
+줄의 파일: `github-lv-analysis.tsx`는 `frontend/components/analysis/`, `personal-job-comparison.tsx`·`saved-level-radar.tsx`는 `frontend/components/jobs/`, `analysis/route.ts`·`mapping/route.ts`·`mapping/lines/route.ts`는 `frontend/app/api/lv-stat/`, `lv-route.ts`·`lv-stat.ts`·`store.ts`는 `frontend/lib/server/`, `worker.py`·`analyze.py`·`s2/ghapi.py`·`s2/calc.py`는 `lv-stat/service/` 아래에 있다.
 
 ### 분석 칸
 
@@ -163,7 +173,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 
 ### 웹 API 오류(error)
 
-`GET`·`POST /api/lv-stat/analysis`가 `{"error": "<글>"}`로 주는 글이다. 분석 칸은 받은 그대로 보인다(404면 칸을 그리지 않는다).
+`GET`·`POST /api/lv-stat/analysis`가 `{"error": "<글>"}`로 주는 글이다. 분석 칸은 받은 그대로 보인다(404면 칸을 그리지 않는다). 아래 `signIn`(401)과 `switchedOff`(404) 두 글은 `/api/lv-stat/` 아래 모든 route(분석·매핑 점검 숫자·매핑 줄 목록)가 같이 쓴다(lv-route.ts).
 
 - `로그인이 필요합니다.` — `signIn`(lv-route.ts) · GET·POST 401: 로그인하지 않았거나 게스트일 때. 분석 칸은 이 글 뒤에 `로그인, 회원가입`을 보인다
 - `GitHub 계정 주소를 넣어 주세요. 예: https://github.com/아이디` — `urlHelp`(analysis/route.ts) · POST 400: 주소가 `https://github.com/<아이디>[/<레포>][/]` 꼴이 아닐 때
@@ -228,6 +238,9 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 
 ### 매핑 점검
 
-매핑 점검 API(`## 매핑 점검 (웹)`)가 `{"error": "<글>"}`로 주는 글이다. 401·404는 분석 API와 같은 글(위 `로그인이 필요합니다.`·`GitHub 분석을 쓸 수 없어요.`)이다.
+매핑 점검 API(`## 매핑 점검 (웹)`의 숫자 API와 관리자 줄 목록 API)가 `{"error": "<글>"}`로 주는 글이다. 401·404 글은 위 `### 웹 API 오류(error)`의 `signIn`·`switchedOff`다.
 
 - `매핑 점검 숫자를 불러오지 못했어요.` — `GET`(mapping/route.ts `unexpected`) · GET 500: 세션이나 점검 숫자(`lines/report.json`)를 읽다 예상하지 못한 오류(DB, 파일 권한, 그 자리가 폴더 등)가 났을 때
+- `관리자만 접근할 수 있습니다.` — `adminOnly`(mapping/lines/route.ts) · 줄 목록 GET 403: 로그인한 회원이 관리자(`memberRole`이 `ADMIN`)가 아닐 때(조회 조건보다 먼저 본다)
+- `조회 조건을 확인해 주세요.` — `badQuery`(mapping/lines/route.ts) · 줄 목록 GET 400: `status`가 `excluded_none`·`undecided`·`failed`가 아니거나 `offset`이 0~100000 정수가 아닐 때
+- `매핑 줄 목록을 불러오지 못했어요.` — `GET`(mapping/lines/route.ts `unexpected`) · 줄 목록 GET 500: 세션·역할·공고 색인·줄 기록을 읽다 예상하지 못한 오류(DB, 파일 권한, 그 자리가 폴더 등)가 났을 때
