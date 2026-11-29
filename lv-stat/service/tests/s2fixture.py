@@ -277,6 +277,47 @@ def express_api(prefix="api", date="2026-02-03", routes=60, schedule=True, queue
     return [(OWN, "%s init" % prefix, files, date)]
 
 
+FASTAPI_REQ = "fastapi==0.111.0\nsqlalchemy==2.0.30\n"
+FASTAPI_HEAD = """from fastapi import Depends, FastAPI
+from sqlalchemy import Column, Integer, String, create_engine
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
+
+engine = create_engine('sqlite:///./app.db')
+SessionLocal = sessionmaker(bind=engine)
+Base = declarative_base()
+
+
+class Item(Base):
+    __tablename__ = 'items'
+    id = Column(Integer, primary_key=True)
+    name = Column(String)
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+app = FastAPI()
+"""
+
+
+def fastapi_api(prefix="py", date="2026-02-04", folder=""):
+    """FastAPI·SQLAlchemy API 레포: requirements.txt(fastapi·sqlalchemy 의존성)와 main.py를 내 커밋 하나로 넣는다.
+    main.py는 SQLAlchemy 모델 Item·세션 get_db 뒤에 GET 라우트 20개(@app.get('/items0'), …)를 두고, 핸들러마다
+    db.query(Item).all()로 DB까지 이어진다(내 백엔드 코드 50줄 이상).
+    -> 커밋 목록 [(OWN, "<prefix> init", {경로: 글}, date)]"""
+    routes = "".join("\n\n@app.get('/items%d')\ndef items%d(db: Session = Depends(get_db)):\n    return db.query(Item).all()\n" % (i, i)
+                     for i in range(20))
+    files = {"requirements.txt": FASTAPI_REQ, "main.py": FASTAPI_HEAD + routes}
+    if folder:
+        files = {"%s/%s" % (folder, p): t for p, t in files.items()}
+    return [(OWN, "%s init" % prefix, files, date)]
+
+
 CELERY_REQ = "django==5.0.6\ncelery==5.4.0\n"
 CELERY_MODELS = """from django.db import models
 
