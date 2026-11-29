@@ -344,7 +344,7 @@ async function fixture() {
 async function currentObservation() {
   const fx = await fixture();
   const owner = { memberId, jobId };
-  const ob = { ...fx.observations[0], ...owner };
+  const ob = { ...fx.observations[0], ...owner, phase2: "done" };
   await publish({ analyzedAt: ob.analyzedAt, ruleRevision: ob.ruleRevision });
   await put(
     path.join(relativeReview, "members", memberId, jobId + ".json"),
@@ -909,4 +909,60 @@ test("백엔드에서 재사용한 DB 깊이와 원래 판정 규칙의 이력 �
       action: "link",
     }),
   ]);
+});
+
+test("프로필과 관측이 모두 완료된 뒤 현재 항목과 이력에 실제 적용이 나타난다", async () => {
+  const { fx, ob } = await currentObservation();
+  const profile = JSON.parse(
+    await readFile(
+      path.join(dir, "lv-stat/profiles", memberId + ".json"),
+      "utf8",
+    ),
+  );
+  const decision = {
+    ...fx.ledger.decisions[0],
+    memberId: "b".repeat(32),
+    scope: "common",
+  };
+  await put(path.join(relativeReview, "ledger.json"), {
+    ...fx.ledger,
+    decisions: [decision],
+    receipts: {},
+  });
+  const app = {
+    ...fx.applications[0],
+    itemId: ob.items[0].itemId,
+    source: "auto",
+  };
+  for (const [published, observed] of [
+    ["running", "done"],
+    ["done", "running"],
+    ["cut", "done"],
+    ["skipped", "skipped"],
+    ["done", "done"],
+  ]) {
+    await put("profiles/" + memberId + ".json", {
+      ...profile,
+      phase2: published,
+    });
+    await put(path.join(relativeReview, "members", memberId, jobId + ".json"), {
+      ...ob,
+      phase2: observed,
+      applications: [app],
+    });
+    const visible = published === "done" && observed === "done";
+    const detail = await call(
+      "items",
+      itemsQuery + "&itemId=" + ob.items[0].itemId,
+    );
+    expect(detail.status).toBe(200);
+    expect(detail.body.state === "applied").toBe(visible);
+    expect(
+      detail.body.history.some((e: { action: string }) => e.action === "apply"),
+    ).toBe(visible);
+    const history = await call("decisions", "?memberId=" + memberId);
+    expect(
+      history.body.events.some((e: { action: string }) => e.action === "apply"),
+    ).toBe(visible);
+  }
 });

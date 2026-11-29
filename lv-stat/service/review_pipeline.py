@@ -105,7 +105,7 @@ def _omissions(job_id, key, record):
                 yield diagnostic(job_id, category, "candidate_omitted", key, vid, repo, variable=vid)
         for repo, cause in (v.get("reviewReasons") or {}).items():
             reason = {"candidate_coverage_unknown": "context_incomplete", "insufficient_material": "source_missing",
-                      "unsupported_stack": "unsupported_meter"}.get(cause, "context_incomplete")
+                      "unsupported_stack": "unsupported_meter", "extraction_failed": "extract_failed"}.get(cause, "context_incomplete")
             yield diagnostic(job_id, category, reason, key, vid, repo, variable=vid)
 
 

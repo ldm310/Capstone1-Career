@@ -354,6 +354,12 @@ class IntegrationTest(unittest.TestCase):
             self.assertEqual(ob["phase2"], "skipped")
             self.assertTrue(any(i["reason"] == "phase2_cut" for i in ob["items"]))
 
+    def test_backend_gate_reextraction_error_keeps_its_diagnostic(self):
+        record = {"variables": {"backend.was": {"reviewReasons": {"synthetic": "extraction_failed"}}}}
+        rows = list(review_pipeline._omissions("synthetic-job", "backend_a", record))
+        self.assertEqual([(r["category"], r["observedVariable"], r["reason"]) for r in rows],
+                         [("B", "backend.was", "extract_failed")])
+
     def test_only_local_missing_data_holds_a_subset(self):
         import subset
         d = dict(deploy=dict(variables={"deploy.period": {"s5": {"waiting": 2}}},
@@ -375,6 +381,10 @@ def fixture_cli(args):
     directory, operation, *rest = args
     service = LocalWorker(directory)
     subject = rest[0] if rest else "first"
+    if operation == "recover":
+        worker.recover(service.dirs)
+        service.drain()
+        return
     if operation == "drain":
         service.drain()
         return
@@ -384,9 +394,29 @@ def fixture_cli(args):
         job = next(j for _, j in worker.list_jobs(service.dirs) if j["status"] == "queued" and j["subjectId"] == subject)
     else:
         raise ValueError("unknown fixture operation")
-    result = service.process(job, change="changed" in rest[1:])
+    interrupt = "interrupt" in rest[1:]
+    result = service.process(job, finish=not interrupt, change="changed" in rest[1:])
     if result["status"] != "done":
         raise AssertionError("synthetic worker failed")
+    if interrupt:
+        class WorkerStopped(BaseException):
+            pass
+
+        write = worker.write_json
+        def stop_before_terminal_profile(path, value):
+            if Path(path).parent == Path(service.dirs.profiles) and value.get("phase2") == "done":
+                raise WorkerStopped
+            write(path, value)
+
+        with patch.object(worker, "write_json", stop_before_terminal_profile):
+            try:
+                service.finish(job)
+            except WorkerStopped:
+                pass
+            else:
+                raise AssertionError("final profile write was not reached")
+        if service.profile(job)["phase2"] != "running" or not service.observation(job)["applications"]:
+            raise AssertionError("expected interruption between observation and final profile")
     service.drain()
     print(json.dumps(dict(jobId=job["id"], memberId=worker.profile_key(NAMESPACE, subject))))
 

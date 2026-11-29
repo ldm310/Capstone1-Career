@@ -227,6 +227,7 @@ type Member = {
   jobId: string;
   analyzedAt: string;
   ruleRevision: number | null;
+  phase2Done: boolean;
   latest: Job;
   login: string;
   publishedJobs: Set<string>;
@@ -300,6 +301,7 @@ async function membersIn(namespace: string): Promise<Member[]> {
       jobId: p.jobId,
       analyzedAt: p.analyzedAt,
       ruleRevision: count(p.ruleRevision) ? p.ruleRevision : null,
+      phase2Done: p.phase2 === "done",
       login: p.login,
       latest: group[0],
       publishedJobs: new Set(
@@ -332,7 +334,14 @@ function matchesPublishedProfile(ob: Row, member: Member) {
     ob.analyzedAt === member.analyzedAt
   );
 }
-async function observation(ns: string, member: Member) {
+function publishedApplications(ob: Row, member: Member) {
+  // 현재 분석은 작업자가 관측 다음에 쓰는 프로필까지 완료해야 실제 적용을 표시한다.
+  return ob.phase2 === "done" &&
+    (ob.jobId !== member.jobId || member.phase2Done)
+    ? rows(ob.applications)
+    : [];
+}
+async function observation(ns: string, member: Member): Promise<Row | null> {
   const obj = await record(
     [...nsParts(ns), "members", member.memberId],
     member.jobId + ".json",
@@ -343,7 +352,7 @@ async function observation(ns: string, member: Member) {
     idOk(obj.catalogRevision) &&
     matchesPublishedProfile(obj, member) &&
     Array.isArray(obj.items)
-    ? obj
+    ? { ...obj, applications: publishedApplications(obj, member) }
     : null;
 }
 async function ledger(ns: string) {
@@ -970,7 +979,7 @@ async function history(
       (jobId === member.jobId && !matchesPublishedProfile(ob, member))
     )
       continue;
-    for (const app of rows(ob.applications)) {
+    for (const app of publishedApplications(ob, member)) {
       const d = log.decisions.find(
         (v) => v.decisionId === app.decisionId && v.revision === app.revision,
       );

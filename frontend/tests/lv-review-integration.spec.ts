@@ -146,7 +146,7 @@ test("실제 관리자 HTTP 연결과 작업자의 두 분석 단계가 같은 �
       expect(reply.headers.get("cache-control")).toBe("private, no-store");
       return result;
     }
-    function worker(operation: "drain"): Promise<void>;
+    function worker(operation: "drain" | "recover"): Promise<void>;
     function worker(
       operation: "seed" | "process",
       ...rest: string[]
@@ -301,6 +301,23 @@ test("실제 관리자 HTTP 연결과 작업자의 두 분석 단계가 같은 �
         (e) => e.action === "apply" && e.source === "auto",
       ),
     ).toHaveLength(3);
+    const interrupted = await worker("seed", "interrupted", "interrupt");
+    const interruptedProfile = path.join(
+      store,
+      "profiles",
+      interrupted.memberId + ".json",
+    );
+    for (const state of ["running", "skipped"]) {
+      if (state === "skipped") await worker("recover");
+      expect(
+        JSON.parse(await readFile(interruptedProfile, "utf8")).phase2,
+      ).toBe(state);
+      expect(
+        (await history(interrupted)).events.filter((e) => e.action === "apply"),
+      ).toEqual([]);
+      const page = await http<ReviewItemPage>("items?" + query(interrupted));
+      expect(page.items.every((i) => i.state !== "applied")).toBe(true);
+    }
     const activated = await receipt(requests[1].requestId);
     const cancel = await http<ReviewReceipt>("decisions", {
       action: "revoke",
