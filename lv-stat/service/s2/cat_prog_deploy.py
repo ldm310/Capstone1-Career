@@ -740,14 +740,27 @@ PAAS_FILES = [  # (규칙 이름, 경로 정규식, 내용 조건(없으면 None
 # 낱말 하나로 맞던 PaaS 줄(Vercel·Netlify·Heroku·Railway·Firebase Hosting·Dokku·CapRover·Koyeb)은 명령 꼴에만 맞춘다(최종 검토 고침):
 # 명령의 시작에 쓴 그 CLI(_cli), 'git push heroku|dokku', 'uses:' 액션 이름(_uses). PaaS 설정 파일은 규칙 이름(RULE_PROVIDERS)이 맡는다.
 # 대상이 적힌 근거의 버킷·함수·파일·호스트·변수 이름에 든 낱말(s3://my-netlify-mirror 등)은 대상이 아니다.
-# 명령의 시작: 줄 맨 앞(YAML '- '·'키:'·블록 스칼라 표시 뒤 포함), 흐름 매핑의 '{키:'·', 키:' 뒤, ; & | ( ` 따옴표 뒤, ssh [옵션] <대상> 뒤
-# (따옴표 없는 원격 명령. 대상은 '-'로 시작하지 않음). 그다음 sudo·env·exec·nohup·time과 환경 변수 대입, 패키지 실행기(npx·bunx·pnpx와
+# 명령의 시작: 줄 맨 앞(YAML '- '·'키:'·블록 스칼라 표시 뒤 포함), 흐름 매핑의 '{키:'·', 키:' 뒤, ; & | ( ` 따옴표 뒤, ssh의 원격 명령 자리.
+# 그다음 sudo·env·exec·nohup·time과 환경 변수 대입, 패키지 실행기(npx·bunx·pnpx와
 # 그 옵션, pnpm·yarn·bun(dlx·exec·x), npm exec), 경로($(npm bin)/ 같은 $(…)/, ./node_modules/.bin/ 등)는 건너뛴다.
 # 명령 이름 끝은 @판(npx netlify-cli@17) 뒤의 빈칸·줄 끝·따옴표·; & | ) `다(vercel-deploy.sh 같은 다른 이름은 아님).
 # 줄 글의 ${{ … }}는 분류기처럼 X로 바꾼 뒤 본다(deploy_providers. 빈칸 든 값의 환경 변수 대입 뒤 명령도 찾게).
-_CMD_AT = (r'(?:^\s*(?:-\s+)?(?:[\w-]+\s*:\s*(?:[|>][-+]?\s*)?)?|[{,]\s*[\w-]+\s*:\s*|[;&|(`\'"]\s*'
-           r'|\bssh\s+(?:-\w+(?:\s+[^\s-]\S*)?\s+)*[^\s-]\S*\s+)'
-           r'(?:(?:sudo|env|exec|nohup|time)\s+|\w+=\S*\s+)*'
+_CMD_LINE_AT = r'^\s*(?:-\s+)?(?:[\w-]+\s*:\s*(?:[|>][-+]?\s*)?)?'
+_CMD_PREFIX = r'(?:(?:sudo|env|exec|nohup|time)\s+|\w+=\S*\s+)*'
+# ssh 자체는 줄 처음의 명령 또는 따옴표 밖 구분자 뒤의 명령이어야 한다. -p·-i·-o 등은 값을 반드시
+# 소비하고, -T·-v 등과 구분한다. OpenSSH 짧은 옵션은 대소문자를 구분한다(-f와 -F 등).
+_SH_QUOTED = r"""(?:'[^']*'|"(?:[^"\\]|\\.)*")"""
+_SSH_WORD = rf"""(?:[^\s;&|()`'"\\]|\\.|{_SH_QUOTED})+"""
+_SSH_FLAGS = r'[46AaCfGgKkMNnqsTtVvXxYy]'
+_SSH_VALUE_FLAGS = r'[BbcDEeFIiJLlmOopPQRSWw]'
+_SSH_REMOTE_AT = (
+    rf"""(?:(?:{_CMD_LINE_AT}|^\s*"[\w:-]+"\s*:\s*)(?:['"]\s*)?"""
+    rf"""|^(?:[^'"\\]|\\.|{_SH_QUOTED})*?[;&|(`]\s*)"""
+    rf'{_CMD_PREFIX}(?:[\w.-]*/)*ssh\s+'
+    rf'(?:-(?-i:{_SSH_FLAGS}+|{_SSH_FLAGS}*{_SSH_VALUE_FLAGS}\s*{_SSH_WORD})\s+)*'
+    rf'(?:--\s+)?(?!-){_SSH_WORD}\s+'
+)
+_CMD_AT = (rf'(?:{_CMD_LINE_AT}|[{{,]\s*[\w-]+\s*:\s*|[;&|(`\'"]\s*|{_SSH_REMOTE_AT}){_CMD_PREFIX}'
            r'(?:(?:npx|bunx|pnpx)\s+(?:-{1,2}[\w-]+(?:=\S+)?\s+)*|(?:pnpm|yarn|bun)\s+(?:dlx\s+|exec\s+|x\s+)?|npm\s+exec\s+(?:--\s+)?)?'
            r'(?:\$\([^()\s]*(?:\s+[^()\s]+)*\)/)?(?:[\w.-]*/)*')
 _CMD_END = r'(?:@[\w.^~-]+)?(?=\s|$|[\'";&|)`])'

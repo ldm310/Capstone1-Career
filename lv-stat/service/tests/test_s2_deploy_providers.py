@@ -92,7 +92,8 @@ ANCHOR_FALSE_CASES = [("deploy.wf.cmd.cloud-deploy@spike1", "        run: aws s3
                       ("deploy.wf.cmd.cloud-deploy@spike1", "        run: gcloud run deploy firebase-bridge --source .", ["GCP"]),
                       ("deploy.wf.cmd.iac-apply@spike1", "        run: terraform apply -var app=dokku-box -var host=caprover.example.com", ["Terraform"]),
                       ("deploy.npm-script.cmd.cloud-deploy@spike1", '    "deploy": "aws s3 sync dist s3://railway-static",', ["AWS", "S3"]),
-                      ("deploy.other-ci.cmd.cloud-deploy@spike1", "    - aws s3 sync dist s3://vercel-old --delete", ["AWS", "S3"])]
+                      ("deploy.other-ci.cmd.cloud-deploy@spike1", "    - aws s3 sync dist s3://vercel-old --delete", ["AWS", "S3"]),
+                      ("deploy.wf.cmd.cloud-deploy@spike1", "aws s3 sync dist s3://bucket --exclude 'x; ssh host netlify'", ["AWS", "S3"])]
 ANCHOR_KEEP_CASES = [("deploy.wf.cmd.paas-cli@spike1", "        run: npx vercel --prod --token=X", ["Vercel"]),
                      ("deploy.wf.cmd.paas-cli@spike1", "        run: VERCEL_ORG_ID=x vercel deploy --prod", ["Vercel"]),
                      ("deploy.npm-script.cmd.paas-cli@spike1", '    "deploy": "vercel --prod",', ["Vercel"]),
@@ -128,7 +129,8 @@ ANCHOR_KEEP_CASES = [("deploy.wf.cmd.paas-cli@spike1", "        run: npx vercel 
                      ("deploy.script.name+cmd.paas-cli@spike1", "nohup caprover deploy -a app &", ["CapRover"]),
                      ("deploy.wf.cmd.paas-cli@spike1", "        run: time npx netlify deploy --prod", ["Netlify"]),
                      ("deploy.wf.cmd.paas-cli@spike1", "        run: $(npm bin)/vercel deploy --prod", ["Vercel"]),
-                     ("deploy.wf.cmd.paas-cli@spike1", "        run: $(yarn bin)/firebase deploy --only hosting", ["Firebase Hosting"])]
+                     ("deploy.wf.cmd.paas-cli@spike1", "        run: $(yarn bin)/firebase deploy --only hosting", ["Firebase Hosting"]),
+                     ("deploy.wf.cmd.ssh-scp-rsync@spike1", "run: echo 'ready' && ssh -T -p22 u@h dokku ps:rebuild app", ["Dokku"])]
 # 한 레포에 내보내는 근거와 아닌 것을 섞는다. 워크플로: 꺼진 배포 단계(if: false, 7번 줄)와 레지스트리 push만 하는 단계(9번 줄).
 # GitLab CI: 한 줄에 Terraform 적용과 kubectl 배포(4번 줄). README: 배포 주소(3번 줄, 흔적).
 OFF_WF = ("name: ship\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n"
@@ -213,6 +215,21 @@ class DeployProvidersTest(unittest.TestCase):
         # 낱말은 대상이 아니다(최종 검토 고침). 명령 꼴의 이름은 그대로 받는다.
         self.assertEqual(probe(self.home, PROBE, json.dumps([(r, t) for r, t, _ in ANCHOR_FALSE_CASES + ANCHOR_KEEP_CASES])),
                          [w for _, _, w in ANCHOR_FALSE_CASES + ANCHOR_KEEP_CASES])
+
+    def test_ssh_host_and_quoted_aws_argument_are_not_paas_commands(self):
+        wf = ("name: ship\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n"
+              "      - run: ssh -p 22 vercel uptime && aws s3 sync dist s3://bucket\n"
+              "      - run: aws s3 sync dist s3://bucket --exclude 'ssh host netlify'\n")
+        home = build_person(self.tmp, [("ship", [(OWN, "ship wf", {".github/workflows/ship.yml": wf}, "2026-01-07")])])
+        run_s2(home, "cat_prog_deploy.py")
+        items = out_json(home, "vars-deploy.json")["stats"]["repos"]["01-ship"]["items"]
+        by_line = {line: sorted((i["rule"], i["providers"]) for i in items if i["line"] == line)
+                   for line in (7, 8)}
+        with self.subTest(line=7):
+            self.assertEqual(by_line[7], [("deploy.wf.cmd.cloud-deploy@spike1", ["AWS", "S3"]),
+                                          ("deploy.wf.cmd.ssh-scp-rsync@spike1", ["AWS", "S3"])])
+        with self.subTest(line=8):
+            self.assertEqual(by_line[8], [("deploy.wf.cmd.cloud-deploy@spike1", ["AWS", "S3"])])
 
     def test_unknown_target_evidence_has_no_names(self):
         # ssh·scp·rsync·셀프 호스트·배포 스크립트 이름만인 근거는 대상을 모른다 → [](부록 A 23번 「꼬리표」 EC2·NCP).
