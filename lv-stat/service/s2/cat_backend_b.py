@@ -14,6 +14,7 @@ usage: python3 -I cat_backend_b.py P01 [P02 ...]   → s2/out/<pid>/vars-backend
 """
 import bisect
 import collections
+import copy
 import io
 import json
 import os
@@ -27,6 +28,7 @@ sys.path.insert(0, HERE)
 sys.setrecursionlimit(10000)
 import s2lib as L  # noqa: E402
 import backend_gate as G  # noqa: E402
+import review_backend as review  # noqa: E402
 
 oc = G.oc
 CAT = 'backend_b'
@@ -1646,9 +1648,10 @@ def half_pass(num, den):
     return num == den if den <= 2 else num * 2 >= den
 
 
-def extract(person):
+def extract(person, gate=None):
     t0 = time.time()
-    gate = G.gate(person)
+    if gate is None:
+        gate = G.gate(person)
     rcs = []
     for r in person.repos:
         g = gate.get(r.key) or {}
@@ -1897,6 +1900,8 @@ def extract(person):
                                     by_repo={k: ('certain' if any(r_ == 'certain' for _, r_ in v) else 'unclear') for k, v in c1.items()},
                                     definition='「문서」 비밀번호(해시 포함)가 응답에 나감 → 최대 2. 「제안」 확실할 때만 건다(엔티티·응답 DTO에 비밀번호 칸 + 직렬화 제외 없음, serializer fields·__all__, response_model)',
                                     inst=[inst(a, 'counted' if r_ == 'certain' else 's5', r_) for v in c1.values() for a, r_ in v])
+    V['backend.api.API-C1']['omittedByRepo'] = {
+        rk: max(0, sum(state == 'unclear' for _, state in items) - 3) for rk, items in c1.items()}
 
     # ---------------- 로그
     l1 = {rc.key: log1_repo(rc) for rc in rcs}
@@ -2011,6 +2016,7 @@ def extract(person):
                                              status='s5' if (c['test_in_commit'] or c['test_in_pr']) else 'excluded') for c in cands],
                                   notes=f"수정 낱말 커밋 {len(cands)} · 테스트 변경 있음 {len(send6)}(S5, 1건 yes면 2점)")
     V['backend.log.LOG6']['ai_check'] = True
+    V['backend.log.LOG6']['omitted'] = max(0, len(send6) - 25)
     data['definition_choices'].append(dict(item='LOG6 후보 정규식', choice='FIX_STRICT(옛 스파이크 그대로)',
                                            why="'수정'까지 넣으면 기능 수정·리팩터링 커밋이 크게 늘어 LLM 비용만 는다(스파이크: 정규식 확정 57개 중 25개가 버그 수정 아님)",
                                            alternatives={'FIX_STRICT(고름)': len(send6), "FIX_STRICT + '수정'": loose_n}))
@@ -2028,6 +2034,8 @@ def extract(person):
                                                '요청 본문 전체 로그는 애매(S5)',
                                     inst=[dict(repo=k, path=p, line=ln, what='certain', status='counted') for k, (c, u) in lc.items() for p, ln in c[:5]] +
                                          [dict(repo=k, path=p, line=ln, what='body', status='s5') for k, (c, u) in lc.items() for p, ln in u[:5]])
+
+    V['backend.log.LOG-C1']['omittedByRepo'] = {rk: max(0, len(unc) - 2) for rk, (_, unc) in lc.items()}
 
     # ---------------- 흔적 없는 0(no_trace) 표본: 변수마다 내 백엔드 줄이 많은 레포 3개
     big = sorted(rcs, key=lambda rc: -(rc.g.get('my_backend_lines') or 0))[:3]
@@ -2214,13 +2222,16 @@ def _ratio_eval(units, answers):
     return num, den, unc, wait
 
 
-def compute(data, answers):
+def compute(data, answers, reviewing=False):
     V = data['variables']
     if 'backend.api.API1' not in V:
         return data
     from_llm = collections.defaultdict(int)
     # 비율 항목 다시 계산
-    for vid in ('backend.api.API3', 'backend.api.API4', 'backend.api.API6', 'backend.api.API7'):
+    ratios = ['backend.api.API3', 'backend.api.API4', 'backend.api.API6', 'backend.api.API7']
+    if reviewing and V.get('backend.api.API9', {}).get('_units'):
+        ratios.append('backend.api.API9')
+    for vid in ratios:
         v = V.get(vid)
         if not v or v.get('state') == 'not_applicable' or not v.get('_units'):
             if v and v.get('state') is None and not v.get('_units'):
@@ -2233,12 +2244,25 @@ def compute(data, answers):
         if den == 0 and not wait:
             v['value'], v['state'] = (None, 'not_applicable') if vid in ('backend.api.API6', 'backend.api.API7') else (0, 'value_rule')
         else:
-            v['value'] = 1 if p else 0
+            v['value'] = API_POINTS[vid.split('.')[-1]] if p else 0
             v['state'] = 'value_llm' if llm else 'value_rule'
             if wait:
                 v['s5'] = dict(status='대기', waiting=wait)
+        if reviewing:
+            per_repo = collections.defaultdict(list)
+            for unit in v['_units']:
+                per_repo[unit['repo']].append(unit)
+            for rk, units in per_repo.items():
+                rn, rd, _, _ = _ratio_eval(units, {})
+                v.setdefault('by_repo', {})[rk] = f'{rn}/{rd}'
+            if not wait:
+                v.pop('s5', None)
+            elif not p and not den:
+                v.update(value=None, state='unknown_pending')
     # API8
     v8 = V['backend.api.API8']
+    if reviewing:
+        v8.pop('s5', None)
     for t in data['s5_targets']:
         if t['var'] == 'backend.api.API8':
             a = answers.get(t['target_id'])
@@ -2261,11 +2285,16 @@ def compute(data, answers):
                 cap_api[t['repo']] = 'llm'
     # LOG6
     v6 = V['backend.log.LOG6']
+    if reviewing:
+        v6.pop('s5', None)
     t6 = [t for t in data['s5_targets'] if t['var'] == 'backend.log.LOG6']
     if t6:
         ans6 = [answers.get(t['target_id']) for t in t6]
         if any(a and a.get('decision') == 'yes' for a in ans6):
             v6.update(value=2, state='value_llm')
+        elif reviewing and v6.get('omitted'):
+            v6.update(value=None, state='unknown_pending',
+                      s5=dict(status='대기', waiting=v6['omitted'] + sum(1 for a in ans6 if not a)))
         elif all(a and a.get('decision') == 'no' for a in ans6):
             v6.update(value=0, state='value_llm')
         elif all(a for a in ans6):
@@ -2273,7 +2302,7 @@ def compute(data, answers):
         else:
             v6.update(value=None, state=None, s5=dict(status='대기', waiting=sum(1 for a in ans6 if not a)))
     # LOG4·LOG5 S5
-    for vid, pts in (('backend.log.LOG4', 1), ('backend.log.LOG5', 2), ('backend.log.LOG3', 1), ('backend.api.API5', 1)):
+    for vid, pts in (('backend.log.LOG4', 1), ('backend.log.LOG5', 2), ('backend.log.LOG3', 1), ('backend.log.LOG2', 1), ('backend.api.API5', 1)):
         for t in data['s5_targets']:
             if t['var'] == vid:
                 a = answers.get(t['target_id'])
@@ -2343,6 +2372,36 @@ def compute(data, answers):
     log_caps = {k: 'LOG-C1' for k in cap_log}
     ra = var_lv(api_items, set(), {k: 'API-C1' for k in api_caps}, allr)
     rl = var_lv(log_items, {'backend.log.LOG6'}, {k: 'LOG-C1' for k in log_caps}, allr)
+    if reviewing:
+        for cap_rec, hit in ((vc, api_caps), (vl, log_caps)):
+            cap_rec['value'] = CAP_MAX[next(iter(hit.values()))] if hit and set(allr) <= hit.keys() else None
+        for vid, cap_rec in (('backend.api.API-C1', vc), ('backend.log.LOG-C1', vl)):
+            per_repo = collections.defaultdict(list)
+            for t in data['s5_targets']:
+                if t['var'] == vid:
+                    per_repo[t['repo']].append(answers.get(t['target_id']))
+            hidden = cap_rec.get('omittedByRepo', {})
+            for rk, local in per_repo.items():
+                confirmed = [a['source'] for a in local if a and a['decision'] == 'yes']
+                previous = cap_rec['by_repo'].get(rk)
+                omitted = hidden.get(rk, 0)
+                if isinstance(previous, dict):
+                    if rk not in hidden:
+                        omitted = max(0, previous.get('unclear', 0) - len(local))
+                        hidden[rk] = omitted
+                    if confirmed:
+                        previous['reviewSource'] = 'admin' if 'admin' in confirmed else 'auto'
+                    previous['unclear'] = omitted + sum(1 for a in local if not a)
+                elif previous != 'certain':
+                    if confirmed:
+                        cap_rec['by_repo'][rk] = 'admin' if 'admin' in confirmed else 'auto'
+                    elif rk not in hidden and len(local) >= 3:
+                        cap_rec.setdefault('reviewReasons', {})[rk] = 'candidate_coverage_unknown'
+                    elif all(local) and not omitted:
+                        cap_rec['by_repo'][rk] = 'clear'
+            waiting = sum(hidden.values()) + sum(not a for local in per_repo.values() for a in local)
+            if waiting:
+                cap_rec['s5'] = dict(status='대기', waiting=waiting)
     for vid, nm, r, caps in (('backend.api', 'API·외부 API·캐시', ra, api_caps), ('backend.log', '로그', rl, log_caps)):
         st = 'value_llm' if any(V[i]['state'] == 'value_llm' for i in (api_items if vid == 'backend.api' else log_items)) else 'value_rule'
         if r['B']['lv'] is None:
@@ -2362,6 +2421,58 @@ def finalize(person, data, answers):
         t['s5'] = dict(status='끝남' if a else '대기', decision=(a or {}).get('decision'), rounds=len((a or {}).get('rounds') or []) if isinstance((a or {}).get('rounds'), list) else (a or {}).get('rounds'))
     compute(data, answers)
     return data
+
+
+def prepare_review_gate(person, data, a_final):
+    """A의 검토로 열린 로컬 스택만 더해 API/로그를 다시 측정한 뒤 새 후보를 관측한다."""
+    gates = (a_final.get('stats') or {}).get('reviewGates') or {}
+    if not gates:
+        return data
+    unavailable = {}
+    supported = {rk: g['framework'] for rk, g in gates.items() if g.get('framework') in G.RULE_FW}
+    out = copy.deepcopy(data)
+    if supported:
+        local_gate = G.gate(person)
+        for rk, fw in supported.items():
+            rec = local_gate.get(rk, {})
+            framework = rec.get('frameworks', {}).get(fw)
+            if not framework or framework['my_backend_lines'] < 50:
+                unavailable[rk] = 'insufficient_material'
+                continue
+            rec.update({'pass': True}, framework=fw, fail_reason=None)
+            framework['pass'] = True
+        out = extract(person, local_gate)
+    for rk, g in gates.items():
+        if rk not in supported:
+            unavailable[rk] = 'unsupported_stack'
+    review.gate_reasons(out, ('backend.api', 'backend.log'), out['gate']['passed'], unavailable)
+    return out
+
+
+def apply_reviews(person, data, accepted):
+    out = copy.deepcopy(data)
+    if not accepted:
+        return finalize(person, out, {})
+    answers = review.answers(out, accepted)
+    for v in out.get('variables', {}).values():
+        for u in v.get('_units', ()):
+            a = answers.get(u.get('target'))
+            if a and u['rule'] == 'unclear':
+                u['rule'] = {'accept': 'pass', 'fail': 'fail', 'exempt': 'exempt'}[a['verdict']]
+                u['source'] = a['source']
+    for t in out['s5_targets']:
+        a = answers.get(t['target_id'])
+        if not a:
+            continue
+        vid, rk = t['var'], t['repo']
+        v = out['variables'][vid]
+        if vid == 'backend.api.API8':
+            v['by_repo'][rk] = 'pass' if a['decision'] == 'yes' else 'wrong'
+        elif vid.startswith('backend.extras.') and a['decision'] == 'yes':
+            v['by_repo'][rk] = max(1, v['by_repo'].get(rk, 0))
+            out['variables']['backend.extras']['by_repo'].setdefault(rk, {})[vid.split('.')[-1]] = v['by_repo'][rk]
+    compute(out, answers, reviewing=True)
+    return review.finish(data, out, accepted, answers)
 
 
 def main():

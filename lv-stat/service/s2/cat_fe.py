@@ -2870,10 +2870,11 @@ def build_repo(repo, stats):
 
 
 def extract(person):
+    import review_frontend
     t0 = time.time()
     pid = person.pid
     api_keys = {}          # key -> dict(repo, path, line, method, path_t, host, ext, via, mine_sites)
-    api_inst, api_unres = [], []
+    api_inst, unresolved_sources = [], {}
     excl_static = excl_other_conn = 0
     baas_sites, gql_sites = [], []
     handlers_all = []
@@ -3031,7 +3032,8 @@ def extract(person):
                     continue
                 inst.update(status='s5', what=f"{c['kind']} unresolved:{r.get('note')}")
                 api_inst.append(inst)
-                api_unres.append((ff, c))
+                identity = (repo.key, ff.path, c['line'])
+                unresolved_sources[identity] = None if identity in unresolved_sources else (ff, ctx.base_hosts)
         # 다른 연결·BaaS·GraphQL(후보 C·흔적)
         for ff in files.values():
             if not ff.own or ff.mobile:
@@ -3237,10 +3239,6 @@ def extract(person):
         screens = [ff for ff in mine_files if re.search(r'(^|/)(pages?|views?|screens?|routes)/|(^|/)app/(.*/)?page\.[jt]sx?$|\.html?$', ff.path, re.I)]
         if mine_files:
             stats['screen_gate'][repo.key] = dict(screens=len(screens), my_ui_lines=own_fe_lines, pass_=bool(screens) and own_fe_lines >= 50)
-        # ---- S5: 못 푼 주소
-        # (아래에서 사람 단위로 모아 상한을 건다)
-        for ff, c in api_unres:
-            pass
         # 흔적 없는 0 표본 후보
         if mine_files:
             no_trace_pool.append((repo, ctx, mine_files))
@@ -3248,8 +3246,9 @@ def extract(person):
         for p in ctx.norule_files:
             ff = files.get(p)
             if ff and ff.own:
-                s5.append(dict(var='events', repo=repo.key, template='fe.events_file', ff=ff, rule_result='규칙 없는 스택(' + p.rsplit('.', 1)[-1] + ')', trace='has_trace', priority=2))
-                s5.append(dict(var='api_calls', repo=repo.key, template='fe.api_file', ff=ff, rule_result='규칙 없는 스택', trace='has_trace', priority=2))
+                units = review_frontend.script_units(ff, proj, ctx.base_hosts) if len(s5) < S5_CAP['events'] else None
+                s5.append(dict(units=units, var='events', repo=repo.key, template='fe.events_file', ff=ff, rule_result='규칙 없는 스택(' + p.rsplit('.', 1)[-1] + ')', trace='has_trace', priority=2))
+                s5.append(dict(units=units, var='api_calls', repo=repo.key, template='fe.api_file', ff=ff, rule_result='규칙 없는 스택', trace='has_trace', priority=2))
         for p in ctx.unreadable:
             f = repo.file(p)
             if f and (f.get('my_lines') or 0) > 0:
@@ -3394,16 +3393,13 @@ def extract(person):
                       'HTML에 Vue·Svelte 템플릿 구역 포함 시 HTML 줄': sum(ui_alt_html_tpl.values()) + sum(techs.get('HTML', {}).values())})
     # ================= S5 대상
     targets = []
-    n = 0
-    # (1) 못 푼 주소
-    unres = []
-    for x in api_inst:
-        if x['status'] == 's5':
-            unres.append(x)
-    seen = set()
-    for (ff, c) in _unres_pairs(api_keys, person, api_inst):
-        pass
+    # (1) 못 푼 주소. 한 줄의 여러 호출은 이 위치만으로 구별할 수 없다.
     _add_unres_targets(targets, pid, person, api_inst)
+    for t in targets:
+        source = unresolved_sources.get((t['repo'], t['material']['files'][0]['path'], t['line']))
+        if source:
+            ff, base_hosts = source
+            review_frontend.annotate_url(t, ff, proj_of[t['repo']], base_hosts)
     # (2) 데이터 송수신: 흔적은 있는데 규칙이 못 이음
     k = 0
     for r in sorted([r for r in dio_rows if r['partial']], key=lambda r: (r['repo'], str(r['key']))):
@@ -3430,6 +3426,7 @@ def extract(person):
         targets.append(dict(target_id=f"{pid}.fe.data_io.{len(targets) + 1}", var='data_io', repo=r['repo'], template='fe.data_io',
                             material=dict(files=mats[:6], commits=[], text=f"API 키 key#{sha8('|'.join(map(str, r['key'])))} (메서드 {kd['method']}, 호출 {len(kd['sites'])}곳, 첫 호출 {kd['sites'][0][0].path}:{kd['sites'][0][1]['line']}). 규칙: 로딩·실패 흔적은 있으나 같은 흐름으로 못 이음({','.join(sorted(set(r.get('why') or [])))})"),
                             rule_result='0(못 이음)', trace='has_trace', priority=1, group=None, stop_rule=None, key=sha8('|'.join(map(str, r['key'])))))
+        review_frontend.annotate_flow(targets[-1], r)
     # (3) 규칙 없는 스택·못 읽은 파일
     k = 0
     for t in s5:
@@ -3444,6 +3441,8 @@ def extract(person):
             mats = [dict(path=t['path'], start=1, end=150)]
         targets.append(dict(target_id=f"{pid}.fe.{t['var']}.{len(targets) + 1}", var=t['var'], repo=t['repo'], template=t['template'], material=dict(files=mats, commits=[]),
                             rule_result=t['rule_result'], trace='has_trace', priority=t['priority'], group=None, stop_rule=None))
+        if ff is not None:
+            review_frontend.annotate_file(targets[-1], ff, t.get('units'))
     # (4) 흔적 없는 0 표본(B-07 시험): 레포마다 최대 3개
     for repo, ctx, mine_files in no_trace_pool:
         made = 0
@@ -3506,6 +3505,16 @@ def extract(person):
     st['api_unresolved_sites'] = unres_n
     st['api_unresolved_over_cap'] = max(0, unres_n - S5_CAP['api_calls'])
     st['data_io_partial_over_cap'] = max(0, n_partial - S5_CAP['data_io'])
+    # 기존 상한으로 S5에 싣지 못한 건도 레포·변수별 대기에 보존한다.
+    omitted = collections.defaultdict(collections.Counter)
+    for x in api_unres_all[S5_CAP['api_calls']:]:
+        omitted['api_calls'][x['repo']] += 1
+    partial_rows = sorted((r for r in dio_rows if r['partial']), key=lambda r: (r['repo'], str(r['key'])))
+    for r in partial_rows[S5_CAP['data_io']:]:
+        omitted['data_io'][r['repo']] += 1
+    for t in s5[S5_CAP['events']:]:
+        omitted[t['var']][t['repo']] += 1
+    st['reviewOmittedByRepo'] = {var: dict(counts) for var, counts in omitted.items()}
     data['stats'] = st             # (고침 2) 걸린 시간은 결과 파일에 넣지 않는다(같은 입력이면 파일이 바이트까지 같게). main이 화면에 찍는다.
     return data
 
@@ -3744,7 +3753,15 @@ def finalize(person, data, answers):
     return d
 
 
+def apply_reviews(person, data, accepted):
+    """고정 근거에서 다시 결속한 현재 실행의 F 단위만 집계한다."""
+    from review_frontend import apply
+    traced = [t for t in data['s5_targets'] if t.get('trace') != 'no_trace']
+    return apply(finalize(person, dict(data, s5_targets=traced), {}), accepted)
+
+
 # ================================================================ main
+
 def main():
     for pid in sys.argv[1:]:
         t = time.time()

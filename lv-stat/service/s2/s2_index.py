@@ -21,6 +21,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from review_evidence import safe_path  # noqa: E402
 import ghapi as G  # noqa: E402
 import s2lib as L  # noqa: E402
 
@@ -335,7 +337,7 @@ def commits_of(d, refs, own, login, partial=None):
 def snapshot(d, refs):
     files, seen = [], set()
     for r in refs:
-        rc, out = L.git(d, 'ls-tree', '-r', '-z', r['ref'], timeout=300)
+        rc, out = L.git(d, 'ls-tree', '-r', '-z', r['sha'], timeout=300)
         for rec in out.split(b'\0'):
             if b'\t' not in rec:
                 continue
@@ -347,7 +349,8 @@ def snapshot(d, refs):
             if p in seen:
                 continue
             seen.add(p)
-            files.append(dict(path=p, sha=parts[2].decode(), ref=r['ref'], **L.classify(p)))
+            files.append(dict(path=p, sha=parts[2].decode(), commit=r['sha'], mode=parts[0].decode(),
+                              ref=r['ref'], **L.classify(p)))
     if files:
         rc, out = L.git(d, 'cat-file', '--batch-check=%(objectname) %(objectsize)', inp=('\n'.join(f['sha'] for f in files) + '\n').encode(), timeout=300)
         size = {}
@@ -361,7 +364,7 @@ def snapshot(d, refs):
 
 
 def blame(d, f, own):
-    rc, out = L.git(d, 'blame', '--porcelain', f['ref'], '--', f['path'], timeout=300)
+    rc, out = L.git(d, 'blame', '--porcelain', f['commit'], '--', f['path'], timeout=300)
     if rc != 0:
         return None, None
     lines, mine, cur = 0, [], None
@@ -407,11 +410,15 @@ def index_repo(pid, login, r):
     failed = []                      # blame이 실패한 파일. 표시한 레포만 partial.blame_failed에 남긴다
     for f in files:
         f['my_ranges'], f['lines'] = None, None
-        if f['kind'] in ('code', 'config', 'migration', 'test') and (f.get('size') or 0) <= MAX_BLAME and f['path'] in touched:
+        # Astro는 Linguist markup(other)이지만 F 검토에 실제 본인 줄이 필요하다.
+        review_astro = (f['kind'] == 'other' and f['path'].lower().endswith('.astro')
+                        and f.get('mode') in ('100644', '100755') and safe_path(f['path']))
+        blameable = f['kind'] in ('code', 'config', 'migration', 'test') or review_astro
+        if blameable and (f.get('size') or 0) <= MAX_BLAME and f['path'] in touched:
             f['my_ranges'], f['lines'] = blame(d, f, own_shas)
             if f['my_ranges'] is None:
                 failed.append(f['path'])
-        elif f['kind'] in ('code', 'config', 'migration', 'test') and f['path'] not in touched:
+        elif blameable and f['path'] not in touched:
             f['my_ranges'] = []
         f['my_lines'] = sum(b - a + 1 for a, b in f['my_ranges']) if f['my_ranges'] else 0
     prs = []

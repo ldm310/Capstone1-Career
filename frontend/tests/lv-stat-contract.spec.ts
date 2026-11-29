@@ -1080,7 +1080,7 @@ test.describe("store", () => {
       input: "https://github.com/synthetic-user/../../profiles/decoy",
     });
     expect(job.id).toMatch(uuidV4);
-    expect(await readdir(lvDir())).toEqual(["jobs"]);
+    expect((await readdir(lvDir())).sort()).toEqual([".queue-admission.sqlite", "jobs"]);
     expect(await readdir(jobsDir())).toEqual([`${job.id}.json`]);
     await workerUpdate(job.id, { status: "failed", stage: "실패" });
     // 이름이 uuid v4 .json이 아니거나 안의 id가 이름과 다른 요청 파일은 읽지 않는다(작업자 list_jobs와 같음).

@@ -1099,6 +1099,7 @@ def _mine_flags(cx, it):
 
 
 def extract_deploy(person, ctxs):
+    omitted = {}
     t0 = time.time()
     repos = {}
     targets = []
@@ -1161,6 +1162,9 @@ def extract_deploy(person, ctxs):
             if i['cls'] in ('unknown', 'reusable-remote', 'registry', 'trace-ssh', 'trace-run', 'trace-deploy-name') and i['path'] not in seen_p:
                 seen_p.add(i['path'])
                 amb.append(i)
+        remaining = len(amb[3:]) + len(sc['errors'][2:])
+        if remaining:
+            omitted[repo.key] = remaining
         for i in amb[:3]:
             tn += 1
             fr = [dict(path=i['path'], start=max(1, (i['step'][2] if i.get('step') and i['step'][2] else i['line']) - 2),
@@ -1170,6 +1174,9 @@ def extract_deploy(person, ctxs):
             targets.append(dict(target_id=f'{person.pid}.deploy.repos.{tn}', var='deploy.repos', repo=repo.key, template='deploy.step@1',
                                 material=dict(files=fr, commits=[], text=f"규칙 분류: {i['cls']}:{i['kind']} ({i['rule']}), 줄 {i['line']}"),
                                 rule_result=f"안 셈({i['cls']})", trace='has_trace', priority=1, group=g, stop_rule='first_yes'))
+            proof = _review_transfer(cx, i, sc['wf_paths'])
+            if proof:
+                targets[-1]['review'] = proof
         for e in sc['errors'][:2]:
             tn += 1
             targets.append(dict(target_id=f'{person.pid}.deploy.repos.{tn}', var='deploy.repos', repo=repo.key, template='deploy.file_unparsed@1',
@@ -1196,7 +1203,7 @@ def extract_deploy(person, ctxs):
                                     material=dict(files=[dict(path=p, start=1, end=120) for p in cand], commits=[],
                                                   text=('흔적 없음(0, 안 씀). 맨 위 항목: ' + ', '.join(top))[:600]),
                                     rule_result='0(안 씀)', trace='no_trace', priority=5, group=g, stop_rule='first_yes'))
-    data = dict(category='deploy', pid=person.pid, rule_version=RULE_VER, s5_targets=targets, stats=dict(repos=repos))
+    data = dict(category='deploy', pid=person.pid, rule_version=RULE_VER, s5_targets=targets, stats=dict(repos=repos, reviewOmittedByRepo={'deploy.repos': omitted}))
     _compute_deploy(person, data)
     data['stats']['seconds'] = round(time.time() - t0, 1)
     return data
@@ -1428,6 +1435,161 @@ def finalize(person, data, answers):
     data['s5_llm'] = repo_llm
     _compute_deploy(person, data, llm=repo_llm)
     data['s5_applied'] = sum(1 for t in data['s5_targets'] if t.get('s5_answer'))
+    return data
+
+
+def _review_transfer(cx, item, workflows):
+    """이름만으로 분류하지 못한 전송 스크립트와 실제로 부르는 루트 워크플로."""
+    import review_data as R
+    path, line = item['path'], item['line']
+    if item['cls'] != 'trace-ssh' or item['example'] or not R.safe_path(path) or not path.endswith('.sh'):
+        return None
+    script = cx.text(path)
+    if not R.safe_text(path, script):
+        return None
+    commands = [(i, s.strip()) for i, s in enumerate(script.splitlines(), 1)
+                if s.strip() and not s.lstrip().startswith('#')]
+    if len(commands) != 1 or commands[0][0] != line:
+        return None
+    command = commands[0][1]
+    transfer = re.fullmatch(r'(?:rsync -a|scp -r) (?:\./)?[\w./-]+/? [\w.-]+:/[\w./-]+/?', command)
+    diagnostic = re.fullmatch(r'ssh [\w.-]+ (?:uptime|whoami)', command)
+    if not transfer and not diagnostic:
+        return None
+    script_commit = cx.tip[path].get('commit')
+    for wf in workflows:
+        # 여러 분석 브랜치를 합친 색인에서 서로 공존하지 않았던 파일을 연결하지 않는다.
+        if not script_commit or cx.tip[wf].get('commit') != script_commit or not R.safe_path(wf):
+            continue
+        text = cx.text(wf)
+        if not R.safe_text(wf, text):
+            continue
+        try:
+            root = Y.parse(text)
+        except (Y.YamlError, RecursionError, ValueError, IndexError):
+            continue
+
+        def keys(node):
+            return [k for k, _, _ in (node or {}).get('items', [])] if (node or {}).get('t') == 'map' else []
+
+        if sorted(keys(root)) not in (['jobs', 'on'], ['jobs', 'name', 'on']) or Y.scalar(Y.get(root, 'on')) not in ('push', 'workflow_dispatch'):
+            continue
+        jobs = Y.get(root, 'jobs')
+        for name in keys(jobs):
+            job = Y.get(jobs, name)
+            if sorted(keys(job)) != ['runs-on', 'steps'] or Y.scalar(Y.get(job, 'runs-on')) not in ('ubuntu-latest', 'ubuntu-22.04', 'ubuntu-24.04'):
+                continue
+            steps = (Y.get(job, 'steps') or {}).get('items', [])
+            if len(steps) != 2 or keys(steps[0]) != ['uses'] or keys(steps[1]) != ['run']:
+                continue
+            if not re.fullmatch(r'actions/checkout@(?:v[23456]|[0-9a-f]{40})', Y.scalar(Y.get(steps[0], 'uses')) or ''):
+                continue
+            if Y.scalar(Y.get(steps[1], 'run')) not in ('bash ' + path, 'bash ./' + path):
+                continue
+            kind = 'deployment' if transfer else 'counterexample'
+            anchor = R.site(kind, path, line, role='server' if transfer else 'diagnostic',
+                            unitId=R.key(kind, path, line))
+            return R.proof([anchor], [R.site('activation', wf, 1, len(text.splitlines()))])
+    return None
+
+
+def _recorded_program_measure(record, field):
+    """저장된 전체 양수 값을 기존 레포별 기여·날짜에서 다시 낼 수 있는지 확인한다."""
+    if not isinstance(record, dict):
+        return False
+    value = record.get('value')
+    if type(value) is not int or value < 0:
+        return False
+    if value == 0:
+        return True
+    by_repo = record.get(field)
+    if not isinstance(by_repo, dict) or not by_repo or not all(isinstance(k, str) and k for k in by_repo):
+        return False
+    if field == 'by_repo':
+        counts = by_repo.values()
+        return all(type(n) is int and n >= 0 for n in counts) and sum(counts) == value
+    dates = set()
+    for days in by_repo.values():
+        if not isinstance(days, list):
+            return False
+        try:
+            dates.update(d_of(day) for day in days)
+        except (TypeError, ValueError):
+            return False
+    return L.duration_days(dates) == value
+
+
+def apply_reviews(person, data, accepted):
+    import copy
+    import review_data as R
+    data = copy.deepcopy(data)
+    if data.get('category') == 'prog':
+        variables = data['variables']
+        materials = {'prog.commits':'by_repo', 'prog.lines':'by_repo', 'prog.period':'dates_by_repo'}
+        sources = set(materials) | {'prog.related_code'}
+        languages = set()
+        for vid in variables:
+            base, _, lang = vid.partition(':')
+            if base in sources and lang:
+                languages.add(lang)
+        stats = data['stats']
+        scope_table = stats.get('scope_table')
+        primary = scope_table.get('C') if isinstance(scope_table, dict) else None
+        for recorded in (stats.get('languages'), primary):
+            if isinstance(recorded, dict):
+                languages.update(lang for lang in recorded if isinstance(lang, str) and lang)
+        missing = []
+        for language in languages:
+            for base, field in materials.items():
+                vid = base + ':' + language
+                if not _recorded_program_measure(variables.get(vid), field):
+                    missing.append(vid)
+        data['stats']['reviewNeedsRecollection'] = sorted(missing)
+        if missing:
+            data['complete'] = False
+        data['reviewApplications'] = []
+        return finalize(person, data, {})
+    repos = data['stats']['repos']
+
+    def apply(target, decision, units):
+        if target['template'] not in S5_TEMPLATES or target['var'] != 'deploy.repos':
+            return None
+        parts = R.rows(decision, units, 'deployments', 'deployment', extra_keys=('kind',))
+        if len(parts) != 1:
+            return None
+        point = parts[0][0]
+        if (point['role'] != decision['semantic']['kind'] or point['role'] == 'pages'
+                or not any(r['kind'] == 'activation' for r in target['review']['references'])):
+            return None
+        repo = repos.get(target['repo'])
+        if not repo or not repo.get('own_commits'):
+            return None
+        item = next((i for i in repo['items'] if (i['path'], i['line']) == (point['path'], point['start'])
+                     and not i['example']), None)
+        if item is None:
+            return None
+        item.update(cls='deploy', kind=point['role'], mine=[True, None, None], reviewSource=decision['source'])
+        repo['counted'].update(A=True, doc=True)
+        repo['status'] = '배포함'
+        return {point['unitId']}
+
+    sources = R.resolve(data, accepted, apply)
+    _compute_deploy(person, data)
+    stats = data['stats']
+    known = set(stats['repos_counted'])
+    roots = {repos[k].get('root') or k for k in known}
+    missing = {k:1 for k in known if (repos[k].get('has_workflow') or repos[k].get('n_workflows_tip'))
+               and not (repos[k].get('wf_first') and repos[k].get('my_last'))}
+    candidates = {t['repo'] for t in data['s5_targets']}
+    candidates.update(stats.get('reviewOmittedByRepo', {}).get('deploy.repos', {}))
+    dependent = {k:1 for k in candidates if (repos[k].get('root') or k) not in roots
+                 and (repos[k].get('has_workflow') or repos[k].get('n_workflows_tip'))}
+    stats['reviewMissingByRepo'] = {'deploy.period':missing}
+    stats['reviewDependentByRepo'] = {'deploy.period':dependent}
+    if sources.get('deploy.repos') and stats['period_by_repo']:
+        sources['deploy.period'].update(sources['deploy.repos'])
+    waits = [R.settle(data, var, row['value'], sources) for var, row in data['variables'].items()]
+    data['complete'] = not any(waits)
     return data
 
 

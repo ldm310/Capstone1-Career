@@ -25,6 +25,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2lib as L  # noqa: E402
 import cat_ai_rules as R  # noqa: E402
+import review_ai  # noqa: E402
 
 CAT, KEY = 'ai', 'ai'
 MAX_INST = 300
@@ -47,6 +48,10 @@ PROMPT_FILE = re.compile(r'(?i)(^|/)prompts?/[^/]+\.(txt|md|j2|jinja2?|ya?ml|jso
 
 def h8(s):
     return hashlib.sha1(s.encode('utf-8', 'replace')).hexdigest()[:8]
+
+
+def feature_key(project, kind, entry):
+    return h8('|'.join((project, kind, entry)))
 
 
 def ext_of(p):
@@ -1015,6 +1020,7 @@ def extract(person):
     evid = collections.defaultdict(list)
     targets = []
     tcount = collections.Counter()
+    omitted = collections.Counter()
 
     def add_inst(var, rs, path, line, what, status):
         if len(inst[var]) < MAX_INST:
@@ -1024,7 +1030,7 @@ def extract(person):
         if len(evid[var]) < 60:
             evid[var].append(L.evidence(rs.repo, path=path, line=line, sha=sha, rule=rule, note=note))
 
-    def target(var, rs, template, files, commits=None, text=None, rule_result=None, trace='has_trace', priority=5, group=None, stop_rule=None):
+    def target(var, rs, template, files, commits=None, text=None, rule_result=None, trace='has_trace', priority=5, group=None, stop_rule=None, review=None):
         tcount[var] += 1
         tid = f'{person.pid}.{KEY}.{var}.{tcount[var]}'
         t = dict(target_id=tid, var=var, repo=rs.repo.key, template=template,
@@ -1032,6 +1038,8 @@ def extract(person):
                  rule_result=rule_result, trace=trace, priority=priority)
         if text:
             t['material']['text'] = text[:600]
+        if review:
+            t['review'] = review
         if group:
             t['group'] = group
             t['stop_rule'] = stop_rule or 'first_yes'
@@ -1103,7 +1111,7 @@ def extract(person):
                     add_ev('integrations', rs, path=lp, line=ln, rule=f"ai.integrations.{s['rule']}@1", note=f"{s['prov']}/{s['kind']}")
                 site_list.append((rs, path, sc, s, fn))
             # 흔적: AI SDK import는 있는데 내 호출을 못 찾음
-            if imp_ai and not found_mine:
+            if imp_ai and not found_mine and not exm:
                 own_ai_lines = []
                 txt = rs.texts.get(path, '')
                 for i, l in enumerate(txt.split('\n'), 1):
@@ -1114,33 +1122,40 @@ def extract(person):
                     unresolved_int.append((rs, path, None, (max(1, first - 30), first + 120), 'import-no-call'))
         for p in rs.parse_err:
             t = rs.texts.get(p, '')
-            if R.KW_AI.search(t) and rs.own.has_mine(p, reblame=True):
+            if not is_example(p) and R.KW_AI.search(t) and rs.own.has_mine(p, reblame=True):
                 unresolved_int.append((rs, p, None, (1, 200), 'parse-error'))
         for nt in rs.norule_trace:
-            unresolved_int.append((rs, nt['path'], None, (max(1, nt['lines'][0] - 30), nt['lines'][0] + 120), 'no-rule-language'))
+            if not is_example(nt['path']):
+                unresolved_int.append((rs, nt['path'], None, (max(1, nt['lines'][0] - 30), nt['lines'][0] + 120), 'no-rule-language'))
         by_repo_int[rs.repo.key] = len(rp)
         pairs_repo[rs.repo.key] = rp
     # 의존성만 있는 레포(코드에 AI 흔적 없음)
     for repo, rs in reps:
         if rs is None:
             continue
-        ai_deps = [d for d in rs.dep_traces if not d['ml']]
+        ai_deps = [d for d in rs.dep_traces if not d['ml'] and not is_example(d['path'])]
         if ai_deps and not by_repo_int.get(rs.repo.key) and not any(u[0] is rs for u in unresolved_int):
-            mine_code = sorted(((f.get('my_lines') or 0), f['path']) for f in rs.repo.files if rs.kinds.get(f['path']) == 'code')
+            mine_code = sorted(((f.get('my_lines') or 0), f['path']) for f in rs.repo.files
+                               if rs.kinds.get(f['path']) == 'code' and not is_example(f['path']))
             if mine_code and mine_code[-1][0] > 0:
                 d = ai_deps[0]
                 unresolved_int.append((rs, d['path'], None, (max(1, d['line'] - 20), d['line'] + 20), 'dependency-only:' + mine_code[-1][1]))
     seen_t = set()
     for rs, path, s, rng, why in sorted(unresolved_int, key=lambda x: (0 if x[4] == 'own-unknown' else 1, x[1])):
         k = (rs.repo.key, path)
-        if k in seen_t or tcount['integrations'] >= CAP_INT:
+        if k in seen_t:
             continue
         seen_t.add(k)
+        if tcount['integrations'] >= CAP_INT:
+            omitted['ai.integrations'] += 1
+            continue
         files = [(path, rng[0], rng[1])]
         if why.startswith('dependency-only:'):
             top = why.split(':', 1)[1]
             files.append((top, 1, 150))
-        target('integrations', rs, 'ai.integration', files, rule_result=dict(reason=why, rule_value=0), priority=1 if why != 'dependency-only' else 3)
+        review = review_ai.integration_proof(rs, path, rng) if why == 'import-no-call' else None
+        target('integrations', rs, 'ai.integration', files, rule_result=dict(reason=why, rule_value=0),
+               priority=1 if why != 'dependency-only' else 3, review=review)
     n_has_int = tcount['integrations']
     val_B = len(pairs_B)
     data['variables']['ai.integrations'] = dict(
@@ -1274,12 +1289,16 @@ def extract(person):
         n = 0
         for rs, path, x, lp, ln, rng, why in ws:
             k = (rs.repo.key, path)
-            if k in seen or n >= CAP_TECH_PER:
+            if k in seen:
                 continue
             seen.add(k)
+            if n >= CAP_TECH_PER:
+                omitted['ai.techniques'] += 1
+                continue
             n += 1
             target('techniques', rs, f'ai.technique.{tech}', [(path, rng[0], rng[1])], rule_result=dict(technique=tech, signal=x['rule'], reason=why),
-                   priority=n, group=f'TECH_{tech}', stop_rule='first_yes')
+                   priority=n, group=f'TECH_{tech}', stop_rule='first_yes', review=review_ai.technique_proof(rs, path, x, rng))
+    omitted['ai.techniques'] += max(0, len(ml_trace) - 4)
     for rs, path, first in ml_trace[:4]:
         target('techniques', rs, 'ai.technique.any', [(path, max(1, first - 30), first + 170)], rule_result=dict(technique='any', reason='ml-keywords-no-signal'),
                priority=7)
@@ -1393,7 +1412,7 @@ def extract(person):
             if real:
                 for kind, key in real:
                     fk = (rs.proj, kind, key)
-                    feats_repo[rs.repo.key].add(h8('|'.join(map(str, fk))))
+                    feats_repo[rs.repo.key].add(feature_key(*fk))
                     if fk not in feats_A:
                         feats_A[fk] = dict(repo=rs.repo.key, path=lp, line=ln, rule='ai.features.entry-trace@1', entry=f'{kind}: {key}')
                         by_repo_feat[rs.repo.key] += 1
@@ -1407,9 +1426,12 @@ def extract(person):
     seenf = set()
     for rs, path, s, fn, lp, ln, rng in unresolved_feat:
         k = (rs.repo.key, path, fn)
-        if k in seenf or tcount['features'] >= CAP_FEAT:
+        if k in seenf:
             continue
         seenf.add(k)
+        if tcount['features'] >= CAP_FEAT:
+            omitted['ai.features'] += 1
+            continue
         sc = rs.scans[path]
         if s.get('func') is not None and s['func'] < len(sc.funcs) and s['cell'] is None:
             f = sc.funcs[s['func']]
@@ -1417,7 +1439,7 @@ def extract(person):
         else:
             a, b = rng
         target('features', rs, 'ai.feature', [(path, a, b)], rule_result=dict(ai_call=f"{s['prov']}/{s['kind']}", function=fn, reason='entry-not-found'),
-               priority=2)
+               priority=2, review=review_ai.feature_proof(rs, path, s, (a, b), feature_key))
     n_has_feat = tcount['features']
     fval = len(feats_A)
     data['variables']['ai.features'] = dict(
@@ -1437,7 +1459,7 @@ def extract(person):
     # ======================= 4) 검증된 AI PR 수
     pr_counts = dict(A1=0, A2='N/A', N1=0, AN1=0)
     pr_by_repo = {}
-    pr_pending = 0
+    prs_by_repo = collections.defaultdict(set)
     login = (person.login or '').lower()
     ai_files_by_repo = {}
     for repo, rs in reps:
@@ -1478,13 +1500,16 @@ def extract(person):
                 continue
             if strong:
                 cnt['A1'] += 1
+                prs_by_repo[rs.repo.key].add(pr['number'])
                 add_inst('verified_prs', rs, f'pr:#{pr["number"]}', None, 'AI 생성 표시(본문·꼬리표·봇) + 머지 + 분석 브랜치 + 작성자 본인', 'counted')
                 if len(evid['verified_prs']) < 60:
                     evid['verified_prs'].append(dict(repo=rs.repo.key, rule='ai.verified_prs.marker+merged@1', pr=pr['number'],
                                                      sha=(pr.get('merge_commit_sha') or '')[:12]))
-            elif weak and tcount['verified_prs'] < CAP_PR:
+            elif weak:
                 sha = cs[0]['sha'] if cs else None
-                if sha:
+                if sha and tcount['verified_prs'] >= CAP_PR:
+                    omitted['ai.verified_prs'] += 1
+                elif sha:
                     target('verified_prs', rs, 'ai.pr', [], commits=[sha], rule_result=dict(pr=pr['number'], reason='weak-ai-mention', merged=True), priority=4)
                     add_inst('verified_prs', rs, f'pr:#{pr["number"]}', None, 'AI 도구 이름만 보임(S5)', 's5')
             if ai_feat:
@@ -1499,7 +1524,8 @@ def extract(person):
     data['variables']['ai.verified_prs'] = dict(
         name='검증된 AI PR 수', role='bonus_count', value=pr_counts['A1'],
         state='value_rule' if pr_counts['A1'] else ('zero_unused' if not n_has_pr else 'value_rule'), unit='개(PR)',
-        by_repo=pr_by_repo, instances=inst['verified_prs'], evidence=evid['verified_prs'],
+        by_repo=pr_by_repo, prs_by_repo={k: sorted(v) for k, v in prs_by_repo.items()},
+        instances=inst['verified_prs'], evidence=evid['verified_prs'],
         definition='「Claude 정의」(B-40 (가)+①): AI 코딩 도구로 만든 PR(본문·제목의 생성 표시, PR 안 내 커밋의 AI 공동 작성자 꼬리표·생성 표시, AI 봇이 연 PR) 중 '
                    '머지됐고 머지 커밋이 분석 브랜치에 있으며 작성자가 대상 계정(봇 PR은 머지된 것)인 PR 수. 리뷰 승인(②)은 색인에 없어 N/A. '
                    'AI 도구 이름만 적힌 PR은 S5.',
@@ -1539,7 +1565,7 @@ def extract(person):
             if t is not None and R.GEN_FINGERPRINT.search(t):
                 gen_cfg += 1
                 add_inst('tool_trace', rs, p, None, 'AI 설정 파일이지만 생성기 지문(Next.js 등) → 제외', 'excluded')
-                weak_tool.append((rs, p, sha, 'generator-fingerprint'))
+                weak_tool.append((rs, p, sha, 'generator-fingerprint', review_ai.tool_proof(rs, p, t)))
                 continue
             if t is not None and not re.sub(r'<!--.*?-->', '', t, flags=re.S).strip():
                 add_inst('tool_trace', rs, p, None, 'AI 설정 파일이 비어 있음', 'excluded')
@@ -1556,7 +1582,7 @@ def extract(person):
             elif c['own'] and R.GEN_MARK.search((c['subject'] or '') + '\n' + (c['body'] or '')):
                 trace_A.append((rs, None, c['sha'], 'generated-marker'))
             elif c['own'] and R.WEAK_AI_TOOL.search(c['subject'] or ''):
-                weak_tool.append((rs, None, c['sha'], 'commit-mentions-ai-tool'))
+                weak_tool.append((rs, None, c['sha'], 'commit-mentions-ai-tool', None))
         for pr in rs.repo.prs:
             if (pr.get('user') or '').lower() == login and R.GEN_MARK.search(pr.get('body') or ''):
                 trace_A.append((rs, None, (pr.get('merge_commit_sha') or ''), f'pr-generated-marker #{pr["number"]}'))
@@ -1570,13 +1596,16 @@ def extract(person):
         add_ev('tool_trace', rs, path=p, sha=sha or None, rule=f'ai.tool_trace.{why}@1')
     if not tool_T:
         seen = set()
-        for rs, p, sha, why in weak_tool:
-            if tcount['tool_trace'] >= CAP_TOOL or (rs.repo.key, p or sha) in seen:
+        for rs, p, sha, why, review in weak_tool:
+            if (rs.repo.key, p or sha) in seen:
                 continue
             seen.add((rs.repo.key, p or sha))
+            if tcount['tool_trace'] >= CAP_TOOL:
+                omitted['ai.tool_trace'] += 1
+                continue
             files = [(p, 1, 120)] if p else []
             target('tool_trace', rs, 'ai.tool_trace', files, commits=[sha] if sha and not p else [], rule_result=dict(reason=why), priority=tcount['tool_trace'] + 1,
-                   group='TOOL', stop_rule='first_yes')
+                   group='TOOL', stop_rule='first_yes', review=review)
     n_has_tool = tcount['tool_trace']
     data['variables']['ai.tool_trace'] = dict(
         name='AI 도구 흔적', role='tf', value=True if tool_T else (False if not n_has_tool else None),
@@ -1637,6 +1666,7 @@ def extract(person):
     ]
     data['stats'] = dict(
         repos=len(reps), repos_failed=sum(1 for _, rs in reps if rs is None), files_scanned=sum(len(rs.scans) for _, rs in reps if rs),
+        projects={repo.key: rs.proj for repo, rs in reps if rs}, reviewOmitted={k: n for k, n in omitted.items() if n},
         parse_errors=sum(len(rs.parse_err) for _, rs in reps if rs), unreadable=sum(len(rs.unreadable) for _, rs in reps if rs),
         reclassified_out_dir=sum(rs.reclassified for _, rs in reps if rs), extra_blame=sum(rs.own.extra_blame for _, rs in reps if rs),
         parsers=dict(collections.Counter(v for _, rs in reps if rs for v in rs.parser.values())),
@@ -1647,6 +1677,13 @@ def extract(person):
 
 
 # ---------------------------------------------------------------- S5 반영
+def apply_reviews(person, data, accepted):
+    """관측기가 이번 실행에 다시 연결한 판정을 사용해 종전 단계식용 자료를 마무리한다."""
+    limits = {'ai.integrations': CAP_INT, 'ai.techniques': CAP_TECH_PER, 'ai.features': CAP_FEAT,
+              'ai.verified_prs': CAP_PR, 'ai.tool_trace': CAP_TOOL}
+    return review_ai.reviewed(data, accepted, finalize, person, limits, is_example)
+
+
 def finalize(person, data, answers):
     out = json.loads(json.dumps(data))
     V = out['variables']

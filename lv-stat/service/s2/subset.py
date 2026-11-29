@@ -118,6 +118,9 @@ def cap_bound(d, key, vid):
         hit = over > 0 if over is not None else sum(1 for t in mine if t.get('template') not in FE_SEC3) >= FE.S5_CAP[vid]
         return hit or (vid == 'api_calls' and sec3)
     if key == 'ai':
+        known = (f.get('stats') or {}).get('reviewCapBound')
+        if isinstance(known, list):
+            return vid in known
         if vid in AI_CAP:
             return len(mine) >= AI_CAP[vid]
         if vid == 'ai.techniques':
@@ -132,10 +135,18 @@ def held(d, key, vid, S):
     대상 수가 상한에 걸렸으면(cap_bound) 목록만으로 레포를 가리지 못하므로 모든 S의 대기다."""
     if calc.waiting(d, key, vid) <= 0:
         return False
+    record = d.get(key) or {}
+    var = TARGET_VAR.get(vid, vid)
+    ts = [t for t in record.get('s5_targets') or [] if isinstance(t, dict) and t.get('var') == var
+          and t.get('trace') != 'no_trace']
+    stats = record.get('stats') or {}
+    if key in ('fe', 'deploy', 'de', 'db') and isinstance(stats.get('reviewOmittedByRepo'), dict):
+        fields = ('reviewOmittedByRepo', 'reviewMissingByRepo', 'reviewDependentByRepo')
+        if any(stats.get(field, {}).get(vid, {}).get(repo, 0) > 0 for field in fields for repo in S):
+            return True
+        return any(t.get('repo') in S for t in ts)
     if cap_bound(d, key, vid):
         return True
-    var = TARGET_VAR.get(vid, vid)
-    ts = [t for t in (d.get(key) or {}).get('s5_targets') or [] if isinstance(t, dict) and t.get('var') == var]
     return not ts or any(t.get('repo') in S for t in ts)
 
 

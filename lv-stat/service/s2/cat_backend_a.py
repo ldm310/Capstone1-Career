@@ -8,6 +8,7 @@ usage: python3 -I cat_backend_a.py P01 P02 ...  → out/<pid>/vars-backend_a.jso
 - 파서: Python 표준 ast, Java·Kotlin·JS·TS는 주석·문자열을 가린 정규식(tree-sitter 없음). backend_gate.PARSER에 남긴다.
 - 받은 레포는 읽기만 한다. 근거는 위치만 남긴다. 비밀값 후보는 (파일, 커밋, 종류)만 남기고 S5로 보내지 않는다(「제안」 [B-08]).
 """
+import copy
 import hashlib
 import json
 import os
@@ -20,6 +21,7 @@ sys.setrecursionlimit(10000)
 import s2lib as L  # noqa: E402
 import backend_gate as G  # noqa: E402
 import cat_backend_a_oc as oc  # noqa: E402
+import review_backend as review  # noqa: E402
 
 KEY = 'backend_a'
 LOGIN_ITEMS = [('SEC1', '기본', 1), ('SEC2', '접근 막기', 1), ('SEC3', '권한 나누기', 1), ('SEC4', '본인 확인 [AI 확인]', 2),
@@ -624,6 +626,10 @@ def sec4_repo(b, mine_api, cx=None):
             cls_ = 'den' if ent == 'yes' else 'ex_noowner'
             rec['no_auth_repo'] = True
         rec['cls'] = cls_
+        if cls_ == 's5' and b.fw == 'express':
+            proof = review.express_owner_proof(b.ctx['texts'].get(rec['file']), rec)
+            if proof:
+                rec['review'] = proof
         apis.append(rec)
     return apis
 
@@ -631,7 +637,7 @@ def sec4_repo(b, mine_api, cx=None):
 def sec4_score(all_apis, pw_mode='keep'):
     """모든 백엔드 레포 합계(규칙 3·14). pw_mode: keep = 글 비밀번호 API를 분모에 남김, drop = 분자·분모에서 뺌."""
     num = sum(1 for a in all_apis if a['cls'] in ('num', 'llm_yes'))
-    den = num + sum(1 for a in all_apis if a['cls'] in ('den', 'llm_no')) + (sum(1 for a in all_apis if a['cls'] == 'pw_only') if pw_mode == 'keep' else 0)
+    den = num + sum(1 for a in all_apis if a['cls'] in ('den', 'llm_no')) + (sum(1 for a in all_apis if a['cls'] in ('pw_only', 'llm_pw')) if pw_mode == 'keep' else 0)
     pend = sum(1 for a in all_apis if a['cls'] in ('s5', 's5_unsent'))
     unk = sum(1 for a in all_apis if a['cls'] == 'llm_unknown')
     if den == 0 and pend == 0:
@@ -1417,6 +1423,10 @@ def combine(pid, raw, answers, pw_mode='keep', ai_plan='B'):
                         files = [(a['file'], max(1, a['line'] - 5), a['line'] + 60)] + [(p, max(1, s - 2), min(e, s + 120)) for p, s, e in a['followed'][1:5]]
                         tid = add_t('backend.login.SEC4', rk, 'sec4_api', files, dict(verb=a['verb'], path=a['path'], target_in=a['target_in'], entity_has_owner=a['entity'],
                                                                                           rule_hits=a['hits'], mine_hits=bool(a['mine_hits']), admin=a['admin']), priority=3)
+                        unit = review.unit_key(a['file'], a['line'], a['verb'], a['path'])
+                        targets[-1]['unit'] = unit
+                        if a.get('review'):
+                            targets[-1]['review'] = a['review']
                         an = ans(tid)
                         if an:
                             v = an.get('value') if isinstance(an.get('value'), dict) else {}
@@ -1428,6 +1438,10 @@ def combine(pid, raw, answers, pw_mode='keep', ai_plan='B'):
                                 a['cls'] = 'llm_pw' if v.get('shape') == 'password_only' else 'llm_no'
                             else:
                                 a['cls'] = 'llm_unknown'
+                            if an.get('source') in ('admin', 'auto'):
+                                a['source'] = an['source']
+                                a['cls'] = {'llm_ex': 'ex_review', 'llm_yes': 'num',
+                                            'llm_pw': 'pw_only', 'llm_no': 'den'}[a['cls']]
                         a['tid'] = tid
                     elif a['cls'] in ('num',):
                         pass
@@ -1482,7 +1496,7 @@ def item_final(iid, per, answers_by_tid):
             purposes = set(x.get('purposes') or []) | {p for p in ok if p}
             if len(purposes) >= 2:
                 sc, st = 2, 'value_llm'
-        if x.get('tids') and not x.get('llm') and (sc or 0) < (1 if iid in ONE_POINT else 2):
+        if set(x.get('tids', ())) - {l['tid'] for l in x.get('llm', ())} and (sc or 0) < (1 if iid in ONE_POINT else 2):
             pend += 1
         by[rk] = dict(score=sc, state=st)
     vals = [v for v in by.values() if v['score'] is not None]
@@ -1612,6 +1626,12 @@ def extract(person):
             fl.sort(key=lambda f: -(f.get('my_lines') or 0))
             files = [(f['path'], 1, 150) for f in fl[:4]]
             gate_targets.append((r, dict(template='gate_other_stack', files=files, rule_result=dict(other_fw=gv.get('other_fw'), my_code_lines=gv.get('other_stack_my_lines')))))
+    for repo, candidate in gate_targets:
+        if candidate['template'] == 'gate_db':
+            proof = review.express_gate_proof(repo, G.context(repo), candidate['files'])
+            if proof:
+                candidate['review'] = proof
+                candidate['rule_result']['framework'] = 'express'
     data = build(person, raw, info, gate_targets, {})
     data['stats']['seconds'] = round(time.time() - t0, 1)
     return data
@@ -1634,6 +1654,9 @@ def build(person, raw, info, gate_targets, answers):
     for i, (r, g) in enumerate(gate_targets, 1):
         t = dict(target_id=gtids[r.key], var='backend.gate', repo=r.key, template=g['template'],
                  material=dict(files=[dict(path=p, start=a, end=b_) for p, a, b_ in g['files']][:8], commits=[]), rule_result=g['rule_result'], trace='has_trace', priority=1)
+        if g.get('review'):
+            t['review'] = g['review']
+            t['unit'] = g['review']['anchors'][0]['unitId']
         gts.append(t)
     targets = gts + targets
     finals = {iid: item_final(iid, per, answers) for iid, per in items.items()}
@@ -1641,6 +1664,7 @@ def build(person, raw, info, gate_targets, answers):
     all_apis = [a for rk, per in items['SEC4'].items() for a in per.get('apis', [])] if items.get('SEC4') else []
     s4k = sec4_score(all_apis, 'keep')
     s4d = sec4_score(all_apis, 'drop')
+    reviewed = any(a.get('source') in ('admin', 'auto') for a in answers.values())
     if items.get('SEC4'):
         st = 'value_llm' if any(a['cls'].startswith('llm_') for a in all_apis) else 'value_rule'
         if s4k['den'] == 0 and s4k['pending'] == 0:
@@ -1648,9 +1672,11 @@ def build(person, raw, info, gate_targets, answers):
         if s4k['pending']:
             st += '+대기'
         finals['SEC4'] = dict(points=s4k['score'], state=st, by_repo={rk: dict(num=sum(1 for a in per['apis'] if a['cls'] in ('num', 'llm_yes')),
-                                                                                den=sum(1 for a in per['apis'] if a['cls'] in ('num', 'llm_yes', 'den', 'llm_no', 'pw_only')),
+                                                                                den=sum(1 for a in per['apis'] if a['cls'] in ('num', 'llm_yes', 'den', 'llm_no', 'pw_only', 'llm_pw')),
                                                                                 s5=sum(1 for a in per['apis'] if a['cls'] == 's5'))
                                                                       for rk, per in items['SEC4'].items()}, pending=s4k['pending'], sec4=s4k, sec4_drop=s4d)
+        if reviewed and not s4k['den'] and s4k['pending']:
+            finals['SEC4'].update(points=None, state='unknown_pending')
     # 상한(규칙 14: 실수 레포는 그 변수에서 빼고, 모든 레포에 있으면 상한)
     caps = {}
     for cid, (var, nm, cmax) in CAPS.items():
@@ -1687,6 +1713,8 @@ def build(person, raw, info, gate_targets, answers):
                 apis2 = [a for rk, per in sub['SEC4'].items() for a in per.get('apis', [])]
                 s = sec4_score(apis2, s4mode)
                 use['SEC4'] = dict(points=s['score'], state='value_rule', by_repo={}, pending=s['pending'])
+                if reviewed and not s['den'] and s['pending']:
+                    use['SEC4'].update(points=None, state='unknown_pending')
         return var_score(use, ids, cs, mine_ids, bonus, ai, plan)
     login_ids = LOGIN_ITEMS
     was_ids = WAS_ITEMS
@@ -1742,6 +1770,8 @@ def build(person, raw, info, gate_targets, answers):
             rec['detail_by_repo'] = extra
         if iid == 'SEC4' and f:
             rec['sec4'] = dict(keep=f.get('sec4'), drop=f.get('sec4_drop'))
+            if reviewed and f.get('pending'):
+                rec['s5'] = dict(status='대기', waiting=f['pending'])
         return rec
     for iid, nm, pts in LOGIN_ITEMS:
         V[f'backend.login.{iid}'] = item_rec('login', iid, nm, pts, finals.get(iid))
@@ -1757,7 +1787,7 @@ def build(person, raw, info, gate_targets, answers):
             for p, ln in cc.get('unclear', [])[:10]:
                 inst.append(dict(repo=rk, path=p, line=ln, what='상한 후보(애매)', status='s5'))
         V[f'backend.{var}.{cid}'] = dict(name=f"{'로그인·보안' if var == 'login' else 'WAS'} 상한 / {c['name']}", role='cap', value=c['max'] if c['apply'] else None,
-                                          state='value_llm' if c.get('llm_repos') else 'value_rule', unit='변수 LV 최댓값', by_repo={rk: True for rk in c['repos_with']},
+                                          state='value_llm' if c.get('llm_repos') else 'value_rule', unit='변수 LV 최댓값', by_repo={rk: True for rk in c['repos_with'] + c.get('llm_repos', [])},
                                           instances=inst[:MAX_INST], evidence=[], definition=DEFS.get(cid, ''),
                                           notes=f"걸린 레포 {len(c['repos_with'])}/{len(active)} (모든 레포에 있을 때만 상한, 규칙 14). 애매 {len(c['unclear_repos'])}개 레포 → S5")
     def var_rec(name, v, alt=None, note=None):
@@ -1807,7 +1837,7 @@ def build(person, raw, info, gate_targets, answers):
     stats = dict(passed_repos=len(passed), active_repos=len(active), tentative_repos=[rk for rk, v in raw.items() if v.get('_tentative')],
                  repo_meta={rk: r.get('_meta') for rk, r in active.items()}, s5_targets=len(targets),
                  s5_by_template={}, parser=G.PARSER,
-                 raw=_slim_raw(raw), gate_targets=[dict(repo=r.key, **{k: v for k, v in g.items() if k != 'files'}, files=g['files']) for r, g in gate_targets])
+                 raw=_slim_raw(raw), gate_targets=[dict(g, repo=r.key) for r, g in gate_targets])
     for t in targets:
         stats['s5_by_template'][t['template']] = stats['s5_by_template'].get(t['template'], 0) + 1
     return dict(category='backend_a', pid=pid, variables=V, s5_targets=targets, definition_choices=choices, stats=stats)
@@ -1827,7 +1857,7 @@ def _slim_raw(raw):
     return out
 
 
-def finalize(person, data, answers):
+def finalize(person, data, answers, review_gates=None):
     """S5 답을 반영해 다시 계산한다. 답이 없는 대상은 대기로 남는다."""
     raw = data['stats']['raw']
     for rk, r in raw.items():
@@ -1858,7 +1888,11 @@ def finalize(person, data, answers):
     gts = []
     for g in data['stats'].get('gate_targets', []):
         r = next(x for x in person.repos if x.key == g['repo'])
-        gts.append((r, dict(template=g['template'], files=[tuple(x) for x in g['files']], rule_result=g['rule_result'])))
+        gts.append((r, dict(g, files=[tuple(x) for x in g['files']])))
+    for rk, gate in (review_gates or {}).items():
+        info[rk].update({'pass': True}, framework=gate['framework'], fail_reason=None, state='value_' + gate['source'])
+        if gate['framework']:
+            info[rk]['frameworks'][gate['framework']]['pass'] = True
     out = build(person, raw, info, gts, answers or {})
     # 답이 없는 대상은 대기
     waiting = [t['target_id'] for t in out['s5_targets'] if t['target_id'] not in (answers or {})]
@@ -1866,6 +1900,68 @@ def finalize(person, data, answers):
     out['stats']['complete'] = not waiting
     out['stats']['seconds'] = data['stats'].get('seconds')
     return out
+
+
+def _review_gate_data(person, data, answers):
+    """게이트 근거와 같은 로컬 스택을 골라 이전에 생략된 레포의 항목을 잰다."""
+    gates, reasons = {}, {}
+    repos = {r.key: r for r in person.repos}
+    by_repo = data['variables']['backend.gate']['by_repo']
+    raw = data['stats']['raw']
+    for t in data['s5_targets']:
+        tid, rk = t['target_id'], t['repo']
+        a = answers.get(tid)
+        if t['var'] != 'backend.gate' or not a or a['decision'] != 'yes':
+            continue
+        entry = by_repo.get(rk)
+        if not entry or rk not in repos:
+            answers.pop(tid)
+            continue
+        facts = t.get('rule_result') or {}
+        options = [f for f, v in entry['frameworks'].items() if f in G.RULE_FW and v.get('my_lines', 0) >= 50]
+        fw = facts.get('framework')
+        if fw not in options:
+            fw = options[0] if len(options) == 1 else None
+        if not options and (facts.get('my_code_lines') or 0) < 50:
+            answers.pop(tid)
+            continue
+        gates[rk] = dict(framework=fw, source=a['source'])
+        if not fw:
+            reasons[rk] = 'unsupported_stack' if not options else 'ambiguous_stack'
+            raw.pop(rk, None)
+        elif (raw.get(rk, {}).get('_meta') or {}).get('fw') != fw:
+            try:
+                raw[rk] = dict(repo_items(repos[rk], fw, G.context(repos[rk])), _tentative=True)
+            except Exception:
+                reasons[rk] = 'extraction_failed'
+                raw.pop(rk, None)
+    return gates, reasons
+
+
+def prepare_review_gate(person, data, accepted):
+    """새로 열린 로그인·WAS 후보도 observe/bind할 수 있도록 원래 게이트와 함께 돌려준다."""
+    gate_answers = review.answers(data, {t['target_id']: accepted[t['target_id']] for t in data['s5_targets']
+                                         if t['var'] == 'backend.gate' and t['target_id'] in accepted})
+    if not any(a['decision'] == 'yes' for a in gate_answers.values()):
+        return data
+    prepared = copy.deepcopy(data)
+    gates, _ = _review_gate_data(person, prepared, gate_answers)
+    if gates:
+        expanded = finalize(person, prepared, gate_answers, gates)
+        prepared['s5_targets'] = expanded['s5_targets']
+    return prepared
+
+
+def apply_reviews(person, data, accepted):
+    if not accepted:
+        return finalize(person, copy.deepcopy(data), {})
+    work = copy.deepcopy(data)
+    answers = review.answers(work, accepted)
+    gates, reasons = _review_gate_data(person, work, answers)
+    out = finalize(person, work, answers, gates)
+    out['stats']['reviewGates'] = gates
+    review.gate_reasons(out, ('backend.login', 'backend.was'), out['stats']['active_repos'], reasons)
+    return review.finish(data, out, accepted, answers)
 
 
 # ---------------------------------------------------------------- 정의 글(결과에 남김)

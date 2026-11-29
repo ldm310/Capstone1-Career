@@ -12,6 +12,8 @@ export default defineConfig({
     "posting-metadata.spec.ts",
     "lv-stat-contract.spec.ts",
     "lv-stat-lines-contract.spec.ts",
+    "lv-review-contract.spec.ts",
+    "lv-review-integration.spec.ts",
   ],
   workers: 1,
   reporter: "list",

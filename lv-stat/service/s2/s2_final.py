@@ -19,6 +19,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import s2lib as L  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import review_pipeline  # noqa: E402
 
 MODULE_OF = {'prog': 'cat_prog_deploy', 'deploy': 'cat_prog_deploy', 'backend_a': 'cat_backend_a', 'backend_b': 'cat_backend_b',
              'de': 'cat_de', 'db': 'cat_db', 'fe': 'cat_fe', 'ai': 'cat_ai'}
@@ -56,6 +58,8 @@ def final(pid):
     """카테고리마다 final-<cat>.json을 쓴다. -> 마무리하지 못한(finalize_error) 카테고리 목록"""
     person = L.load_person(pid)
     failed = []
+    snapshot = review_pipeline.load(os.path.join(L.S2, review_pipeline.SNAPSHOT))
+    review = review_pipeline.Finalizer(L.S2, person, snapshot) if snapshot is not None else None
     for key, data in load_vars(pid).items():
         targets = data.get('s5_targets') or []
         keep = [t for t in targets if t.get('trace') != 'no_trace']
@@ -64,8 +68,11 @@ def final(pid):
         try:
             mod = importlib.import_module(MODULE_OF[key])
             # 사본을 넘긴다: 모듈이 고치다가 실패해도 data는 규칙 값 그대로 남는다
-            fin = mod.finalize(person, json.loads(json.dumps(data)), {})
+            original = json.loads(json.dumps(data))
+            fin = (review.finalize(key, mod, original) if review is not None else mod.finalize(person, original, {}))
             drop_no_trace(fin)
+            if review is not None:
+                policy['pending'] = len(fin.get('s5_targets') or [])
             fin['s5_policy'] = policy
             text = json.dumps(fin, ensure_ascii=False, indent=1)
         except Exception as e:      # 모듈 하나가 실패해도 나머지 카테고리는 마무리한다
