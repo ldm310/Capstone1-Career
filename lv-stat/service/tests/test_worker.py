@@ -480,7 +480,7 @@ class MainTest(Base):
             return start(root) if start else None
 
         with mock.patch.dict(os.environ, env or {}, clear=False), mock.patch.object(worker, "_setup_logging"), \
-                mock.patch.object(worker.A, "analyze", fake), mock.patch.object(worker.time, "sleep", sleep), \
+                mock.patch.object(worker.A, "analyze", fake), mock.patch.object(worker, "time", wraps=time, sleep=sleep), \
                 mock.patch.object(worker, "start_mapping", start_mapping), self.assertLogs("worker", "INFO") as logs:
             if "LV_MAP_POSTINGS" not in (env or {}):
                 os.environ.pop("LV_MAP_POSTINGS", None)   # 이 컴퓨터의 환경이 시작 매핑을 끄지 않게
@@ -914,7 +914,7 @@ class Phase2ScheduleTest(Base):
                 mock.patch.object(worker.phase2, "run", run or self.fake_run), \
                 mock.patch.object(worker.phase2, "cut", cut or self.fake_cut), \
                 mock.patch.object(worker, "start_mapping", lambda root: None), \
-                mock.patch.object(worker.time, "sleep", sleep), self.assertLogs("worker", "INFO") as logs:
+                mock.patch.object(worker, "time", wraps=time, sleep=sleep), self.assertLogs("worker", "INFO") as logs:
             for k in SECRET_ENV + ("LV_MAP_POSTINGS",):
                 os.environ.pop(k, None)
             try:
@@ -925,6 +925,22 @@ class Phase2ScheduleTest(Base):
                 self.fail("2단계가 끝없이 돎: %r" % self.order[:12])
             out = list(logs.output)
         return rc, out
+
+    def test_git_exit_wait_does_not_count_as_worker_poll(self):
+        real_waitpid = os.waitpid
+
+        def waitpid(pid, flags):
+            nonlocal pending
+            if pending and flags == os.WNOHANG:
+                pending = False
+                return 0, 0   # git이 출력을 닫았지만 첫 종료 확인 때는 아직 실행 중
+            return real_waitpid(pid, flags)
+
+        for run_worker in (self.main, self.run_main):
+            pending = True
+            with self.subTest(helper=run_worker.__name__), mock.patch.object(os, "waitpid", waitpid):
+                run_worker("--poll", "7", stop_after_sleeps=1)
+                self.assertEqual(self.sleeps, [7])
 
     def test_recover_marks_running_phase2_skipped(self):
         base = dict(fake_profile(new_job()), schema="lv-stat-profile/2")
