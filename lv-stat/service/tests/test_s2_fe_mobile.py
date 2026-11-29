@@ -190,6 +190,68 @@ CMT = [("droid", [(OWN, "droid init", {"app/src/main/java/com/example/Api.kt": D
 CMT_USERS = key_hash("01-droid|GET|/v1/users")           # 산 @GET
 CMT_ITEMS = key_hash("01-droid|POST|/v1/items")          # 산 @POST(주소에 //가 든 절대 주소, 경로 틀은 /v1/items)
 MOBILE_NUMS = ("my_files", "my_lines", "api_keys", "api_keys_app_only", "api_sites", "api_unresolved", "baas_sites", "events")
+# ---- 흔한 Android·Flutter 배치(최종 검토 고침): API 파일에 android·flutter import가 없어 cat_fe가 모바일 코드로 읽지 않는다
+# (Retrofit 인터페이스는 retrofit2.http만, Flutter 서비스 클래스는 package:http만 부름). 모바일 API 호출 곳은 0곳이고, 화면 파일
+# (android·flutter import)의 처리 함수만 센다. 모바일 앱 코드가 있으니 API·송수신 0은 '안 씀'이 아니라 모름이다.
+SPLIT_KT_API = """package com.example.app
+
+import retrofit2.http.GET
+
+interface ApiService {
+    @GET("/v1/items")
+    suspend fun items(): List<String>
+}
+"""
+SPLIT_KT_MAIN = """package com.example.app
+
+import android.os.Bundle
+import android.widget.Button
+import androidx.appcompat.app.AppCompatActivity
+
+class MainActivity : AppCompatActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val button = Button(this)
+        button.setOnClickListener { load() }
+    }
+
+    private fun load() {}
+}
+"""
+SPLIT_DART_API = """import 'package:http/http.dart' as http;
+
+class ItemsApi {
+  Future<http.Response> fetch() {
+    return http.get(Uri.parse('https://example.com/v1/items'));
+  }
+}
+"""
+SPLIT_DART_HOME = """import 'package:flutter/material.dart';
+
+import 'services/api.dart';
+
+class Home extends StatelessWidget {
+  Home({super.key});
+
+  final ItemsApi items = ItemsApi();
+
+  @override
+  Widget build(BuildContext context) {
+    return ElevatedButton(onPressed: () => items.fetch(), child: const Text('go'));
+  }
+}
+"""
+SPLIT = [("Android", "droid", [(OWN, "droid init", {"app/src/main/java/com/example/app/ApiService.kt": SPLIT_KT_API,
+                                                    "app/src/main/java/com/example/app/MainActivity.kt": SPLIT_KT_MAIN}, "2026-02-04")]),
+         ("Flutter", "flutter", [(OWN, "flutter init", {"lib/services/api.dart": SPLIT_DART_API, "lib/home.dart": SPLIT_DART_HOME},
+                                  "2026-02-05")])]
+# argv[2] = 단위 목록 → [calc.calc_person('P01')의 F, subset.recompute('F', calc.load('P01'), 단위)]
+PROBE_SUB_F = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import calc, subset
+print(json.dumps([calc.calc_person('P01')['F'], subset.recompute('F', calc.load('P01'), json.loads(sys.argv[2]))], ensure_ascii=False))
+"""
 
 # argv[2] = {"data": 추출기 기록, "answers": LLM 답} → cat_fe.finalize(None, data, answers)의 변수 기록
 PROBE_FINALIZE = """
@@ -341,14 +403,31 @@ class FeMobileTest(unittest.TestCase):
         self.assertEqual((V["events"]["value"], sm["api_unresolved"], sm["api_sites_by_repo"]), (1, 1, {"01-app": 1}))
         self.assertEqual(self.lv_f(home), (1.0, 2))
 
+    def test_native_api_file_without_mobile_import_is_unknown(self):
+        # 흔한 배치(SPLIT): Android(ApiService.kt Retrofit + MainActivity.kt setOnClickListener), Flutter(lib/services/api.dart http.get +
+        # 그것을 부르는 화면). API 파일은 모바일 코드로 읽지 않아 키·곳이 0이지만, 모바일 앱 코드(stats.mobile.repos)가 있으니
+        # API·송수신은 0('안 씀')이 아니라 모름(None, unknown_mobile)이다. 이벤트(화면의 처리 함수 1)는 센다.
+        # 부분집합(subset)도 S 안의 모바일 앱 레포(stats.mobile.repos ∩ S)로 같은 규칙을 쓰고, 모든 레포면 calc_person과 같다.
+        for label, name, commits in SPLIT:
+            with self.subTest(label):
+                home, fe = self.run_person([(name, commits)])
+                V, sm, key = fe["variables"], fe["stats"]["mobile"], "01-" + name
+                self.assertEqual([(V[k]["value"], V[k]["state"]) for k in ("api_calls", "data_io")], [(None, "unknown_mobile")] * 2)
+                self.assertEqual((V["events"]["value"], V["events"]["by_repo"]), (1, {key: 1}))
+                self.assertEqual((sm["repos"], sm["api_sites_by_repo"], V["api_calls"]["mobile_keys_by_repo"]), ([key], {}, {}))
+                person_f, sub = probe(home, PROBE_SUB_F, json.dumps([key]))
+                self.assertEqual((person_f["lv"], person_f["unknown"]), (1.0, 2))           # 이벤트 1(→1), API·송수신 모름
+                self.assertEqual(sub, {"lv": 1.0, "unknown": 2, "repos": 1})
+
     def test_rn_static_file_fetch_is_not_an_api_site(self):
-        # 정적 파일(.json 등) 요청은 웹과 같은 규칙으로 API 호출이 아니다(주소는 풀림). 모바일 API 호출 곳으로 세지 않아 API·송수신은
-        # 웹 화면의 같은 요청처럼 확인된 0('안 씀')이다(625f2aa와 같음). stats.mobile.api_sites·api_unresolved에는 지금처럼 든다.
+        # 정적 파일(.json 등) 요청은 웹과 같은 규칙으로 API 호출이 아니다(주소는 풀림). 모바일 API 호출 곳으로 세지 않는다
+        # (stats.mobile.api_sites·api_unresolved에는 지금처럼 든다). 최종 검토 고침: 모바일 앱 코드(stats.mobile.repos)가 있으니 키 0개인
+        # API와 송수신 0은 곳이 0곳이어도 확인된 0이 아니라 모름이다(앞판은 곳이 1곳 이상일 때만 모름이라 이 앱은 0이었다).
         home, fe = self.run_person([("app", RN_STATIC)])
         V, sm = fe["variables"], fe["stats"]["mobile"]
-        self.assertEqual([(V[k]["value"], V[k]["state"]) for k in ("api_calls", "data_io")], [(0, "zero_unused"), (0, "zero_unused")])
-        self.assertEqual((sm["api_sites"], sm["api_unresolved"], sm["api_sites_by_repo"]), (1, 1, {}))
-        self.assertEqual(self.lv_f(home), (0.3, 0))
+        self.assertEqual([(V[k]["value"], V[k]["state"]) for k in ("api_calls", "data_io")], [(None, "unknown_mobile")] * 2)
+        self.assertEqual((sm["api_sites"], sm["api_unresolved"], sm["api_sites_by_repo"], sm["repos"]), (1, 1, {}, ["01-app"]))
+        self.assertEqual(self.lv_f(home), (1.0, 2))                                    # 이벤트 1(→1), API·송수신 모름
 
     def test_web_key_without_data_io_and_rn_app_is_unknown(self):
         # (c) 웹 키 1개(로딩·실패 처리 없음 → 송수신 0) + RN 앱: 송수신 0은 모바일 몫을 재지 않은 0이라 모름. API는 웹 1 ∪ 앱 1 = 2.

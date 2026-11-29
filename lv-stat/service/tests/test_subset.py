@@ -7,7 +7,7 @@
   L 커밋·줄 Σby_repo, 기간 duration_days(∪dates_by_repo) · O 레포 Σby_repo, 기간 S 안 by_repo 평균 ·
   E DAG Σby_repo, 기간 ∪dates · D 깊이 max(by_repo), 테이블 Σ, 기간 ∪dates ·
   F API |∪keys_by_repo ∪ ∪mobile_keys_by_repo|, 송수신 Σ len(data_io.keys_by_repo[r]), 이벤트 Σby_repo
-  (S 안 모바일 API 호출 곳 stats.mobile.api_sites_by_repo가 1 이상이고 그 값이 0이면 모름) ·
+  (S 안에 모바일 앱 레포 stats.mobile.repos ∩ S가 있고 그 값이 0이면 모름. 모바일 API 호출 곳이 0곳이어도) ·
   A 연동 |∪pairs_by_repo|, 기법 |∪techs_by_repo|(단계는 LLM·ML 따로 높은 쪽), 기능 |∪features_by_repo|.
 - 대기(LLM 보충 끔): 그 변수의 사람 단위 대기 수(calc.waiting)가 있고, 남은 LLM 대상 중 레포가 S에 있는 것이 있으면 S의 대기다.
 - 진짜 규칙 결과 시험은 s2fixture로 합성 레포를 만들어 규칙(추출기 7개 + 마무리)을 돌린다. 네트워크는 쓰지 않는다(LV_GITHUB_OFFLINE=1).
@@ -99,7 +99,15 @@ FIX_F = {"fe": {"variables": {
                      key_hashes=["a", "b"], s5=s5()),
     "data_io": rec(1, keys_by_repo={"r1": ["a"]}, s5=s5()),
     "events": rec(11, by_repo={"r1": 10, "r3": 1}, s5=s5())},
-    "stats": {"mobile": {"api_sites_by_repo": {"r3": 1, "r4": 1}}}}}
+    "stats": {"mobile": {"repos": ["r3", "r4"], "api_sites_by_repo": {"r3": 1, "r4": 1}}}}}
+# 프론트엔드(최종 검토 고침): r5는 모바일 앱 코드가 있으나 모바일 API 호출 곳이 없는 레포(흔한 Android·Flutter 배치: API 파일에
+# android·flutter import가 없어 cat_fe가 모바일 코드로 읽지 않음), r6은 웹 키 1개·송수신 0인 웹 레포. 사람 단위 송수신은 웹 값이 0이고
+# 모바일 앱 코드가 있어 모름(cat_fe가 쓰는 모양: None, unknown_mobile)이다.
+FIX_F_NOSITE = {"fe": {"variables": {
+    "api_calls": rec(1, keys_by_repo={"r6": ["w"]}, external_keys_by_repo={}, mobile_keys_by_repo={}, key_hashes=["w"], s5=s5()),
+    "data_io": rec(None, "unknown_mobile", by_repo={"r6": 0}, keys_by_repo={}, s5=s5()),
+    "events": rec(2, by_repo={"r5": 1, "r6": 1}, s5=s5())},
+    "stats": {"mobile": {"repos": ["r5"], "api_sites_by_repo": {}}}}}
 # 같은 프로젝트 사본(r1copy = r1의 사본): 송수신 ok 키 a가 두 사본에 다 있다. 1판 값은 (레포, 키)마다 한 줄이라 3이다
 # (서로 다른 키 수 2가 아님). 추출기는 커밋·테이블을 처음 레포에만 세고, 프로그래밍 날짜도 처음 레포에만 있다(DB 날짜는 사본에도).
 FIX_COPY = {
@@ -311,6 +319,14 @@ class SubsetTest(unittest.TestCase):
         self.assertEqual(unresolved, {"lv": 0.0, "unknown": 2, "repos": 1})  # 키 0개·모바일 API 호출 1곳: API·송수신 모름, 이벤트 0
         self.assertEqual(mixed, {"lv": 1.3, "unknown": 0, "repos": 2})     # 웹 키·송수신이 있으면 모바일 호출이 있어도 모름 아님
 
+    def test_F_mobile_app_repo_without_sites_is_unknown(self):
+        # 모바일 모름 규칙은 S 안의 모바일 앱 레포(stats.mobile.repos ∩ S)로 본다(모바일 API 호출 곳이 0곳이어도).
+        self.write(FIX_F_NOSITE)
+        app, web, both = self.sub("F", ["r5"], ["r6"], ["r5", "r6"])
+        self.assertEqual(app, {"lv": 1.0, "unknown": 2, "repos": 1})       # 키 0개·모바일 앱 코드: API·송수신 모름, 이벤트 1→1
+        self.assertEqual(web, {"lv": 0.7, "unknown": 0, "repos": 1})       # 모바일 앱 코드 없음: API 1→1, 송수신 0(확인된 0), 이벤트 1→1
+        self.assertEqual(both, {"lv": 1.0, "unknown": 1, "repos": 2})      # API 1→1, 송수신 0은 모름, 이벤트 2→1
+
     def test_A_union_and_llm_ml_max(self):
         self.write(FIX_A)
         r1, both = self.sub("A", ["r1"], ["r1", "r2"])
@@ -339,7 +355,8 @@ class SubsetTest(unittest.TestCase):
 
     def test_full_set_matches_calc_person(self):
         # 위 합성 사람 전부: 모든 레포로 다시 센 값(lv·unknown)이 calc_person과 같다. 백엔드는 가상 사람 = 그 사람 자신.
-        fixtures = {"L": FIX_L, "O": FIX_O, "E": FIX_E, "D": FIX_D, "F": FIX_F, "copy": FIX_COPY, "A": FIX_A, "pending": FIX_PENDING,
+        fixtures = {"L": FIX_L, "O": FIX_O, "E": FIX_E, "D": FIX_D, "F": FIX_F, "F_nosite": FIX_F_NOSITE, "copy": FIX_COPY, "A": FIX_A,
+                    "pending": FIX_PENDING,
                     "B": dict(FIX_B_P01, **FIX_B_P02), "vars": FIX_VARS, "fe_cap": FIX_FE_CAP, "fe_sec3": FIX_FE_SEC3,
                     "ai_cap": FIX_AI_CAP, "ai_any": FIX_AI_ANY, "failed": FIX_FAILED, "failed2": FIX_FAILED2}
         calls, want = [], []

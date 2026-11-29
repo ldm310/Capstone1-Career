@@ -3,8 +3,9 @@
 2판 고침 5(2026-11-28): 모바일 앱 코드 포함(2026-11-26 결정. 앞판은 B-10대로 stats.mobile에만 셈). Expo·React Native 앱 코드와
 Flutter·Android·iOS(mobile_scan)의 API 연동·이벤트를 값에 넣는다: API = 웹 키 ∪ 모바일 키(레포별 목록 mobile_keys_by_repo),
 이벤트 = 웹 + 모바일(by_repo 포함), stats.mobile.repos·api_sites_by_repo(레포별 내 줄의 모바일 API 호출 곳 수). 모바일 데이터 송수신은
-재지 않아 모름(송수신 값 0·모바일 API 호출 1곳 이상이면 data_io 값 없음, unknown_mobile). 키가 0개인데 모바일 API 호출(주소를 못 푼 곳)이
-있으면 api_calls도 값 없음(unknown_mobile). Flutter·Android·iOS 파일은 // 줄 주석·/* */ 구역 주석을 뺀 사본(_native_code)에서 찾는다.
+재지 않아 모름(웹 송수신 값 0·모바일 앱 코드(stats.mobile.repos)가 있으면 data_io 값 없음, unknown_mobile). 키가 0개이고 모바일 앱 코드가
+있으면 api_calls도 값 없음(unknown_mobile. 최종 검토 고침: 모바일 API 호출 곳이 0곳이어도. 흔한 Android·Flutter 배치는 API 파일에 android·
+flutter import가 없어 그 파일을 모바일 코드로 읽지 못한다). Flutter·Android·iOS 파일은 // 줄 주석·/* */ 구역 주석을 뺀 사본(_native_code)에서 찾는다.
 
 usage: python3 -I cat_fe.py P01 [P02 ...]  → out/<pid>/vars-fe.json
 - extract(person): 규칙만(LLM·네트워크 없음). finalize(person, data, answers): S5 답 반영.
@@ -3268,9 +3269,11 @@ def extract(person):
     mobile_only = {k for k in mobile_keys if k not in keys_web}
     va_all = len(set(keys_web) | mobile_keys)       # (2판 고침 5) 값 = 웹 키 ∪ 모바일 키(아래 alternatives의 '모바일 포함'). 나머지 후보는 웹 키로 센 값
     n_mob_sites = sum(mobile_sites.values())
-    # (2판 고침 5) 웹 키·모바일 키가 0개인데 내 줄에 모바일 API 호출이 있으면(주소를 못 푼 곳: iOS URLSession·AF.request, Flutter, RN의 못 푼 주소)
-    # 0('안 씀')이 아니라 모름(값 없음, unknown_mobile). 키가 1개 이상이면 값 그대로
-    api_unknown = va_all == 0 and n_mob_sites > 0
+    # (2판 고침 5, 최종 검토 고침) 웹 키·모바일 키가 0개인데 모바일 앱 코드(내 줄이 있는 모바일 앱 코드 파일의 레포, stats.mobile.repos)가 있으면
+    # 0('안 씀')이 아니라 모름(값 없음, unknown_mobile). 모바일 API 호출 곳이 0곳이어도 같다: 주소를 못 푼 곳(iOS URLSession·AF.request,
+    # Flutter, RN의 못 푼 주소)과, android·flutter import가 없어 모바일 코드로 읽지 못한 API 파일(Retrofit 인터페이스·Flutter 서비스 클래스).
+    # 키가 1개 이상이면 값 그대로. 모바일 앱 코드가 없는 사람은 지금 그대로다(모바일 API 호출 곳은 모바일 앱 레포에만 있다)
+    api_unknown = va_all == 0 and bool(mobile_repos)
     api_value = None if api_unknown else va_all
     alt_api = {
         'C(주값: HTTP 호출 + 요청 함수·요청 모양 인자 호출 + BaaS SDK 동작; 프로젝트마다 한 번)': va,
@@ -3286,7 +3289,7 @@ def extract(person):
         state='unknown_mobile' if api_unknown else _state(va_all, unres_n, stats),
         by_repo=by_repo['api_calls'], instances=_cap_inst(api_inst),
         evidence=_api_evid(person, keys_web),
-        definition='「문서」 화면에서 부르는 서버 API 개수(같은 API는 한 번). 「제안」(C, B-34①, Claude 판단): 웹 화면 파일(9.7, Next.js app/api·pages/api·use server·server/ 등 서버 코드, MSW 목·스토리북·시험·생성물(머리에 GENERATED·DO NOT EDIT 등)·주석 처리된 코드 제외)의 HTTP 호출(fetch·axios·axios.create 인스턴스·$.ajax·XHR·useSWR·$fetch)과 요청 함수 호출을 키 = (프로젝트, 메서드, 경로 틀)로 한 번 센다. 모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정). 모바일 데이터 송수신은 재지 않아 모름. Expo·React Native 앱 코드는 웹과 같은 규칙(못 푼 주소는 S5로 보내지 않음), Flutter·Android·iOS는 가벼운 정규식(mobile_scan, // 줄 주석·/* */ 구역 주석은 뺌)으로 같은 꼴의 키를 내고, 값 = 웹 키 ∪ 모바일 키(같은 프로젝트에서 웹과 앱이 같은 API를 부르면 한 번, 모바일 키의 레포별 목록은 mobile_keys_by_repo). 웹 키·모바일 키가 0개인데 내 줄에 모바일 API 호출이 1곳 이상이면(주소를 못 푼 곳 포함: iOS URLSession·AF.request와 Flutter는 주소를 늘 못 풂, RN의 못 푼 주소) 0이 아니라 값 없음(unknown_mobile, 레포별 곳 수는 stats.mobile.api_sites_by_repo). 요청 함수 = fetch 등을 몸통에 가진 함수와 그 함수를 다시 감싼 함수(2단계까지, 주소가 파라미터·파라미터 객체의 필드에서 올 때) + 레포 안 함수를 요청 모양 인자({ endpoint|url|path: 주소, method: 메서드 })로 부르는 곳(앱 브리지 등). 주소는 부르는 곳의 인자(글자·템플릿 앞부분·주소 상수 객체 END_POINT.X — 같은 파일 → import한 파일 → 저장소에서 하나로만 풀릴 때)에서 푼다. 경로 틀: base URL·쿼리 제거, 변수 자리 {x}. BaaS SDK(Supabase·Firebase) 서버 동작은 키 = (프로젝트, SDK, 테이블·컬렉션, 동작)으로 센다. 정적 파일(.json 등) 요청·WebSocket·Realtime 채널은 뺀다. 호출 줄(또는 주소 줄)이 지금 남은 내 줄(blame)이어야 한다.',
+        definition='「문서」 화면에서 부르는 서버 API 개수(같은 API는 한 번). 「제안」(C, B-34①, Claude 판단): 웹 화면 파일(9.7, Next.js app/api·pages/api·use server·server/ 등 서버 코드, MSW 목·스토리북·시험·생성물(머리에 GENERATED·DO NOT EDIT 등)·주석 처리된 코드 제외)의 HTTP 호출(fetch·axios·axios.create 인스턴스·$.ajax·XHR·useSWR·$fetch)과 요청 함수 호출을 키 = (프로젝트, 메서드, 경로 틀)로 한 번 센다. 모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정). 모바일 데이터 송수신은 재지 않아 모름. Expo·React Native 앱 코드는 웹과 같은 규칙(못 푼 주소는 S5로 보내지 않음), Flutter·Android·iOS는 가벼운 정규식(mobile_scan, // 줄 주석·/* */ 구역 주석은 뺌)으로 같은 꼴의 키를 내고, 값 = 웹 키 ∪ 모바일 키(같은 프로젝트에서 웹과 앱이 같은 API를 부르면 한 번, 모바일 키의 레포별 목록은 mobile_keys_by_repo). 웹 키·모바일 키가 0개인데 모바일 앱 코드(내 줄이 있는 모바일 앱 코드 파일의 레포, stats.mobile.repos)가 있으면 0이 아니라 값 없음(unknown_mobile. 모바일 API 호출 곳이 0곳이어도: iOS URLSession·AF.request와 Flutter는 주소를 늘 못 풂, RN의 못 푼 주소, android·flutter import가 없는 Retrofit·Flutter 서비스 파일은 모바일 코드로 읽지 못함. 레포별 곳 수는 stats.mobile.api_sites_by_repo). 요청 함수 = fetch 등을 몸통에 가진 함수와 그 함수를 다시 감싼 함수(2단계까지, 주소가 파라미터·파라미터 객체의 필드에서 올 때) + 레포 안 함수를 요청 모양 인자({ endpoint|url|path: 주소, method: 메서드 })로 부르는 곳(앱 브리지 등). 주소는 부르는 곳의 인자(글자·템플릿 앞부분·주소 상수 객체 END_POINT.X — 같은 파일 → import한 파일 → 저장소에서 하나로만 풀릴 때)에서 푼다. 경로 틀: base URL·쿼리 제거, 변수 자리 {x}. BaaS SDK(Supabase·Firebase) 서버 동작은 키 = (프로젝트, SDK, 테이블·컬렉션, 동작)으로 센다. 정적 파일(.json 등) 요청·WebSocket·Realtime 채널은 뺀다. 호출 줄(또는 주소 줄)이 지금 남은 내 줄(blame)이어야 한다.',
         key_hashes=sorted(sha8('|'.join(map(str, k))) for k in keys_web),
         keys_by_repo=_repo_lists(keys_repo), external_keys_by_repo=_repo_lists(ext_repo), mobile_keys_by_repo=_repo_lists(mobile_repo),
         notes=f"못 푼 주소 {unres_n}곳(S5) · 외부 주소 키 {a_ext} · AI API 키 {sum(1 for v in keys_web.values() if v['ai'])}(A6와 겹침) · 정적 파일 요청 제외 {excl_static} · WebSocket·SSE 등 {excl_other_conn} · BaaS SDK 동작 키 {n_baas}(호출 {len(baas_sites)}곳) · 요청 함수 {dict(stats['wrappers'])} · 직접 HTTP 호출만 센 키 {n_direct} · GraphQL 흔적 {len(gql_sites)} · 통로 함수·메시지 처리기라 S5에서 뺀 곳 {sum(1 for x in api_inst if x['status'] == 'excluded' and ('통로 함수' in x['what'] or '메시지 처리기' in x['what']))} · 모바일 앱 키 {len(mobile_keys)}(앱만 {len(mobile_only)}) · 모바일 API 호출 {n_mob_sites}곳(주소 못 푼 곳 포함) · 모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정). 모바일 데이터 송수신은 재지 않아 모름",
@@ -3312,16 +3315,16 @@ def extract(person):
             le = r.get('le') or (False, False)
             dio_inst.append(dict(repo=r['repo'], path=ff0.path, line=c0['line'], what=f"key#{sha8('|'.join(map(str, r['key'])))} 규칙 0: 로딩 표시 {'있음' if le[0] else '없음'}·보이는 실패 처리 {'있음' if le[1] else '없음'}(같은 흐름·내 줄 기준)", status='excluded'))
     n_partial = sum(1 for r in dio_rows if r['partial'])
-    # (2판 고침 5) 모바일 송수신은 재지 않는다(부록 A 12번): 웹 키로 잰 값이 0인데 내 줄에 모바일 API 호출이 1곳 이상이면 0이 아니라
-    # 모름(값 없음). 값이 1 이상이면 그 값 그대로(모바일 몫은 재지 않은 채)
-    dio_unknown = dv == 0 and n_mob_sites > 0
+    # (2판 고침 5, 최종 검토 고침) 모바일 송수신은 재지 않는다(부록 A 12번): 웹 키로 잰 값이 0인데 모바일 앱 코드(stats.mobile.repos)가 있으면
+    # 0이 아니라 모름(값 없음). 값이 1 이상이면 그 값 그대로(모바일 몫은 재지 않은 채)
+    dio_unknown = dv == 0 and bool(mobile_repos)
     data['variables']['data_io'] = dict(
         name='데이터 송수신', role='count', value=None if dio_unknown else dv, unit='개(API 키)',
         state='unknown_mobile' if dio_unknown else _state(dv, n_partial, stats, base=va),
         by_repo=by_repo['data_io'], keys_by_repo=_repo_lists(dio_repo), instances=_cap_inst(dio_inst),
         evidence=[L.evidence(_repo_by_key(person, r['repo']), (r['best'][2].get('load_ff') or r['best'][0]).path, (r['best'][2].get('load_ff') or r['best'][0]).line(r['best'][2]['load'][0]), rule='frontend.data_io.flow' + RULE_V,
                              note='loading ' + '+'.join(r['best'][2]['how'][:3]) + f" / err {(r['best'][2].get('err_ff') or r['best'][0]).path}:{(r['best'][2].get('err_ff') or r['best'][0]).line(r['best'][2]['err'][0])}") for r in dio_rows if r['ok']][:MAX_EVID],
-        definition='「문서」 API 연동 중 로딩 중 표시와 실패 처리까지 한 곳 수. 「제안」(A, B-34②): API 키마다, 그 API를 부르는 곳(직접 호출, API 모듈 함수를 부르는 화면·훅 인자 1단계, (2026-11-26) 커스텀 훅 useX의 queryFn·mutationFn이면 그 훅을 부르는 화면(훅 2단계까지)에서 받은 isPending·isLoading·isError·error를 화면에 쓰는지 + 훅 옵션·훅 인자·mutate 호출의 onError·catch가 보이는 처리인지)의 같은 흐름(감싼 함수 최대 3단계, 컴포넌트 함수 전까지)에서 로딩 표시(로딩 상태를 바꾸고 화면에 씀·라이브러리 isLoading을 화면에 씀·DOM 스피너/글자/버튼 비활성)와 사용자에게 보이는 실패 처리(catch·.catch·if(!res.ok)·onError 안의 alert·toast·오류 상태(화면에 씀)·이동·DOM 글자; console만이면 X)를 찾는다. 근거 두 줄 모두 내 줄. 최대 = API 연동 수. 모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정). 모바일 데이터 송수신은 재지 않아 모름: 웹 화면의 API 키만 보고, 그 값이 0인데 내 줄에 모바일 API 호출이 1곳 이상(주소를 못 푼 곳 포함)이면 0이 아니라 값 없음(unknown_mobile). 1 이상이면 그 값 그대로.',
+        definition='「문서」 API 연동 중 로딩 중 표시와 실패 처리까지 한 곳 수. 「제안」(A, B-34②): API 키마다, 그 API를 부르는 곳(직접 호출, API 모듈 함수를 부르는 화면·훅 인자 1단계, (2026-11-26) 커스텀 훅 useX의 queryFn·mutationFn이면 그 훅을 부르는 화면(훅 2단계까지)에서 받은 isPending·isLoading·isError·error를 화면에 쓰는지 + 훅 옵션·훅 인자·mutate 호출의 onError·catch가 보이는 처리인지)의 같은 흐름(감싼 함수 최대 3단계, 컴포넌트 함수 전까지)에서 로딩 표시(로딩 상태를 바꾸고 화면에 씀·라이브러리 isLoading을 화면에 씀·DOM 스피너/글자/버튼 비활성)와 사용자에게 보이는 실패 처리(catch·.catch·if(!res.ok)·onError 안의 alert·toast·오류 상태(화면에 씀)·이동·DOM 글자; console만이면 X)를 찾는다. 근거 두 줄 모두 내 줄. 최대 = API 연동 수. 모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정). 모바일 데이터 송수신은 재지 않아 모름: 웹 화면의 API 키만 보고, 그 값이 0인데 모바일 앱 코드(stats.mobile.repos)가 있으면(모바일 API 호출 곳이 0곳이어도) 0이 아니라 값 없음(unknown_mobile). 1 이상이면 그 값 그대로.',
         notes=f"규칙이 못 이은 키(흔적 있음, S5) {n_partial} · 전역 실패 처리 근거: 인터셉터·에러 경계가 있는 레포의 키는 C 후보로만 셈 · 모바일 API 호출 {n_mob_sites}곳(키 {len(mobile_keys)}개)의 송수신은 재지 않음",
         alternatives=alt_dio)
     # --- 이벤트 처리
@@ -3488,7 +3491,7 @@ def extract(person):
         dict(item='내 줄 정의', choice='지금 남은 내 줄(분석 브랜치 끝 blame)', why='API·이벤트는 코드 구조(호출·정의)로 세므로 끝 판의 구문에서 찾고 그 줄 주인을 본다(부록 A7 \'내 코드 = 분석 브랜치 끝의 내 줄\'). 지운 코드(내 커밋이 바꾼 줄)는 구조를 다시 세울 수 없다(재지 않음, N/A).',
              alternatives={'지금 남은 내 줄': api_value, '내 커밋이 바꾼 줄': None}),
         dict(item='B-10 범위', choice='Next.js 서버 코드·서버 폴더·서버 프레임워크 import 파일은 뺌. 모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정). 모바일 데이터 송수신은 재지 않아 모름. 모바일 앱 코드의 API 연동·이벤트를 값에 넣고 몫은 stats.mobile에도 따로 셈((2026-11-26 고침 2) Expo·React Native 앱 코드: react-native·expo import가 있는 파일, 가장 가까운 패키지 폴더가 Expo/RN 앱(app.json expo·app.config Expo 설정·package.json expo/react-native 의존성)인 파일. Flutter·Android·iOS는 가벼운 정규식(주석은 뺌))',
-             why='사용자 결정(2026-11-26): 모바일 앱 코드에서 프론트 개발을 했으면 넣는다(2판 고침 5로 코드에 반영). 모바일 송수신(로딩 표시·실패 처리)은 모바일 규칙이 없어 0이 아니라 모름이다(부록 A 12번): 송수신 값이 0인데 내 줄에 모바일 API 호출이 1곳 이상이면 값 없음. API 연동도 웹·모바일 키가 0개인데 모바일 API 호출(주소를 못 푼 곳)이 있으면 0이 아니라 값 없음(확인된 것만 세고 모름 n개). 같은 프로젝트에서 웹과 앱이 같은 API를 부르면 한 번만 센다(웹 키 ∪ 모바일 키).',
+             why='사용자 결정(2026-11-26): 모바일 앱 코드에서 프론트 개발을 했으면 넣는다(2판 고침 5로 코드에 반영). 모바일 송수신(로딩 표시·실패 처리)은 모바일 규칙이 없어 0이 아니라 모름이다(부록 A 12번): 웹 송수신 값이 0인데 모바일 앱 코드(stats.mobile.repos)가 있으면 값 없음. API 연동도 웹·모바일 키가 0개인데 모바일 앱 코드가 있으면(모바일 API 호출 곳이 0곳이어도. 최종 검토 고침) 0이 아니라 값 없음(확인된 것만 세고 모름 n개). 같은 프로젝트에서 웹과 앱이 같은 API를 부르면 한 번만 센다(웹 키 ∪ 모바일 키).',
              alternatives={'웹만(API·이벤트)': [va, ve], '모바일 포함(API·이벤트)': [alt_api['모바일 포함(C + Expo·RN·Flutter·Android·iOS 앱만 부르는 키)'], alt_ev['모바일 포함(A + RN·Flutter·Android·iOS)']],
                            '모바일 파일 수(스택별)': dict(stats['mobile'])}),
     ]

@@ -14,8 +14,9 @@ usage: python3 -I -B subset.py P01 <요청.json> <결과.json>
 - E: DAG Σby_repo, 기간 duration_days(∪dates_by_repo).
 - D: 깊이 max(by_repo, 없으면 0)(값이 곧 단계), 테이블 Σby_repo, 기간 duration_days(∪dates_by_repo).
 - F: API |∪keys_by_repo ∪ ∪mobile_keys_by_repo|, 송수신 Σ len(data_io.keys_by_repo[r])(1판 값은 (레포, 키)마다 ok 한 줄이라
-  사본이 같은 ok 키를 되풀이하면 두 번 센다), 이벤트 Σby_repo. B4의 모바일 모름 규칙을 S마다 쓴다: S 안 모바일 API 호출 곳
-  (Σ stats.mobile.api_sites_by_repo)이 1 이상이고 API(또는 송수신) 값이 0이면 그 값은 None(모름).
+  사본이 같은 ok 키를 되풀이하면 두 번 센다), 이벤트 Σby_repo. B4의 모바일 모름 규칙을 S마다 쓴다: S 안에 모바일 앱 레포
+  (stats.mobile.repos ∩ S, 내 줄이 있는 모바일 앱 코드 파일의 레포)가 있고 API(또는 송수신) 값이 0이면 그 값은 None(모름).
+  모바일 API 호출 곳이 0곳이어도 같다(최종 검토 고침: cat_fe와 같은 규칙. 모바일 API 호출 곳은 모바일 앱 레포에만 있다).
 - A: 연동 |∪pairs_by_repo|. 기법은 llm = |∪techs_by_repo ∩ TECH_LLM|, ml = |∪techs_by_repo ∩ TECH_ML|이고 값은 llm + ml,
   단계는 둘을 따로 단계로 바꾼 높은 쪽(calc.techniques와 같음). 기능 |∪features_by_repo|.
 - 날짜(dates_by_repo)는 한국 시간 날짜 글자('YYYY-MM-DD')라 date.fromisoformat으로 바꾼다(kst_date는 시각 글자용이다. 시간대 없는
@@ -211,18 +212,18 @@ def _database(d, S):
 
 def _frontend(d, S):
     api, dio, ev = _rec(d, 'fe', 'api_calls'), _rec(d, 'fe', 'data_io'), _rec(d, 'fe', 'events')
-    sites = (((d.get('fe') or {}).get('stats') or {}).get('mobile') or {}).get('api_sites_by_repo') or {}
-    mobile = sum(x for x in (calc.num(sites.get(k)) for k in S) if x is not None)
+    app_repos = (((d.get('fe') or {}).get('stats') or {}).get('mobile') or {}).get('repos') or []
+    mobile = bool(set(app_repos) & S)           # S 안에 모바일 앱 레포가 있음(cat_fe의 mobile_repos)
     v_api = None
     if api is not None:
         v_api = len(_union(api, 'keys_by_repo', S) | _union(api, 'mobile_keys_by_repo', S))
-        if v_api == 0 and mobile >= 1:          # B4: 키 0개인데 모바일 API 호출이 있으면 0이 아니라 모름
+        if v_api == 0 and mobile:               # B4: 키 0개인데 모바일 앱 코드가 있으면 0이 아니라 모름
             v_api = None
     v_dio = None
     if dio is not None:
         by = _by(dio, 'keys_by_repo')
         v_dio = sum(len(by.get(k) or []) for k in S)
-        if v_dio == 0 and mobile >= 1:          # B4: 모바일 송수신은 재지 않음
+        if v_dio == 0 and mobile:               # B4: 모바일 송수신은 재지 않음
             v_dio = None
     return calc.category('F', [staged(d, 'fe', 'api_calls', v_api, S, calc.FIXED['api_calls']),
                                staged(d, 'fe', 'data_io', v_dio, S, calc.FIXED['data_io']),
