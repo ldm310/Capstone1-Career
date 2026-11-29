@@ -23,7 +23,7 @@ import re
 import sys
 import unicodedata
 
-DICT_VERSION = '2026-11-28.1'
+DICT_VERSION = '2026-11-29.1'
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.realpath(os.path.join(HERE, '..', '..'))
@@ -529,8 +529,11 @@ DETECT_EXTRA = {
     'App Runner': {'files': ['apprunner.yaml', 'apprunner.yml', '**/apprunner.yaml', '**/apprunner.yml'],
                    'configs': ['aws apprunner']},
     'DigitalOcean': {'files': ['.do/*.yaml', '.do/*.yml', '**/.do/*.yaml', '**/.do/*.yml'], 'configs': ['doctl apps']},
+    # S3의 configs는 Python SDK(boto3)로 S3 클라이언트를 만드는 글이다(SDK 근거라 B 쪽. 최종 검토 고침: Django·FastAPI 업로드가
+    # boto3.client('s3')만 써서 S3 줄이 거짓 0이었다). boto3 import는 AWS 서비스 전부의 SDK라 S3 근거로 쓰지 않는다.
     'S3': {'deps': ['npm:@aws-sdk/client-s3', 'maven:software.amazon.awssdk:s3'],
-           'imports': ['java:software.amazon.awssdk.services.s3', 'java:com.amazonaws.services.s3', 'js:@aws-sdk/client-s3']},
+           'imports': ['java:software.amazon.awssdk.services.s3', 'java:com.amazonaws.services.s3', 'js:@aws-sdk/client-s3'],
+           'configs': ["client('s3'", 'client("s3"', "resource('s3'", 'resource("s3"']},
     'Apache Airflow': {'imports': ['py:airflow']},
     'dbt': {'files': ['dbt_project.yml', '**/dbt_project.yml']},
     'Spark': {'imports': ['py:pyspark', 'java:org.apache.spark']},

@@ -238,7 +238,12 @@ def file_sha256(path):
 # 알린 해시를 아래에 한 줄로 더한다. 이미 적힌 줄은 고치지 않는다(판 하나에 내용 하나. 판을 올리지 않고 해시만 바꾸면 안 된다).
 DICT_PINS = {
     '2026-11-28.1': '8099f71969ac34edec1184b95928176feeb4146c950b0dd3ba5f53096cce2bea',
+    '2026-11-29.1': 'a4cdf2a7211c440bad47f888afa1b95bf1ba198f762bc3b9943c1ed26322225a',   # S3 boto3 configs
 }
+
+
+# S3를 Python SDK(boto3.client('s3')·boto3.resource('s3'))로 쓴 줄(최종 검토 고침: Django·FastAPI 업로드의 거짓 0). (casefold, 글) 차례
+S3_SDK_CONFIGS = ['client("s3"', "client('s3'", 'resource("s3"', "resource('s3'"]
 
 
 def tables_sha256(data):
@@ -497,9 +502,13 @@ class DefsBuildTest(unittest.TestCase):
             self.assertIn('O', self.d.techs[n]['categories'], n)
             self.assertTrue(self.d.techs[n]['detectable'], n)
 
-    def test_o_detect_does_not_leak_into_other_categories(self):   # S3·Firebase의 detect에는 배포 파일·명령이 없다
+    def test_o_detect_does_not_leak_into_other_categories(self):   # S3·Firebase의 detect에는 배포 파일·명령이 없다(S3의 configs는 SDK 부르는 글뿐)
         for n in ('S3', 'Firebase'):
-            self.assertEqual((self.d.techs[n]['detect']['files'], self.d.techs[n]['detect']['configs']), ([], []), n)
+            self.assertEqual(self.d.techs[n]['detect']['files'], [], n)
+        self.assertEqual(self.d.techs['Firebase']['detect']['configs'], [])
+        self.assertEqual(self.d.techs['S3']['detect']['configs'], S3_SDK_CONFIGS)
+        for sub in self.d.techs['S3']['detect']['configs']:
+            self.assertNotIn('aws s3', sub)                                                 # 배포 명령(aws s3 sync|cp)은 B5가 O로 낸다
         self.assertTrue({'npm:firebase', 'pub:firebase_core'} <= set(self.d.techs['Firebase']['detect']['deps']))
         self.assertIn('java:com.google.firebase', self.d.techs['Firebase']['detect']['imports'])
         self.assertNotIn('O', self.d.techs['Firebase']['categories'])                     # R30: 'Firebase' 줄에는 O 축이 없다

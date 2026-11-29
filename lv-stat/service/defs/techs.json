@@ -1,5 +1,5 @@
 {
- "dictVersion": "2026-11-28.1",
+ "dictVersion": "2026-11-29.1",
  "source": {
   "seedSha256": "3378bf6097e5e6798176021efbd30fb0197312997375d7ae8c0990d492684698",
   "lvDictSha256": "d4af1736ea9a78056dc84a1dfd03190e0ef55b21a7e9cf10a11eb5e60c15f1a0"
@@ -4479,7 +4479,12 @@
      "js:@aws-sdk/client-s3"
     ],
     "files": [],
-    "configs": []
+    "configs": [
+     "client(\"s3\"",
+     "client('s3'",
+     "resource(\"s3\"",
+     "resource('s3'"
+    ]
    },
    "detectable": true,
    "qsh": false,

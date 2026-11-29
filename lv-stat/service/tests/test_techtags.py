@@ -149,6 +149,13 @@ class TechTagsPureTest(unittest.TestCase):
         self.assertEqual(sorted(det), sorted("LOBEDFA"))
         self.assertTrue(all(v == _sorted(set(v)) for v in det.values()))
 
+    def test_real_defs_tag_python_s3_sdk(self):             # 최종 검토 고침: 진짜 정의에서 boto3.client('s3')·resource("s3")로 쓴 S3(Django·FastAPI 업로드)는 config 꼬리표
+        det = T.index_detect(defs.load())
+        PY = "import boto3\ns3 = boto3.client('s3')\nbucket = boto3.resource(\"s3\").Bucket('b')\nsqs = boto3.client('sqs')\n"
+        self.assertEqual(T.code_tags("app/storage.py", PY, {1, 2, 3, 4}, det), [("S3", 2, "config"), ("S3", 3, "config")])
+        self.assertEqual(T.code_tags("app/storage.py", PY, {1, 4}, det), [])     # boto3만 불러온 줄·SQS 줄은 S3가 아니다(남의 줄은 보지 않음)
+        self.assertEqual(T.code_tags("app/storage.py", "S3 = BOTO3.CLIENT('S3')\n", {1}, det), [("S3", 1, "config")])   # 대소문자를 가리지 않음
+
     def test_real_defs_resolve_native_names(self):          # 진짜 defs.load()(A3·A4): R17·R30·R38
         R = defs.load()
         self.assertEqual([n for n in T.REQUIRED_NATIVE if T.canon(R, n) is None], [])
