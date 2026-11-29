@@ -464,8 +464,8 @@ class MainTest(Base):
         self.sleeps = []
         self.mapping_calls = []
 
-        def fake(request, work_root, deadline, progress):
-            calls.append(dict(id=request["id"], deadline=deadline, s2home=os.environ.get("LV_S2_HOME")))
+        def fake(request, work_root, deadline, progress, **kw):   # process는 진짜 analyze에 phase2=True를 넘긴다
+            calls.append(dict(id=request["id"], deadline=deadline, s2home=os.environ.get("LV_S2_HOME"), **kw))
             return fake_profile(request)
 
         def sleep(seconds):
@@ -824,6 +824,293 @@ class MappingTest(Base):
                 with self.assertRaises(SystemExit) as cm:
                     worker.main(["--data-dir", self.root, *argv])
                 self.assertEqual(cm.exception.code, 2)
+
+
+class HotLoop(BaseException):
+    """2단계가 끝없이 돌면 가짜가 던진다(작업자의 except Exception에 잡히지 않게 BaseException)."""
+
+
+class Phase2ScheduleTest(Base):
+    """작업자 차례(B12): 대기 요청의 1단계가 늘 먼저 돌고, 대기 요청이 없을 때 기다리는 2단계 중 가장 이른 것 한 조각을 돌린다.
+    가짜는 넷이다. A.analyze는 work/<id>/phase2.json을 쓰고 v2 모양 프로필(phase2 running)을 돌려준다. phase2.run·phase2.cut은
+    차례를 self.order에 적고, 끝나면(paused 말고) 진짜처럼 작업 폴더를 지운다. worker.start_mapping은 lambda root: None이다(진짜
+    매핑 자식도 127.0.0.1:18081 요청도 없음, R9). time.sleep은 stop_after_sleeps번째에 StopLoop. phase2.pending은 진짜다."""
+    main = MainTest.main
+
+    def setUp(self):
+        super().setUp()
+        self.label, self.by_label = {}, {}   # 요청 id → 이름표, 이름표 → 요청
+        self.order, self.results, self.sleeps = [], [], []
+        self.on_run = None
+        self.queued = 0
+
+    def jobs(self, *labels):
+        """이름표마다 요청을 넣는다(createdAt은 넣은 차례로 1분씩 늦음, subjectId는 이름표마다 다름). -> {이름표: 요청}"""
+        out = {}
+        for label in labels:
+            job = new_job(created="2026-11-29T00:%02d:00Z" % len(self.label), subjectId="user-" + label.lower())
+            self.label[job["id"]], self.by_label[label] = label, job
+            self.put(job)
+            out[label] = job
+        return out
+
+    def step(self, entry):
+        self.order.append(entry)
+        if len(self.order) > 30:
+            raise HotLoop
+
+    def profile_path(self, label):
+        return os.path.join(self.dirs.profiles, worker.profile_key("staging", self.by_label[label]["subjectId"]) + ".json")
+
+    def check(self, home, profile_path, write_json):
+        label = self.label[os.path.basename(home)]
+        self.assertEqual(os.path.dirname(home), self.dirs.work)
+        self.assertEqual(profile_path, self.profile_path(label))
+        self.assertIs(write_json, worker.write_json)
+        return label
+
+    def fake_analyze(self, request, work_root, deadline, progress, **kw):
+        self.assertEqual(kw, {"phase2": True})
+        label = self.label[request["id"]]
+        self.step("1:" + label)
+        home = os.path.join(work_root, request["id"])
+        os.makedirs(home)
+        self.queued += 1                       # queuedAt은 1단계가 끝난 차례(진짜는 초 단위라 같을 수 있다)
+        worker.write_json(os.path.join(home, "phase2.json"), {
+            "schema": "lv-stat-phase2/1", "jobId": request["id"], "namespace": request["namespace"],
+            "subjectId": request["subjectId"], "queuedAt": "2026-11-29T01:00:%02dZ" % self.queued, "usedS": 0,
+            "step": "start", "queue": [], "next": 0})
+        return dict(fake_profile(request), schema="lv-stat-profile/2", phase2="running")
+
+    def fake_run(self, home, profile_path, lines_dir, should_yield, write_json):
+        label = self.check(home, profile_path, write_json)
+        self.assertEqual(lines_dir, os.path.join(self.root, "lines"))
+        self.step("2:" + label)
+        if self.on_run:
+            self.on_run(label)
+        if should_yield():
+            self.results.append("paused")
+            return "paused"
+        shutil.rmtree(home)
+        self.results.append("done")
+        return "done"
+
+    def fake_cut(self, home, profile_path, write_json):
+        self.step("cut:" + self.check(home, profile_path, write_json))
+        shutil.rmtree(home)
+        return "cut"
+
+    def run_main(self, *args, stop_after_sleeps=None, run=None, cut=None):
+        """worker.main을 네 가짜로 돌린다. -> (종료 코드(StopLoop로 멈추면 None), 로그 줄)"""
+        self.order, self.results, self.sleeps = [], [], []
+
+        def sleep(seconds):
+            self.sleeps.append(seconds)
+            if stop_after_sleeps is not None and len(self.sleeps) >= stop_after_sleeps:
+                raise StopLoop
+
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(worker, "_setup_logging"), \
+                mock.patch.object(worker.A, "analyze", self.fake_analyze), \
+                mock.patch.object(worker.phase2, "run", run or self.fake_run), \
+                mock.patch.object(worker.phase2, "cut", cut or self.fake_cut), \
+                mock.patch.object(worker, "start_mapping", lambda root: None), \
+                mock.patch.object(worker.time, "sleep", sleep), self.assertLogs("worker", "INFO") as logs:
+            for k in SECRET_ENV + ("LV_MAP_POSTINGS",):
+                os.environ.pop(k, None)
+            try:
+                rc = worker.main(["--data-dir", self.root, *args])
+            except StopLoop:
+                rc = None
+            except HotLoop:
+                self.fail("2단계가 끝없이 돎: %r" % self.order[:12])
+            out = list(logs.output)
+        return rc, out
+
+    def test_recover_marks_running_phase2_skipped(self):
+        base = dict(fake_profile(new_job()), schema="lv-stat-profile/2")
+        paths = {s: os.path.join(self.dirs.profiles, worker.profile_key("staging", s) + ".json")
+                 for s in ("user-1", "user-2", "user-3")}
+        for s, data in (("user-1", dict(base, phase2="running")), ("user-2", dict(base, phase2="done")),
+                        ("user-3", fake_profile(new_job()))):          # user-3은 1판(phase2 없음)
+            with open(paths[s], "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False)
+        done, v1 = self.read(paths["user-2"]), self.read(paths["user-3"])
+        os.makedirs(os.path.join(self.dirs.work, str(uuid.uuid4())))   # 기다리던 2단계의 작업 폴더
+        worker.recover(self.dirs)
+        self.assertEqual(self.read(paths["user-1"]), dict(base, phase2="skipped"))   # work를 비우므로 이어 돌 수 없다
+        self.assertEqual(self.read(paths["user-2"]), done)
+        self.assertEqual(self.read(paths["user-3"]), v1)
+        self.assertEqual(os.listdir(self.dirs.work), [])
+
+    def test_queued_phase1_runs_before_pending_phase2(self):
+        jobs = self.jobs("A", "B")
+        rc, _ = self.run_main(stop_after_sleeps=1)
+        self.assertIsNone(rc)
+        self.assertEqual(self.order, ["1:A", "1:B", "2:A", "2:B"])
+        self.assertEqual(self.results, ["done", "done"])
+        self.assertEqual([self.job_file(j["id"] + ".json")["status"] for j in jobs.values()], ["done", "done"])
+        self.assertEqual(os.listdir(self.dirs.work), [])
+
+    def test_phase2_yields_when_a_job_is_queued(self):
+        self.jobs("A")
+
+        def on_run(label):
+            if "C" not in self.by_label:
+                self.jobs("C")                 # 2단계가 도는 사이 새 요청이 들어옴
+
+        self.on_run = on_run
+        rc, _ = self.run_main(stop_after_sleeps=1)
+        self.assertIsNone(rc)
+        self.assertEqual(self.order, ["1:A", "2:A", "1:C", "2:A", "2:C"])
+        self.assertEqual(self.results, ["paused", "done", "done"])
+        self.assertEqual(self.job_file(self.by_label["C"]["id"] + ".json")["status"], "done")
+
+    def test_pending_overflow_cuts_oldest(self):
+        self.assertEqual(worker.PENDING_MAX, 2)
+        self.jobs("A", "B", "C")
+        rc, logs = self.run_main(stop_after_sleeps=1)
+        self.assertIsNone(rc)
+        self.assertEqual(self.order, ["1:A", "1:B", "cut:A", "1:C", "2:B", "2:C"])   # 기다리는 2개 + 새 요청 → 가장 이른 것 한 번
+        self.assertEqual(os.listdir(self.dirs.work), [])
+        self.assertEqual(self.read(self.profile_path("A"))["phase2"], "running")   # 자른 프로필을 쓰는 것은 phase2.cut의 몫(가짜는 안 씀)
+
+    def test_once_runs_phase2_to_end(self):
+        self.jobs("A")
+        seen = []
+
+        def on_run(label):
+            if "B" not in self.by_label:
+                self.jobs("B")                 # 대기 요청이 생겨도 --once의 2단계는 멈추지 않는다
+
+        self.on_run = on_run
+        real_run = self.fake_run
+
+        def run(home, profile_path, lines_dir, should_yield, write_json):
+            def spy():
+                seen.append(should_yield())
+                return seen[-1]
+            return real_run(home, profile_path, lines_dir, spy, write_json)
+
+        rc, _ = self.run_main("--once", run=run)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.order, ["1:A", "2:A"])
+        self.assertEqual((self.results, seen, self.sleeps), (["done"], [False], []))
+        self.assertEqual(self.job_file(self.by_label["B"]["id"] + ".json")["status"], "queued")   # --once는 하나만
+        self.assertEqual(os.listdir(self.dirs.work), [])
+
+    def test_fake_analyze_without_state_has_no_phase2(self):
+        """MainTest의 가짜 analyze는 phase2.json을 쓰지 않는다 → 2단계를 부르지 않는다(반복·--once 모두)."""
+        for args, stop in (((), 2), (("--once",), None)):
+            with self.subTest(args=args):
+                name = self.put(new_job())
+                with mock.patch.object(worker.phase2, "run") as run, mock.patch.object(worker.phase2, "cut") as cut:
+                    rc, calls, _ = self.main(*args, stop_after_sleeps=stop)
+                self.assertEqual((run.call_count, cut.call_count), (0, 0))
+                self.assertEqual(self.job_file(name)["status"], "done")
+                self.assertEqual([c["phase2"] for c in calls], [True])
+
+    def test_contract_documents_worker_order(self):
+        with open(os.path.join(SERVICE, "CONTRACT.md"), encoding="utf-8") as f:
+            text = f.read()
+        section = text.split("\n## 작업자 실행\n", 1)[1].split("\n## ", 1)[0]
+        for word in ("1단계", "2단계", "--once", "skipped"):
+            self.assertTrue(word in section, word)            # 실패할 때 절 전체를 찍지 않게
+        self.assertTrue("PENDING_MAX" in section or "2개" in section)
+
+    # --- 시험이 정하지 않은 판단: 조각의 예외, 건너뛰는 요청(둘 다 끝없이 도는 고리를 막는다)
+    def test_phase2_slice_error_cuts_and_logs_type_only(self):
+        def boom(home, profile_path, lines_dir, should_yield, write_json):
+            self.step("2:" + self.check(home, profile_path, write_json))
+            raise ValueError(LINE)
+
+        self.jobs("A")
+        rc, logs = self.run_main(stop_after_sleeps=1, run=boom)
+        self.assertIsNone(rc)
+        self.assertEqual(self.order, ["1:A", "2:A", "cut:A"])
+        errors = [line for line in logs if line.startswith("ERROR:")]
+        self.assertEqual(len(errors), 1, logs)
+        self.assertIn("ValueError", errors[0])
+        self.assertNotIn(LINE, "\n".join(logs))
+
+        def cut_fails(home, profile_path, write_json):   # 자르기도 실패 → 작업 폴더를 지우고 프로필을 skipped로 닫음
+            self.step("cut:" + self.check(home, profile_path, write_json))
+            raise OSError(28, LINE, os.path.join(home, LINE))
+
+        self.jobs("B")
+        rc, logs = self.run_main(stop_after_sleeps=1, run=boom, cut=cut_fails)
+        self.assertIsNone(rc)
+        self.assertEqual(self.order, ["1:B", "2:B", "cut:B"])         # 같은 2단계를 다시 집지 않는다
+        self.assertEqual(os.listdir(self.dirs.work), [])
+        errors = [line for line in logs if line.startswith("ERROR:")]
+        self.assertEqual(len(errors), 2, logs)
+        self.assertIn("ValueError", errors[0])
+        self.assertIn("OSError", errors[1])
+        self.assertNotIn(LINE, "\n".join(logs))
+        self.assertEqual(self.read(self.profile_path("B"))["phase2"], "skipped")   # 웹이 running을 끝없이 기다리지 않게
+
+    def test_failed_cut_closes_only_its_own_running_profile(self):
+        """자르기가 실패해 작업 폴더만 지울 때: 그 job의 running 프로필만 skipped로 닫는다. 같은 사람의 새 분석(jobId가 다름)·
+        이미 끝난 프로필·없는 프로필은 건드리지 않는다. 닫는 쓰기도 실패하면 종류만 로그에 남긴다(다음 시작의 recover가 닫는다)."""
+        job = new_job()
+        state = {"jobId": job["id"], "namespace": "staging", "subjectId": "user-1"}
+        path = os.path.join(self.dirs.profiles, KEY_USER_1 + ".json")
+        mine = dict(fake_profile(job), schema="lv-stat-profile/2", phase2="running")
+        cases = (("내 running", mine, "skipped"), ("새 분석", dict(mine, jobId=str(uuid.uuid4())), "running"),
+                 ("끝남", dict(mine, phase2="done"), "done"), ("없음", None, None))
+        for label, profile, want in cases:
+            with self.subTest(label), \
+                    mock.patch.object(worker.phase2, "cut", side_effect=OSError(28, LINE, "/" + LINE)), \
+                    self.assertLogs("worker", "ERROR") as logs:
+                home = os.path.join(self.dirs.work, job["id"])
+                os.makedirs(home)
+                if profile is None:
+                    if os.path.exists(path):
+                        os.remove(path)
+                else:
+                    worker.write_json(path, profile)
+                self.assertIsNone(worker._cut(self.dirs, home, state))
+                self.assertFalse(os.path.exists(home))
+                if want is None:
+                    self.assertFalse(os.path.exists(path))           # 없는 프로필을 만들지 않음
+                else:
+                    self.assertEqual(self.read(path), dict(profile, phase2=want))
+                self.assertNotIn(LINE, "\n".join(logs.output))
+        worker.write_json(path, mine)
+        os.makedirs(home)
+        real = worker.write_json
+
+        def flaky(p, data):
+            if os.path.abspath(p) == path:
+                raise PermissionError(13, LINE, p)
+            return real(p, data)
+
+        with mock.patch.object(worker.phase2, "cut", side_effect=OSError(28, LINE)), \
+                mock.patch.object(worker, "write_json", flaky), self.assertLogs("worker", "ERROR") as logs:
+            self.assertIsNone(worker._cut(self.dirs, home, state))
+        self.assertEqual(self.read(path)["phase2"], "running")
+        errors = [line for line in logs.output if line.startswith("ERROR:")]
+        self.assertEqual(len(errors), 2, logs.output)
+        self.assertIn("PermissionError", errors[1])
+        self.assertNotIn(LINE, "\n".join(logs.output))
+        self.assertNotIn(path, "\n".join(logs.output))
+
+    def test_stuck_job_does_not_make_phase2_yield(self):
+        """처리하지 못해 건너뛰는 요청(queued로 남음)은 2단계를 멈추게 하지 않는다(멈추면 2단계가 끝없이 paused)."""
+        jobs = self.jobs("S", "A")
+        stuck = os.path.join(self.dirs.jobs, jobs["S"]["id"] + ".json")
+        real = worker.write_json
+
+        def flaky(path, data):
+            if os.path.abspath(path) == stuck:
+                raise PermissionError(13, "Permission denied", path)
+            return real(path, data)
+
+        with mock.patch.object(worker, "write_json", flaky):
+            rc, _ = self.run_main(stop_after_sleeps=2)
+        self.assertIsNone(rc)
+        self.assertEqual(self.order, ["1:A", "2:A"])
+        self.assertEqual(self.results, ["done"])
+        self.assertEqual(self.job_file(jobs["S"]["id"] + ".json")["status"], "queued")
 
 
 class StopTest(Base):
