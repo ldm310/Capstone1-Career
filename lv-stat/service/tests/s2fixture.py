@@ -6,6 +6,7 @@
 - 레포는 이 도구가 git으로 만든 합성 레포뿐이다. 내 커밋은 noreply 이메일(OWN, 로그인 tester)이고, 색인은 그 이메일로만 내 커밋을
   찾는다. 받은 레포의 코드는 실행하지 않는다(s2 규칙은 git으로 읽기만 한다).
 - 시험 클래스 밖의 도구라 실패는 AssertionError로 낸다(assert 문은 -O에서 빠지므로 쓰지 않는다).
+- MINI_DEFS는 A1 defs 꼴의 합성 정의(판 MINI_VERSION, 갈래 12줄은 test_defs.BRANCH_WORDS)이고, write_mini_defs가 파일로 쓴다.
 """
 import json
 import os
@@ -13,6 +14,7 @@ import subprocess
 import sys
 
 from test_calc import PROBE_CALC  # noqa: F401  test_calc와 같은 글(argv[1] = 코드 폴더, argv[2] = pid)
+from test_defs import BRANCH_WORDS
 from test_s2_port import CODE, OTHER_EMAIL, OWN_EMAIL, base_env, code_tree, git_run
 
 OWN = OWN_EMAIL        # 내 커밋 작성자 이메일(로그인 tester의 noreply)
@@ -122,6 +124,68 @@ def out_json(home, name, pid=PID):
     """<home>/out/<pid>/<name>(추출기·마무리 결과 파일) -> dict"""
     with open(os.path.join(home, "out", pid, name), encoding="utf-8") as f:
         return json.load(f)
+
+
+# ---- 합성 정의 파일(A1 defs 꼴, R4). 진짜 defs/techs.json이 아니다. 판은 합성 판이다.
+MINI_VERSION = "2000-01-01.1"
+
+
+def _mini_tech(name, kind, categories, deps=(), imports=(), files=(), configs=(), aliases=(), detectable=True, case=()):
+    return {"name": name, "aliases": list(aliases), "kind": kind, "categories": list(categories),
+            "detect": {"deps": list(deps), "imports": list(imports), "files": list(files), "configs": list(configs)},
+            "detectable": detectable, "qsh": False, "noScan": [], "caseSensitive": list(case)}
+
+
+_MINI_LANGS = ("Java", "JavaScript", "Kotlin", "Python", "Swift", "TypeScript")
+_MINI_TECHS = [
+    _mini_tech("React", "frontend_framework", ["F"], deps=["npm:react"], imports=["js:react"]),
+    _mini_tech("Next.js", "frontend_framework", ["F"], deps=["npm:next"], imports=["js:next"]),
+    _mini_tech("React Native", "mobile_framework", ["F"], deps=["npm:react-native", "npm:react-native-*"],
+               imports=["js:react-native", "js:react-native-*"]),
+    _mini_tech("Express", "backend_framework", ["B"], deps=["npm:express"], imports=["js:express"]),
+    _mini_tech("FastAPI", "backend_framework", ["B"], deps=["pypi:fastapi"], imports=["py:fastapi"]),
+    _mini_tech("Spring Boot", "backend_framework", ["B"], deps=["maven:org.springframework.boot:*"],
+               imports=["java:org.springframework.boot"]),
+    _mini_tech("MongoDB", "nosql", ["D"], aliases=["mongo"], deps=["npm:mongoose", "pypi:pymongo"],
+               configs=["mongodb://", "mongodb+srv://"]),
+    _mini_tech("MySQL", "rdbms", ["D"], configs=["jdbc:mysql:"]),
+    _mini_tech("PostgreSQL", "rdbms", ["D"], deps=["npm:pg"]),
+    _mini_tech("Aurora", "rdbms", ["D"], detectable=False),
+    _mini_tech("Supabase", "baas", ["D", "F"], deps=["npm:@supabase/"], imports=["js:@supabase/"]),
+    _mini_tech("AWS", "cloud", ["O"], configs=["aws-actions/"]),
+    _mini_tech("S3", "cloud", ["O", "B"], deps=["npm:@aws-sdk/client-s3"], imports=["js:@aws-sdk/client-s3", "py:boto3"]),
+    _mini_tech("Vercel", "serverless", ["O"], files=["vercel.json"]),
+    _mini_tech("Docker", "container", ["O"], files=["Dockerfile", "**/Dockerfile"]),
+    _mini_tech("GitHub Actions", "ci", ["O"], files=[".github/workflows/*.yml", ".github/workflows/*.yaml"]),
+    _mini_tech("OpenAI", "llm_api", ["A"], aliases=["OpenAI API"], deps=["pypi:openai", "npm:openai"],
+               imports=["py:openai", "js:openai"]),
+    _mini_tech("Cursor", "ai_tool", ["A"], detectable=False, case=["Cursor"]),
+    _mini_tech("Figma", "other", [], detectable=False),
+] + [_mini_tech(n, "language", ["L"]) for n in _MINI_LANGS]
+# (종류, categories, 말). members는 그 종류를 가진 기술 이름의 (casefold, 글) 차례다(defs 검사 7).
+_MINI_KINDS = [("language", ["L"], []), ("frontend_framework", ["F"], ["프론트엔드 프레임워크"]), ("mobile_framework", ["F"], []),
+               ("backend_framework", ["B"], ["백엔드 프레임워크"]), ("nosql", ["D"], []), ("rdbms", ["D"], ["RDBMS"]),
+               ("baas", ["D", "F"], []), ("cloud", ["O"], ["클라우드"]), ("serverless", ["O"], []), ("container", ["O"], []),
+               ("ci", ["O"], []), ("llm_api", ["A"], []), ("ai_tool", ["A"], ["AI 코딩 도구"]), ("other", [], [])]
+MINI_DEFS = {
+    "dictVersion": MINI_VERSION,
+    "source": {},
+    "techs": _MINI_TECHS,
+    "kinds": [{"name": k, "words": list(words), "categories": list(cats),
+               "members": sorted((t["name"] for t in _MINI_TECHS if t["kind"] == k), key=lambda s: (s.casefold(), s))}
+              for k, cats, words in _MINI_KINDS],
+    "branches": [{"name": n, "category": c, "words": [w], "evidence": "합성"} for n, c, w in BRANCH_WORDS],
+    "capabilities": [],
+    "exclusions": {"qsh_words": [], "none_words": [], "conflict_words": []},
+}
+
+
+def write_mini_defs(folder):
+    """MINI_DEFS를 <folder>/mini-techs.json에 쓴다. -> 그 경로"""
+    path = os.path.join(folder, "mini-techs.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(MINI_DEFS, f, ensure_ascii=False, indent=1)
+    return path
 
 
 # ---- 합성 레포의 커밋 목록(build_person의 커밋 목록 자리에 넣는다)
