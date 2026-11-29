@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ListPagination } from "@/components/shared/list-pagination";
-import { ReviewReason } from "./review-reason";
+import { ReviewReasons } from "./review-evidence";
 import { ExtractionReviewDetailView } from "./extraction-review-detail";
 import type { ReviewItem, ReviewStatus } from "@/types/extraction-review";
 
@@ -361,18 +361,12 @@ export function ExtractionReviewBoard({
                     <strong>
                       검토 사유 {item.reviewReasons?.length || 1}개
                     </strong>
-                    <span>추출 결과 검토</span>
-                    {item.reviewReasons?.length ? (
-                      <ul className="review-reasons">
-                        {item.reviewReasons.map((reason, index) => (
-                          <li key={index}>
-                            <ReviewReason reason={reason} />
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p>검토 사유 확인 필요</p>
-                    )}
+                    <ReviewReasons
+                      key={item.id + "/" + item.revision}
+                      item={item}
+                      busy={!!busy}
+                      onCompare={() => openComparison(item.id)}
+                    />
                     <time dateTime={item.updatedAt}>
                       {new Date(item.updatedAt).toLocaleString("ko-KR", {
                         timeZone: "Asia/Seoul",
