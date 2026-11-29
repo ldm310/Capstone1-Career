@@ -1,7 +1,8 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
+import { QueueBusy, queueAdmission } from "./lv-queue-lock";
 import type {
   LvAnyProfile,
   LvCategoryCode,
@@ -84,8 +85,7 @@ const maxQueued = 20;
 
 const jobsDir = () => path.join(lvDataDir(), "jobs");
 
-// 같은 사람 확인과 파일 쓰기 사이에 다른 요청이 끼지 않게 createJob을 하나씩 돌린다. 스테이징 웹은
-// 프로세스 하나라 프로세스 안의 사슬로 충분하다. store.ts의 연결처럼 globalThis에 두어 사슬이 하나다.
+// 같은 웹 프로세스에서는 한 번에 한 연결만 큐 입장 잠금을 잡는다.
 const shared = globalThis as unknown as { careerLvJobChain?: Promise<unknown> };
 function oneAtATime<T>(task: () => Promise<T>): Promise<T> {
   const run = (shared.careerLvJobChain ?? Promise.resolve()).then(task);
@@ -100,43 +100,62 @@ export async function createJob(request: {
   input: string;
 }): Promise<LvJob> {
   const { namespace, subjectId, login, input } = request;
-  return oneAtATime(async () => {
-    const jobs = await readJobs();
-    // 「Claude 임시값」 사람(namespace+subjectId)마다 진행 중(queued·running) 요청은 1건이다.
-    if (
-      jobs.some(
-        (job) =>
-          job.namespace === namespace &&
-          job.subjectId === subjectId &&
-          (job.status === "queued" || job.status === "running"),
+  return oneAtATime(() =>
+    queueAdmission(lvDataDir(), async () => {
+      const jobs = await readJobs();
+      // 「Claude 임시값」 사람(namespace+subjectId)마다 진행 중(queued·running) 요청은 1건이다.
+      if (
+        jobs.some(
+          (job) =>
+            job.namespace === namespace &&
+            job.subjectId === subjectId &&
+            (job.status === "queued" || job.status === "running"),
+        )
       )
-    )
-      throw new LvStatError(
-        "이미 분석 중이에요. 끝나면 다시 시도해 주세요.",
-        409,
-      );
-    if (jobs.filter((job) => job.status === "queued").length >= maxQueued)
+        throw new LvStatError(
+          "이미 분석 중이에요. 끝나면 다시 시도해 주세요.",
+          409,
+        );
+      if (jobs.filter((job) => job.status === "queued").length >= maxQueued)
+        throw new LvStatError(
+          "지금 분석 요청이 많아요. 잠시 뒤 다시 시도해 주세요.",
+          503,
+        );
+      const job: LvJob = {
+        id: randomUUID(),
+        namespace,
+        subjectId,
+        login,
+        input,
+        status: "queued",
+        createdAt: new Date().toISOString(),
+      };
+      // CONTRACT: 같은 폴더의 임시 파일에 쓴 뒤 rename으로 바꾼다. 임시 파일 이름은 점으로 시작해
+      // 요청 파일 이름 규칙에 맞지 않으므로 웹도 작업자도 요청으로 읽지 않는다.
+      const dir = jobsDir();
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      const temp = path.join(dir, `.${job.id}.tmp`);
+      const file = await open(temp, "wx", 0o600);
+      try {
+        try {
+          await file.writeFile(JSON.stringify(job));
+          await file.sync();
+        } finally {
+          await file.close();
+        }
+        await rename(temp, path.join(dir, `${job.id}.json`));
+      } finally {
+        await rm(temp, { force: true });
+      }
+      return job;
+    }),
+  ).catch((error: unknown) => {
+    if (error instanceof QueueBusy)
       throw new LvStatError(
         "지금 분석 요청이 많아요. 잠시 뒤 다시 시도해 주세요.",
         503,
       );
-    const job: LvJob = {
-      id: randomUUID(),
-      namespace,
-      subjectId,
-      login,
-      input,
-      status: "queued",
-      createdAt: new Date().toISOString(),
-    };
-    // CONTRACT: 같은 폴더의 임시 파일에 쓴 뒤 rename으로 바꾼다. 임시 파일 이름은 점으로 시작해
-    // 요청 파일 이름 규칙에 맞지 않으므로 웹도 작업자도 요청으로 읽지 않는다.
-    const dir = jobsDir();
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    const temp = path.join(dir, `.${job.id}.tmp`);
-    await writeFile(temp, JSON.stringify(job), { mode: 0o600 });
-    await rename(temp, path.join(dir, `${job.id}.json`));
-    return job;
+    throw error;
   });
 }
 

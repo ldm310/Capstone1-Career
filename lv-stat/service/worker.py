@@ -39,7 +39,6 @@ python3 -I -u worker.py --data-dir <CAREER_DATA_DIR>/lv-stat --map-postings [--r
 import argparse
 import datetime
 import fcntl
-import hashlib
 import logging
 import os
 import platform
@@ -59,6 +58,8 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import analyze as A  # noqa: E402
 import defs  # noqa: E402
+import review_store  # noqa: E402
+from review_queue import profile_key  # noqa: E402
 import phase2  # noqa: E402  (analyze 다음: analyze가 s2 폴더를 sys.path에 넣는다. phase2는 s2lib를 부르지 않는다)
 from analyze import UserError  # noqa: E402,F401  (UserError는 시험·호출하는 쪽도 쓴다)
 # 쓰기·읽기는 lines의 것 하나를 쓴다(한 데이터 폴더에 원자 쓰기 하나). worker.write_json·worker.read_json 이름은 그대로 둔다
@@ -91,11 +92,6 @@ log = logging.getLogger('worker')
 
 
 # ---------------- 파일
-def profile_key(namespace, subject_id):
-    """sha256(namespace + ':' + subjectId)의 16진수 앞 32자(CONTRACT.md)."""
-    return hashlib.sha256(f'{namespace}:{subject_id}'.encode('utf-8')).hexdigest()[:32]
-
-
 class Dirs:
     """데이터 폴더(<CAREER_DATA_DIR>/lv-stat)와 그 아래 jobs·profiles·work(없으면 만든다)."""
 
@@ -161,6 +157,12 @@ def _fail(path, job, message):
     write_json(path, job)
 
 
+def _done(path, job):
+    key = profile_key(job['namespace'], job['subjectId'])
+    job.update(status='done', stage='끝', progress=None, profileKey=key, finishedAt=now_iso())
+    write_json(path, job)
+
+
 def _reason(e):
     """로그용 예외 요약: 종류와 OSError의 strerror만. 예외 메시지에 든 경로·값은 남기지 않는다."""
     strerror = getattr(e, 'strerror', None)
@@ -175,7 +177,11 @@ def recover(dirs):
         if job.get('status') == 'running':
             log.warning('진행 중이던 요청을 닫음(작업자 다시 시작): %s', name)
             try:
-                _fail(os.path.join(dirs.jobs, name), job, MSG_RESTART)
+                path = os.path.join(dirs.jobs, name)
+                if valid_job(job) and name == job['id'] + '.json' and review_store.published_before_crash(dirs, job):
+                    _done(path, job)
+                else:
+                    _fail(path, job, MSG_RESTART)
             except Exception as e:
                 log.error('진행 중이던 요청 %s을 닫지 못함: %s', name, _reason(e))
     for name in sorted(os.listdir(dirs.profiles)):
@@ -228,6 +234,7 @@ def process(dirs, name, job, max_minutes, analyze_fn=None):
     t0 = time.time()
     log.info('분석 시작 %s: login %s', job['id'], job['login'])
     try:
+        request['reviewSnapshot'] = review_store.snapshot(dirs, job)
         deadline = t0 + max_minutes * 60
         if analyze_fn is None:
             profile = A.analyze(request, dirs.work, deadline, progress, phase2=True)
@@ -235,6 +242,16 @@ def process(dirs, name, job, max_minutes, analyze_fn=None):
             profile = analyze_fn(request, dirs.work, deadline, progress)
         if not isinstance(profile, dict):
             raise TypeError(f'분석 결과가 dict가 아님: {type(profile).__name__}')
+        if review_store.newer_profile(dirs, job):
+            raise UserError('더 최근 분석이 이미 게시되어 이 요청을 종료합니다.')
+        observation = profile.pop('_reviewObservation', None)
+        if observation is not None:
+            snap = request['reviewSnapshot']
+            if (profile.get('ruleRevision') != snap['ruleRevision'] or profile.get('jobId') != job['id']
+                    or profile.get('namespace') != job['namespace'] or profile.get('subjectId') != job['subjectId']
+                    or observation.get('analyzedAt') != profile.get('analyzedAt')):
+                raise ValueError('profile does not match review snapshot')
+            review_store.publish_observation(dirs, job, observation, snap)
         key = profile_key(job['namespace'], job['subjectId'])
         write_json(os.path.join(dirs.profiles, key + '.json'), profile)   # 프로필 먼저, 그다음 done(머리 설명)
     except (UserError, RateLimited) as e:
@@ -245,8 +262,7 @@ def process(dirs, name, job, max_minutes, analyze_fn=None):
         log.exception('분석 오류 %s(%.0f초)', job['id'], time.time() - t0)
         _fail(path, job, MSG_ERROR)
         return job
-    job.update(status='done', stage='끝', progress=None, profileKey=key, finishedAt=now_iso())
-    write_json(path, job)
+    _done(path, job)
     repos = profile.get('repos') if isinstance(profile.get('repos'), dict) else {}
     log.info('분석 끝 %s(%.0f초): 레포 찾음 %s, 분석 %s, 실패 %s', job['id'], time.time() - t0, repos.get('found'),
              repos.get('analyzed'), repos.get('failed'))
@@ -543,6 +559,7 @@ def _run(args):
 
         while True:
             mapper = _mapper_reap(mapper)
+            review_store.drain_requests(dirs)
             found = next_job(dirs, skip)
             if found:
                 _cut_overflow(dirs)
@@ -557,6 +574,7 @@ def _run(args):
                     for home, state in phase2.pending(dirs.work):
                         if state['jobId'] + '.json' == found[0]:
                             _phase2_slice(dirs, home, state, lambda: False)
+                    review_store.drain_requests(dirs)
                     return 1 if stuck else 0
                 if stuck:
                     time.sleep(args.poll)
