@@ -36,10 +36,10 @@ def resp(status=200, body=None):
     return status, body if isinstance(body, bytes) else json.dumps(body).encode('utf-8')
 
 
-def page(ids, total_pages, number=0):
-    """백엔드 PageResponse 한 쪽(응답 목록 하나)."""
+def page(ids, total_pages, number=0, total=None):
+    """백엔드 PageResponse 한 쪽(응답 목록 하나). total은 목록 전체의 공고 수(totalElements, 쪽마다 같다). None이면 len(ids)."""
     return [resp(200, {'content': [{'postingId': i} for i in ids], 'page': number, 'size': 100,
-                       'totalElements': len(ids), 'totalPages': total_pages})]
+                       'totalElements': len(ids) if total is None else total, 'totalPages': total_pages})]
 
 
 def item(category, text, requirements=()):
@@ -133,16 +133,16 @@ class BackendApiTest(unittest.TestCase):
     # 목록
 
     def test_list_reads_all_pages(self):
-        self.fake.routes[LIST.format(0)] = page([3, 2], total_pages=2)
-        self.fake.routes[LIST.format(1)] = page([1], total_pages=2, number=1)
+        self.fake.routes[LIST.format(0)] = page([3, 2], total_pages=2, total=3)
+        self.fake.routes[LIST.format(1)] = page([1], total_pages=2, number=1, total=3)
         self.assertEqual(backend_api.list_postings(), ([3, 2, 1], True))
         self.assertEqual(self.paths(), [LIST.format(0), LIST.format(1)])
         self.assertEqual([h for _, h in self.fake.seen], [HEADERS, HEADERS])
         self.assertEqual(self.sleeps, [])
 
     def test_list_dedupes_and_skips_bad_ids(self):
-        self.fake.routes[LIST.format(0)] = page([3, 3, 0, '4', None, -5, 2.0, True], total_pages=2)
-        self.fake.routes[LIST.format(1)] = page([6, 3], total_pages=2, number=1)   # 쪽이 밀려 다시 나온 3
+        self.fake.routes[LIST.format(0)] = page([3, 3, 0, '4', None, -5, 2.0, True], total_pages=2, total=10)
+        self.fake.routes[LIST.format(1)] = page([6, 3], total_pages=2, number=1, total=10)   # 쪽이 밀려 다시 나온 3
         self.assertEqual(backend_api.list_postings(), ([3, 6], True))
 
     def test_list_skips_rows_that_are_not_objects(self):
@@ -151,8 +151,8 @@ class BackendApiTest(unittest.TestCase):
         self.assertEqual(backend_api.list_postings(), ([8], True))
 
     def test_list_stops_on_empty_content(self):
-        self.fake.routes[LIST.format(0)] = page([3], total_pages=3)
-        self.fake.routes[LIST.format(1)] = page([], total_pages=3, number=1)
+        self.fake.routes[LIST.format(0)] = page([3], total_pages=3, total=1)
+        self.fake.routes[LIST.format(1)] = page([], total_pages=3, number=1, total=1)
         self.assertEqual(backend_api.list_postings(), ([3], True))
         self.assertEqual(self.paths(), [LIST.format(0), LIST.format(1)])
 
@@ -164,8 +164,8 @@ class BackendApiTest(unittest.TestCase):
         self.assertEqual(self.sleeps, [1, 2])
 
     def test_list_partial_when_later_page_is_slow(self):   # Review Focus 3 '느린 백엔드'
-        self.fake.routes[LIST.format(0)] = page([3, 2], total_pages=2)
-        self.fake.routes[LIST.format(1)] = page([1], total_pages=2, number=1)
+        self.fake.routes[LIST.format(0)] = page([3, 2], total_pages=2, total=3)
+        self.fake.routes[LIST.format(1)] = page([1], total_pages=2, number=1, total=3)
         self.fake.delay[LIST.format(1)] = 1.0
         with mock.patch.object(backend_api, 'TIMEOUT_S', 0.2):
             self.assertEqual(backend_api.list_postings(), ([3, 2], False))
@@ -193,16 +193,40 @@ class BackendApiTest(unittest.TestCase):
 
     def test_list_stops_at_max_pages(self):
         for p in range(5):
-            self.fake.routes[LIST.format(p)] = page([10 + p], total_pages=5, number=p)
+            self.fake.routes[LIST.format(p)] = page([10 + p], total_pages=5, number=p, total=5)
         with mock.patch.object(backend_api, 'MAX_PAGES', 2):
             self.assertEqual(backend_api.list_postings(), ([10, 11], False))
         self.assertEqual(self.paths(), [LIST.format(0), LIST.format(1)])
 
     def test_list_complete_when_last_page_is_max_pages(self):
-        self.fake.routes[LIST.format(0)] = page([10], total_pages=2)
-        self.fake.routes[LIST.format(1)] = page([11], total_pages=2, number=1)
+        self.fake.routes[LIST.format(0)] = page([10], total_pages=2, total=2)
+        self.fake.routes[LIST.format(1)] = page([11], total_pages=2, number=1, total=2)
         with mock.patch.object(backend_api, 'MAX_PAGES', 2):
             self.assertEqual(backend_api.list_postings(), ([10, 11], True))
+
+    # 최종 검토 고침 6: 쪽 사이에 공고가 닫히거나 열리면 쪽이 밀려 진행 중 공고를 건너뛸 수 있다. 그때 complete는 거짓이라
+    # 매핑이 색인에서 공고를 지우지 않는다(mapping.py 머리 설명)
+
+    def test_list_incomplete_when_total_changes_between_pages(self):   # 첫 쪽의 totalElements와 다른 쪽이 있으면 complete 거짓, 쪽은 끝까지 읽는다
+        self.fake.routes[LIST.format(0)] = page([5, 4], total_pages=3, total=5)
+        self.fake.routes[LIST.format(1)] = page([2, 1], total_pages=3, number=1, total=4)   # 공고 3이 닫혀 쪽이 밀림(3을 건너뜀)
+        self.fake.routes[LIST.format(2)] = page([], total_pages=3, number=2, total=4)
+        self.assertEqual(backend_api.list_postings(), ([5, 4, 2, 1], False))
+        self.assertEqual(self.paths(), [LIST.format(0), LIST.format(1), LIST.format(2)])
+        self.fake.seen.clear()
+        self.fake.routes[LIST.format(1)] = page([3, 2], total_pages=3, number=1, total=6)   # 새 공고가 열려도 같다
+        self.fake.routes[LIST.format(2)] = page([1], total_pages=3, number=2, total=5)      # 다시 같아져도 거짓
+        self.assertEqual(backend_api.list_postings(), ([5, 4, 3, 2, 1], False))
+
+    def test_list_incomplete_when_total_is_missing_on_a_long_list(self):   # 첫 쪽에 totalElements가 없으면(정수 아님) 쪽이 둘 이상인 목록은 맞춰 볼 수 없어 거짓
+        for bad in (None, '3', True, -1, 2.0):
+            with self.subTest(bad=bad):
+                self.fake.routes[LIST.format(0)] = [resp(200, {'content': [{'postingId': 3}, {'postingId': 2}], 'totalPages': 2,
+                                                               'totalElements': bad})]
+                self.fake.routes[LIST.format(1)] = [resp(200, {'content': [{'postingId': 1}], 'totalPages': 2, 'totalElements': bad})]
+                self.assertEqual(backend_api.list_postings(), ([3, 2, 1], False))
+        self.fake.routes[LIST.format(0)] = [resp(200, {'content': [{'postingId': 3}], 'totalPages': 1})]   # 한 쪽뿐이면 맞춰 볼 것이 없다
+        self.assertEqual(backend_api.list_postings(), ([3], True))
 
     # 상세
 

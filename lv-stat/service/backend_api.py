@@ -102,33 +102,44 @@ def get_json(path, timeout=None) -> object:
 
 
 def _list_page(page):
-    """목록 한 쪽의 (content, totalPages). 모양이 다르면 BackendError."""
+    """목록 한 쪽의 (content, totalPages, totalElements). 모양이 다르면 BackendError. totalElements는 0 이상 정수가 아니면
+    None이다(목록 모양 검사에는 넣지 않는다)."""
     body = get_json(f'/api/postings?status={urllib.parse.quote(STATUS_OPEN)}&page={page}&size={PAGE_SIZE}')
     content = body.get('content') if isinstance(body, dict) else None
     total = body.get('totalPages') if isinstance(body, dict) else None
     if not (isinstance(content, list) and isinstance(total, int) and not isinstance(total, bool)):
         raise BackendError('목록 답의 모양이 다릅니다')
-    return content, total
+    elements = body.get('totalElements')
+    if not (isinstance(elements, int) and not isinstance(elements, bool) and elements >= 0):
+        elements = None
+    return content, total, elements
 
 
 def list_postings() -> tuple[list[int], bool]:
     """진행 중인 공고 번호(처음 나온 차례, 겹침 없음, 양의 정수만)와 목록을 끝까지 받았는지. 첫 쪽이 실패하면 BackendError,
-    둘째 쪽부터 실패하면 (받은 만큼, False), MAX_PAGES에 닿고 쪽이 더 있으면 complete는 False다."""
-    ids, seen = [], set()
+    둘째 쪽부터 실패하면 (받은 만큼, False), MAX_PAGES에 닿고 쪽이 더 있으면 complete는 False다.
+    쪽 사이에 공고가 닫히거나 열리면 쪽이 밀려 진행 중 공고를 건너뛸 수 있다. 그래서 둘째 쪽부터의 totalElements가 첫 쪽의 것과
+    다르거나, 첫 쪽에 totalElements(0 이상 정수)가 없어 맞춰 볼 수 없으면 complete는 False다(쪽은 끝까지 읽는다). 매핑은
+    complete가 거짓이면 색인에서 공고를 지우지 않는다."""
+    ids, seen, stable, first = [], set(), True, None
     for page in range(MAX_PAGES):
         try:
-            content, total = _list_page(page)
+            content, total, elements = _list_page(page)
         except BackendError:
             if page == 0:
                 raise
             return ids, False
+        if page == 0:
+            first = elements
+        elif first is None or elements != first:
+            stable = False
         for row in content:
             pid = row.get('postingId') if isinstance(row, dict) else None
             if _is_id(pid) and pid not in seen:
                 seen.add(pid)
                 ids.append(pid)
         if not content or page + 1 >= total:
-            return ids, True
+            return ids, stable
     return ids, False
 
 
