@@ -16,10 +16,16 @@ import {
 } from "@/lib/job-evidence";
 import type { Workspace } from "@/types/workspace";
 import type { SkillReview } from "@/types/growth";
+import type { DisplayPostingRow, PublicPostingLevels } from "@/types/lv-public";
 import type { PostingLevels } from "@/types/posting-level";
-import { SavedLevelRadar, lvProfileHints } from "./saved-level-radar";
+import { SavedLevelRadar } from "./saved-level-radar";
 import { RadarPoint } from "./radar-point";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
+
+// RDS는 행을 주고, 현재 LV_STAT은 공개 축을 함께 준다. 축이 없는 이전 답의 라벨은 비교선 판정에만 쓴다.
+type DisplayLevels = Pick<PostingLevels, "source" | "sources" | "labels"> & {
+  levels: DisplayPostingRow[];
+} & Partial<Pick<PublicPostingLevels, "axes" | "reference" | "mapping">>;
 
 interface Result {
   jobId: string;
@@ -30,7 +36,7 @@ interface Result {
   rows: PersonalKeyword[];
   error?: string;
   keywordError?: string;
-  saved?: PostingLevels;
+  saved?: DisplayLevels;
   levelError?: string;
 }
 
@@ -194,18 +200,6 @@ function EvidenceRadar({ rows }: { rows: PersonalKeyword[] }) {
 // 공고 줄 색인에 없는 공고(약속 C5 mapping의 not_mapped_yet): 행·축이 없다.
 const notMappedYet = "이 공고의 요건 줄은 아직 매핑 전이에요.";
 
-// 레이더의 라벨 줄 아래 안내: 1판 결과와 기술별 계산이 닫힌 2판 결과(phase2 skipped)는 다시 분석 안내, 기술별 계산 중
-// (running), 시간 상한에 닿은 기술별 계산(cut), 매핑 전 공고. RDS 답에는 이 칸이 없다.
-function levelHints(saved: PostingLevels): string[] {
-  const hints: string[] = [];
-  if (saved.profileVersion === 1 || saved.phase2 === "skipped")
-    hints.push(lvProfileHints.reanalyse);
-  if (saved.phase2 === "running") hints.push(lvProfileHints.computing);
-  if (saved.phase2 === "cut") hints.push(lvProfileHints.cut);
-  if (saved.mapping?.status === "not_mapped_yet") hints.push(notMappedYet);
-  return hints;
-}
-
 export function PersonalJobComparison({ jobId }: { jobId: string }) {
   const pathname = usePathname(),
     params = useSearchParams();
@@ -276,7 +270,7 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
           `/api/jobs/my-levels?jobId=${encodeURIComponent(jobId)}${version ? `&version=${encodeURIComponent(version)}` : ""}`,
         );
         if (saved.response.ok) {
-          const data = saved.data as PostingLevels;
+          const data = saved.data as DisplayLevels;
           // 분석 결과(LV_STAT)는 우리 줄 기록으로 계산한 답이라 문장과 맞추지 않고 그대로 둔다. 점수를 낸 줄이 없어도
           // 분석한 회원이라 '미등록'이 아니라 빈 차트와 라벨을 본다. 저장된 LV(RDS)는 지금처럼 문장과 맞는 행만 둔다.
           if (data.source === "LV_STAT") current.saved = data;
@@ -389,11 +383,14 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
               {current.saved ? (
                 <SavedLevelRadar
                   levels={current.saved.levels}
-                  labels={current.saved.labels}
+                  labels={current.saved.axes ? undefined : current.saved.labels}
                   axes={current.saved.axes}
-                  unknownAxes={current.saved.unknownAxes}
                   reference={current.saved.reference}
-                  hints={levelHints(current.saved)}
+                  hints={
+                    current.saved.mapping?.status === "not_mapped_yet"
+                      ? [notMappedYet]
+                      : undefined
+                  }
                 />
               ) : (
                 !!current.rows.length && <EvidenceRadar rows={current.rows} />

@@ -25,7 +25,7 @@
 작업자가 더하는 칸: `status`(`queued` → `running` → `done` | `failed`), `stage`(사람이 읽는 한국어 단계 이름), `progress`(`{"done": n, "total": m}`, 없으면 null), `startedAt`, `finishedAt`, `error`(실패 이유 한 줄, 한국어. 실패일 때만 있고 null로 쓰지 않는다), `profileKey`(done일 때).
 
 - 쓰는 차례: 작업자는 프로필을 먼저 다 쓴 뒤에 요청을 `done`으로 바꾼다. 그래서 웹이 `done`을 본 때에는 그 요청의 프로필(`jobId`가 같음)이 이미 있다.
-- 읽는 차례: 웹(`GET /api/lv-stat/analysis`)은 요청을 먼저, 프로필을 나중에 읽는다(함께 읽으면 `done`인 요청과 옛 프로필이 올 수 있다). 분석 칸은 요청이 `done`인데 프로필의 `jobId`가 그 요청이 아니면(없거나 다른 분석의 것) 끝나지 않은 것으로 보고 같은 간격(5초)으로 3번 더 읽는다(「Claude 임시값」). 그래도 다르면 읽기를 멈추고 `분석 결과를 불러오지 못했어요.`를 보인다. 결과를 기다리는 동안(요청이 done인데 결과가 그 요청의 것이 아니어서 더 읽는 3번) GET이 401이면 로그인 안내, 404면 칸을 그리지 않고 기다림을 바로 끝낸다(요청과 결과를 비우고 더 읽지 않는다). 그 밖의 200이 아닌 답, 모양이 맞지 않는 200(JSON이 아님 등), 연결 끊김은 더 읽는 3번 중 하나로 세고 그 글(끊김·모양이 다름은 `연결을 확인해 주세요.`)을 보이며 계속 읽는다. 3번을 다 써도 결과가 오지 않으면 읽기를 멈추고, 마지막 답이 실패였으면 그 글을, 아니면 `분석 결과를 불러오지 못했어요.`를 보인다. 칸에 다른 기다림을 더하는 작업도 이 규칙(401·404만 끝냄)을 따른다. 분석을 요청했는데 409면 그 글을 보이고 곧바로 한 번 읽어 진행 중인 요청을 따라간다. 그 글은 따라간 요청이 끝나거나(done·failed) 실패한 읽기의 글이 보이면 지워, 위의 글들을 가리지 않는다. 2판 결과가 `phase2: "running"`이면 요청이 `done`이어도 30초마다 다시 읽는다(최대 24번, 「Claude 임시값」 2단계 상한 10분 + 2분). 그사이 401·404만 기다림을 끝내고, 그 밖의 200이 아닌 답·모양이 다른 200·연결 끊김은 24번 중 한 번으로 세고 그 글을 보인다(결과와 '기술별 계산 중'은 그대로). 이 기다림은 결과가 그 요청의 것일 때만이다(아니면 위의 3번). 24번을 다 써도 그 결과가 `running`이면 읽기를 멈추고 '기술별 계산 중' 아래에 `새로 고치면 다시 확인합니다`를 보인다. 실패한 읽기는 결과를 바꾸지 않으므로 마지막 읽기가 실패였어도 같고, 그 글도 그대로 보인다. 작업자는 밀린 1단계 요청을 먼저 돌리므로 2단계가 12분보다 늦게 끝날 수 있다. 새로 고치면 첫 읽기부터 다시 24번 더 읽는다.
+- 읽는 차례: 웹(`GET /api/lv-stat/analysis`)은 요청을 먼저, 프로필을 나중에 읽는다(함께 읽으면 `done`인 요청과 옛 프로필이 올 수 있다). 분석 칸은 요청이 `done`인데 프로필의 `jobId`가 그 요청이 아니면(없거나 다른 분석의 것) 끝나지 않은 것으로 보고 같은 간격(5초)으로 3번 더 읽는다(「Claude 임시값」). 그래도 다르면 읽기를 멈추고 `분석 결과를 불러오지 못했어요.`를 보인다. 결과를 기다리는 동안(요청이 done인데 결과가 그 요청의 것이 아니어서 더 읽는 3번) GET이 401이면 로그인 안내, 404면 칸을 그리지 않고 기다림을 바로 끝낸다(요청과 결과를 비우고 더 읽지 않는다). 그 밖의 200이 아닌 답, 모양이 맞지 않는 200(JSON이 아님 등), 연결 끊김은 더 읽는 3번 중 하나로 세고 그 글(끊김·모양이 다름은 `연결을 확인해 주세요.`)을 보이며 계속 읽는다. 3번을 다 써도 결과가 오지 않으면 읽기를 멈추고, 마지막 답이 실패였으면 그 글을, 아니면 `분석 결과를 불러오지 못했어요.`를 보인다. 칸에 다른 기다림을 더하는 작업도 이 규칙(401·404만 끝냄)을 따른다. 분석을 요청했는데 409면 그 글을 보이고 곧바로 한 번 읽어 진행 중인 요청을 따라간다. 그 글은 따라간 요청이 끝나거나(done·failed) 실패한 읽기의 글이 보이면 지워, 위의 글들을 가리지 않는다. 2판 결과가 `phase2: "running"`이면 요청이 `done`이어도 30초마다 다시 읽는다(최대 24번, 「Claude 임시값」 2단계 상한 10분 + 2분). 그사이 401·404만 기다림을 끝내고, 그 밖의 200이 아닌 답·모양이 다른 200·연결 끊김은 24번 중 한 번으로 세고 그 글을 보인다(요약은 유지한다). 이 기다림은 결과가 그 요청의 것일 때만이다(아니면 위의 3번). 24번을 다 써도 그 결과가 `running`이면 자동으로 읽기를 멈춘다. 실패한 읽기는 결과를 바꾸지 않으므로 마지막 읽기가 실패였어도 같고, 그 글도 그대로 보인다. 작업자는 밀린 1단계 요청을 먼저 돌리므로 2단계가 12분보다 늦게 끝날 수 있다. 새로 고치면 첫 읽기부터 다시 24번 더 읽는다.
 - 웹은 있는 프로필 파일을 모양(아래 형식, 그 사람의 것인지 포함) 때문에 버리면 서버 기록에 `LV profile ignored` 한 줄을 남긴다(경로·내용은 남기지 않음). 첫 배포에서 두 쪽 약속이 어긋나면 보이게 하려는 것이다. 웹은 `lv-stat-profile/1`과 `/2`를 모두 읽는다. 2판은 웹이 읽는 칸(`dictVersion`·`phase2`·`usedTechs`·`detectable`·`aiTool`, 카테고리마다 `byTech`·`byKind`·`byBranch`, L이 아닌 카테고리의 `byLanguage`, 그 안의 `lv`)만 모양을 본다. `aiTool`은 `prStage`(0~5 정수)와 `trace`(`true`·`false`·`null`)다. `trace`가 `null`이면 작업자가 AI 도구 흔적을 확인하지 못했다는 뜻이다(약한 흔적만 있어 LLM 확인을 기다리는 등). `trace` 칸이 없거나 `prStage`가 `null`이면 버린다(2026-11-29 고침, 약속 C3: 확인하지 못한 흔적을 '없음'으로 읽어 거짓 0을 내지 않게 `null`을 더함).
 - 작업자가 다시 시작하면 `running`이던 요청은 `failed`(`작업자가 다시 시작되어 중단됐습니다. 다시 요청해 주세요.`)로 닫는다.
 
@@ -174,7 +174,7 @@
   4. `kinds`에 category가 c인 종류가 있으면 3번과 같게 `byKind[종류]`로만 낸다.
   5. 그 밖: `categories[c].lv`와 c의 `byTech`·`byKind`·`byBranch`·`byLanguage` 값(L은 `languages` 값도) 중 가장 높은 것. `lv`가 null인 칸은 빼고, `categories[c].lv`가 null이면 모름(W3).
 - 1판 프로필(`lv-stat-profile/1`)에는 기술·종류·갈래·AI 도구 값이 없다. 그래서 1~4번이 c를 정할 줄(c가 A인 AI 도구 줄, category가 c인 이름·갈래·종류가 있는 줄)의 c는 모름이고(다시 분석하면 2판 값이 나온다), 아니면 5번을 1판 칸(`categories[c].lv`, L은 `languages`도)으로 낸다.
-- 행(`lineRow`, `GET /api/jobs/my-levels`의 `levels`): `keywordId` = 줄 키, `text` = `""`, `categoryCodes` = 그 줄에서 재는 카테고리, `usedCodes`·`unknownCodes` = 그중 값이 있는 것·모름인 것, `categoryValues[c]` = 값 × 20(0~100 정수, 모름이면 null), `score` = 값이 있는 카테고리의 평균 × 20(0~100 정수), `referenceScore`·`referenceKind` = null, `evaluationKind` = `CONFIRMED`, `evaluatedAt` = 프로필 `analyzedAt`. 값이 하나도 없는 줄은 행이 없다.
+- 내부 점수 행(`lineRow`, 관리자 응답의 `levels`): `keywordId` = 줄 키, `text` = `""`, `categoryCodes` = 그 줄에서 재는 카테고리, `usedCodes`·`unknownCodes` = 그중 값이 있는 것·모름인 것, `categoryValues[c]` = 값 × 20(0~100 정수, 모름이면 null), `score` = 값이 있는 카테고리의 평균 × 20(0~100 정수), `referenceScore`·`referenceKind` = null, `evaluationKind` = `CONFIRMED`, `evaluatedAt` = 프로필 `analyzedAt`. 값이 하나도 없는 줄은 행이 없다.
 - 축 값(`postingAxes`): 카테고리 c마다 그 공고 줄 중 c 값을 아는 줄의 평균 × 20을 반올림한 0~100 정수(`score`), 아는 줄 수(`lines`), 모름인 줄 수(`unknownLines`). 줄이 모두 모름인 c는 축 값 없이 모름인 줄 수만 둔다(`unknownAxes`). 그 공고의 축은 둘의 키를 합친 것이고(`postingAxisCodes`, 차례 L·O·B·E·D·F·A), 프로필과 관계없이 같다.
 
 웹 보충(약속 C4에서 '없음'의 뜻):
@@ -188,6 +188,12 @@
 
 1판 문장 점수(팀 문장, `lib/lv-stat/score.ts`)는 2판 공고 화면에서 쓰지 않는다. 그 파일은 정의 파일 재료(설계 5.1)라 지우지 않는다.
 
+## 회원·관리자 응답 (웹)
+
+- `GET /api/lv-stat/analysis`는 로그인한 본인의 마지막 요청과 프로필을 읽는다. 회원 프로필은 `schema`, `login`, `jobId`, `analyzedAt`, 레포 수(`found`, `analyzed`, `failed`), 일곱 카테고리의 `name`·`lv`만 담는다. 2판에는 자동 갱신에 필요한 `phase2`도 담는다. `lv: null`은 판정 불가이며 0점과 구분한다. 작업 요청(`job`)은 진행 조회와 재시도를 위한 기존 형식이다.
+- `GET /api/jobs/my-levels`에서 회원의 `LV_STAT` 응답은 공고 ID·분류 버전·출처, 점수 행, 자료 출처 목록, 축별 점수와 해당 줄 수, 경쟁자 평균, 매핑 상태를 담는다. 행의 `categoryCodes`와 `usedCodes`는 실제 점수를 낸 카테고리이며, `categoryValues`에는 확인된 숫자만 들어간다. 데이터베이스에서 읽는 저장 점수와 데모 응답은 기존 계약을 따른다.
+- 두 경로는 서버에서 로그인 세션의 회원 역할을 확인한다. 관리자는 본인 프로필 원본과 계산 진단을 볼 수 있다. 역할 조회에 실패하면 오류 이름만 기록하고 회원용 응답을 준다. 두 경로의 응답은 `Cache-Control: private, no-store`다.
+
 ## 스테이징 스위치 (웹)
 
 작업자는 스테이징에만 있다. 웹의 분석 기능은 서버 설정 `CAREER_LV_STAT`가 정확히 `on`일 때만 켜진다(없거나 다른 값이면 꺼짐). 요청 때마다 읽는다.
@@ -200,7 +206,7 @@
 
 공고 줄 매핑의 점검 숫자(`lines/report.json`, 수뿐이고 글은 없다)는 작업자만 쓰고 웹은 읽기만 한다.
 
-- 숫자 API `GET /api/lv-stat/mapping`: 로그인한 회원이 읽는다. 숫자뿐이라 데모 계정도 읽는다. 비로그인·게스트는 401, 스위치가 꺼져 있으면 404(위 절)다. 답은 `{"report": <점검 숫자 또는 null>}`이고 `Cache-Control: private, no-store`다.
+- 숫자 API `GET /api/lv-stat/mapping`: 스위치가 꺼져 있으면 404, 비로그인·게스트는 401이다. 로그인한 일반 회원과 공유 데모 계정은 403이다. 서버가 관리자 역할을 확인한 뒤 보고서를 읽는다. 답은 `{"report": <점검 숫자 또는 null>}`이고 `Cache-Control: private, no-store`다.
 - 옮기는 칸(약속 C2)은 아래 이름뿐이고, 웹(`readMappingReport`)이 새 객체로 옮긴다. 작업자만 쓰는 칸(`mapVersion`·`unknownTeamNames`)과 그 밖의 칸은 옮기지 않는다.
   - `schema`·`updatedAt`·`postings`·`lines`·`listed`·`listComplete`·`postingsFailed`·`postingsPending`
   - `byStatus`(`mapped`·`excluded_qsh`·`excluded_none`·`undecided`·`failed`)·`bySource`(`team`·`rule`·`llm`)·`byCategory`(`L`·`O`·`B`·`E`·`D`·`F`·`A`)·`byCause`(이유마다 줄 수, 키는 그대로)·`topNames`(`[이름, 줄 수]` 목록)
@@ -262,7 +268,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 
 ### 분석 칸
 
-`/analysis`의 분석 칸이 그리는 글이다. 아래 웹 API 오류·요청 실패 글·레포 메모는 받은 그대로 보인다.
+`/analysis`의 분석 칸이 그리는 글이다. 웹 API 오류와 요청 실패 글을 표시한다. 레포 메모는 관리자 진단 응답에 포함한다. 결과 요약은 모름 수·프로필 내부 라벨·기술별 계산 안내를 생략한다.
 
 - `GitHub 계정으로 공고별 LV 보기` — 제목(github-lv-analysis.tsx) · 칸을 그릴 때(첫 GET이 답한 뒤. 404면 그리지 않는다)
 - `분석이 끝나면 공고 상세의 레이더 차트에 공고마다 LV가 나와요.` — 안내(github-lv-analysis.tsx) · 칸을 그릴 때
@@ -274,15 +280,9 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 - `대기` — 진행 글(github-lv-analysis.tsx `progressText`) · 요청이 queued·running인데 `stage`가 없을 때(웹이 막 만든 요청)
 - `<단계> (<done>/<total>)` — 진행 글(github-lv-analysis.tsx `progressText`) · 요청이 queued·running일 때. `progress`가 없으면 `<단계>`만. `<단계>`는 작업자가 쓴 `stage`(`레포 찾기`·`레포 받기`·`색인`·`규칙 적용`·`계산`)
 - `<계정> · <분석 시각> 분석` — 요약 첫 줄(github-lv-analysis.tsx) · 결과가 있을 때(그 요청의 결과를 기다리는 중이 아니면). `<분석 시각>`은 한국 시각(`2026. 11. 28. 09:05` 꼴)
-- `레포 {n}개 찾음 · 분석 {n}개 · 실패 {n}개` — 요약 레포 줄(github-lv-analysis.tsx) · 결과가 있을 때. 그 아래에 레포 메모를 한 줄씩 보인다
+- `레포 {n}개 찾음 · 분석 {n}개 · 실패 {n}개` — 요약 레포 줄(github-lv-analysis.tsx) · 결과가 있을 때
 - `<카테고리 이름> LV {n.n}` — 요약 목록(github-lv-analysis.tsx) · 결과가 있을 때 카테고리 7개마다(`lv`, 소수 첫째 자리). `<카테고리 이름>`은 프로필 `name`(s2/calc.py `NAMES`: `프로그래밍 활용`·`운영 배포`·`백엔드 개발`·`데이터 엔지니어`·`데이터베이스`·`프론트엔드 앱`·`AI 기술`)
 - `판정 불가` — 요약 목록(github-lv-analysis.tsx) · 그 카테고리의 `lv`가 null일 때 `LV {n.n}` 자리에
-- `모름 {n}개` — 요약 목록(github-lv-analysis.tsx) · 그 카테고리의 `unknown`이 1 이상일 때 그 줄 끝에 가운뎃점 뒤로
-- `2단계 규칙 · LLM 보충 끔 · 제안 기준 · 본인 확인 안 됨` — 라벨 줄(analyze.py `LABELS`) · 결과가 있을 때 요약 끝에. 분석 칸은 프로필 `labels`를 가운뎃점으로 이어 보인다
-- `다시 분석하면 기술별 역량이 나옵니다` — `lvProfileHints.reanalyse`(saved-level-radar.tsx) · 결과가 1판(`lv-stat-profile/1`)이거나 2판에서 `phase2`가 `skipped`일 때 요약의 라벨 줄 아래에(github-lv-analysis.tsx `profileHints`)
-- `시간 상한에 닿아 일부 기술은 모름입니다` — `lvProfileHints.cut`(saved-level-radar.tsx) · 결과가 2판이고 `phase2`가 `cut`(기술별 계산이 시간 상한에 닿아 끊김)일 때 요약의 라벨 줄 아래에(`profileHints`)
-- `기술별 계산 중` — `lvProfileHints.computing`(saved-level-radar.tsx) · 결과가 2판이고 `phase2`가 `running`일 때 요약의 라벨 줄 아래에(`profileHints`). 30초마다 다시 읽는 동안과 읽기를 멈춘 뒤 모두 보인다
-- `새로 고치면 다시 확인합니다` — `refreshHint`(github-lv-analysis.tsx) · `기술별 계산 중`을 보이는데 다시 읽지 않을 때 그 아래에: 그 요청의 2판 결과를 24번(「Claude 임시값」 `phase2Reads`) 더 읽어도 `phase2`가 `running`이라 읽기를 멈췄을 때, 또는 2단계를 기다린 적이 없고 진행 중인 요청도 없을 때(마지막 요청이 실패했거나 요청이 없음). 진행 중인 요청을 5초마다 읽는 동안과 2단계를 30초마다 읽는 동안에는 보이지 않는다
 - `연결을 확인해 주세요.` — `offline`(github-lv-analysis.tsx) · 분석 요청(POST)이 끊겼을 때, 결과나 2단계(기술별 계산)를 기다리는 중 GET이 끊겼을 때, 답에 오류 글(`error`)이 없을 때, GET 200의 모양이 맞지 않을 때(JSON이 아님 등)
 - `분석 결과를 불러오지 못했어요.` — `resultLost`(github-lv-analysis.tsx) · 요청이 done인데 3번(「Claude 임시값」 `extraReads`) 더 읽어도 그 요청의 결과가 오지 않고 마지막 답이 실패가 아닐 때. GET 500의 글과 같다
 - `실패` — 요청 실패 글 자리(github-lv-analysis.tsx) · 요청이 `failed`인데 `error`가 없을 때
@@ -319,7 +319,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 
 ### 레포 메모(repos.notes)
 
-작업자가 프로필 `repos.notes`에 남기는 메모다. 분석 칸은 요약의 레포 줄 아래에 남긴 차례대로 한 줄씩 보인다.
+작업자가 원본 프로필의 `repos.notes`에 남기는 관리자 진단 메모다.
 
 - `포크 레포 {n}개는 뺌` — `discover`(analyze.py) · 본인 소유 레포 중 포크가 있을 때(포크는 분석하지 않는다)
 - `커밋 검색을 하지 못해 남의 레포를 다 찾지 못함` — `NOTE_SEARCH`(analyze.py) · 커밋 검색(`_searched`)이 GitHub 호출 한도나 오류로 멈췄을 때(찾은 만큼으로 계속한다)
@@ -339,18 +339,13 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 
 ### 공고 화면
 
-공고 상세 '역량 분석' 탭의 레이더(`SavedLevelRadar`)가 `GET /api/jobs/my-levels`의 LV_STAT 2판 답(`axes`가 있는 답)으로 그리는 글이다. `axes`가 없는 답(RDS·체험 화면)에는 나오지 않는다. `<축 이름>`은 팀 카테고리 이름(`frontend/lib/skill-categories.ts`의 `name`)이다.
+공고 상세 '역량 분석' 탭의 레이더(`SavedLevelRadar`)가 `GET /api/jobs/my-levels`의 LV_STAT 2판 답(`axes`가 있는 답)으로 그리는 글이다. `axes`가 없는 답(RDS·체험 화면)에는 나오지 않는다. `<축 이름>`은 팀 카테고리 이름(`frontend/lib/skill-categories.ts`의 `name`)이다. 레이더와 접근성 설명에는 모름 줄 수·프로필 내부 라벨·기술별 계산 안내를 싣지 않는다.
 
-- `경쟁자 평균({n}명) · 본인 확인 안 됨` — 범례(saved-level-radar.tsx `legendLabel`) · 파란 선이 있을 때: 답의 `reference`가 있고 모든 축에 그 값이 있을 때(라벨 줄이 있어도 그린다). `{n}`은 `reference.count`
+- `경쟁자 평균({n}명)` — 범례(saved-level-radar.tsx `legendLabel`) · 파란 선이 있을 때: 답의 `reference`가 있고 모든 축에 그 값이 있을 때. `{n}`은 `reference.count`
 - `경쟁자 평균` — 파란 선의 점 이름(saved-level-radar.tsx `competitorLabel`) · 파란 선이 있을 때. 점의 글(툴팁)은 `경쟁자 평균 LV {n}`
 - `경쟁자가 3명 이상이면 비교선이 보입니다` — `noCompetitors`(saved-level-radar.tsx) · 축이 하나 이상인데 파란 선이 없을 때
-- `모름: <축 이름> {n}줄 · …` — 모름 줄(saved-level-radar.tsx) · 축의 `unknownLines`가 1 이상이거나 `unknownAxes`에 카테고리가 있을 때. 카테고리 차례로 한 줄에 둔다. 빈 차트에도 보인다
-- `다시 분석하면 기술별 역량이 나옵니다` — `lvProfileHints.reanalyse`(saved-level-radar.tsx) · 답의 `profileVersion`이 1이거나 `phase2`가 `skipped`일 때 라벨 줄 아래에(personal-job-comparison.tsx `levelHints`). 빈 차트에도 보인다
-- `기술별 계산 중` — `lvProfileHints.computing`(saved-level-radar.tsx) · 답의 `phase2`가 `running`일 때 라벨 줄 아래에(`levelHints`). 빈 차트에도 보인다
-- `시간 상한에 닿아 일부 기술은 모름입니다` — `lvProfileHints.cut`(saved-level-radar.tsx) · 답의 `phase2`가 `cut`일 때 라벨 줄 아래에(`levelHints`). 빈 차트에도 보인다
-- `이 공고의 요건 줄은 아직 매핑 전이에요.` — `notMappedYet`(personal-job-comparison.tsx) · 답의 `mapping.status`가 `not_mapped_yet`일 때 라벨 줄 아래에(`levelHints`). 행·축이 없어 빈 차트와 함께 보인다
+- `이 공고의 요건 줄은 아직 매핑 전이에요.` — `notMappedYet`(personal-job-comparison.tsx) · 답의 `mapping.status`가 `not_mapped_yet`일 때 빈 결과 안내와 함께 보인다
 - `, 경쟁자 평균 LV {n.n}` — 레이더 설명(saved-level-radar.tsx `description`, svg의 aria-label·desc) · 파란 선이 있을 때 축마다 `<축 이름>: 내 LV {n.n}` 뒤에
-- `, 모름 {n}줄` — 레이더 설명(saved-level-radar.tsx `description`) · 그 축의 `unknownLines`가 1 이상일 때 그 축 설명 끝에
 - ` (경쟁자 평균 {n.n})` — 숫자 줄(saved-level-radar.tsx) · 축이 3개 미만이라 차트 대신 `<축 이름> LV {n.n}`을 보일 때, 파란 선이 있을 조건이면 축마다 그 뒤에
 
 ### 매핑 점검
@@ -358,7 +353,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 매핑 점검 API(`## 매핑 점검 (웹)`의 숫자 API와 관리자 줄 목록 API)가 `{"error": "<글>"}`로 주는 글이다. 401·404 글은 위 `### 웹 API 오류(error)`의 `signIn`·`switchedOff`다.
 
 - `매핑 점검 숫자를 불러오지 못했어요.` — `GET`(mapping/route.ts `unexpected`) · GET 500: 세션이나 점검 숫자(`lines/report.json`)를 읽다 예상하지 못한 오류(DB, 파일 권한, 그 자리가 폴더 등)가 났을 때
-- `관리자만 접근할 수 있습니다.` — `adminOnly`(mapping/lines/route.ts) · 줄 목록 GET 403: 로그인한 회원이 관리자(`memberRole`이 `ADMIN`)가 아닐 때(조회 조건보다 먼저 본다)
+- `관리자만 접근할 수 있습니다.` — 매핑 점검 숫자·줄 목록 GET 403. 서버가 보고서나 목록을 읽기 전에 관리자 권한을 확인한다
 - `조회 조건을 확인해 주세요.` — `badQuery`(mapping/lines/route.ts) · 줄 목록 GET 400: `status`가 `excluded_none`·`undecided`·`failed`가 아니거나 `offset`이 0~100000 정수가 아닐 때
 - `매핑 줄 목록을 불러오지 못했어요.` — `GET`(mapping/lines/route.ts `unexpected`) · 줄 목록 GET 500: 세션·역할·공고 색인·줄 기록을 읽다 예상하지 못한 오류(DB, 파일 권한, 그 자리가 폴더 등)가 났을 때
 

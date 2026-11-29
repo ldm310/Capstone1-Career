@@ -2,14 +2,9 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { lvProfileHints } from "@/components/jobs/saved-level-radar";
 import { signInUrl } from "@/lib/login-destination";
-import type {
-  LvAnyProfile,
-  LvCategoryCode,
-  LvJob,
-  LvJobStatus,
-} from "@/types/lv-stat";
+import type { PublicProfile } from "@/types/lv-public";
+import type { LvCategoryCode, LvJob, LvJobStatus } from "@/types/lv-stat";
 
 // GitHub 계정 하나를 분석해 달라고 요청하고(POST /api/lv-stat/analysis), 진행과 결과 요약을 보여 준다.
 // 공고마다의 LV는 공고 상세의 레이더 차트가 이 결과로 그린다. 로그인 여부는 GET의 401로 안다.
@@ -30,12 +25,9 @@ const extraReads = 3;
 const resultLost = "분석 결과를 불러오지 못했어요.";
 // 「Claude 임시값」 요청이 done이고 받은 결과가 그 요청의 2판인데 기술별 계산(phase2)이 아직 running이면 이 간격으로 이만큼
 // 더 읽는다(작업자 2단계 상한 10분 + 2분 여유). 그사이 실패한 읽기(401·404 말고)도 이만큼 중 하나로 센다. 다 써도 running이면
-// 읽기를 멈추고 refreshHint를 보인다.
+// 읽기를 멈춘다.
 const phase2PollMs = 30000;
 const phase2Reads = 24;
-// 결과가 기술별 계산 중인데 다시 읽지 않을 때(2단계를 기다리다 읽기를 멈췄거나, 마지막 요청이 실패했거나 요청이 없음) 그 글
-// 아래에 보인다(새로 고치면 첫 읽기부터 다시 기다린다).
-const refreshHint = "새로 고치면 다시 확인합니다";
 // 요약에 보이는 카테고리 순서(lv-stat 카테고리 7개).
 const order: LvCategoryCode[] = ["L", "O", "B", "E", "D", "F", "A"];
 // 서버가 오류 글을 주지 않았거나 연결이 끊겼을 때(기존 분석 흐름과 같은 글).
@@ -48,7 +40,7 @@ interface State {
   off: boolean;
   loginNote: string;
   job: LvJob | null;
-  profile: LvAnyProfile | null;
+  profile: PublicProfile | null;
   // 실패한 읽기의 글: 200·401·404가 아닌 답이면 그 오류 글, 모양이 맞지 않는 200(JSON이 아님 등)과 결과·2단계를 기다리는
   // 중의 연결 끊김이면 offline. 다음 맞는 200이 지운다.
   readError: string;
@@ -63,7 +55,7 @@ interface State {
   stale: number;
   // 2판 결과의 기술별 계산(phase2)을 기다리며 읽은 횟수(기다리지 않으면 0). done인 요청과 그 요청의 2판 결과가 running이면
   // 하나 올리고, 그사이 실패한 읽기(401·404 말고)도 요청과 결과를 그대로 둔 채 하나 올린다. 그 밖의 맞는 200이나 401·404,
-  // 분석 요청(202·401)이면 0이다. phase2Reads보다 크면 읽기를 멈춘 것이다(refreshHint). stale과 함께 0보다 크지 않다.
+  // 분석 요청(202·401)이면 0이다. phase2Reads보다 크면 읽기를 멈춘 것이다. stale과 함께 0보다 크지 않다.
   computing: number;
 }
 
@@ -87,7 +79,7 @@ function errorText(body: unknown) {
 // LV profile ignored를 남긴다). 프로필은 1판·2판이 모두 온다.
 function isReading(
   body: unknown,
-): body is { job: LvJob | null; profile: LvAnyProfile | null } {
+): body is { job: LvJob | null; profile: PublicProfile | null } {
   const slot = (value: unknown) =>
     value === null || (typeof value === "object" && !Array.isArray(value));
   return (
@@ -190,19 +182,6 @@ function progressText(job: LvJob) {
     : stage;
 }
 
-// 요약 끝(라벨 줄 아래)의 안내 줄: 1판 결과와 기술별 계산(phase2)이 닫힌 2판 결과(skipped)는 다시 분석 안내, 시간 상한에
-// 닿은 2판 결과(cut)는 그 안내, 기술별 계산이 아직 도는 2판 결과(running)는 그 글이다. running인데 stopped(다시 읽지
-// 않음)면 그 글 아래에 새로 고침 안내를 더한다.
-function profileHints(profile: LvAnyProfile, stopped: boolean): string[] {
-  if (profile.schema === "lv-stat-profile/1") return [lvProfileHints.reanalyse];
-  if (profile.phase2 === "skipped") return [lvProfileHints.reanalyse];
-  if (profile.phase2 === "cut") return [lvProfileHints.cut];
-  if (profile.phase2 !== "running") return [];
-  return stopped
-    ? [lvProfileHints.computing, refreshHint]
-    : [lvProfileHints.computing];
-}
-
 export function GithubLvAnalysis() {
   const titleId = useId();
   const [state, setState] = useState<State>({
@@ -227,11 +206,6 @@ export function GithubLvAnalysis() {
   const settling = state.stale > 0 && state.stale <= extraReads;
   // done인 요청의 2판 결과가 아직 기술별 계산 중: phase2Reads번까지 더 읽는다.
   const computing = state.computing > 0 && state.computing <= phase2Reads;
-  // 보이는 결과의 기술별 계산 중을 다시 읽지 않음: 2단계 기다림을 다 썼거나(phase2Reads번 더 읽음), 기다린 적이 없고 진행 중인
-  // 요청도 없을 때(마지막 요청이 실패했거나 요청이 없음). 그때 기술별 계산 중 아래에 새로 고침 안내를 더한다.
-  const stopped =
-    !running && (state.computing === 0 || state.computing > phase2Reads);
-
   // 처음 한 번 바로 읽고, 그 뒤로는 대기·진행 중이거나 결과를 기다릴 때만 5초마다, 2판 결과의 기술별 계산을 기다릴 때만
   // 30초마다 읽는다. 끝·실패면 멈추고, 화면을 떠나면 잡아 둔 읽기와 보낸 요청을 모두 거둔다.
   useEffect(() => {
@@ -369,7 +343,7 @@ export function GithubLvAnalysis() {
       )}
       {profile && !state.stale && (
         <div className="github-lv-summary">
-          {/* 아무 공개 계정이나 넣을 수 있으므로 어느 계정을 언제 분석했는지, 잘렸는지(메모)를 그대로 보인다. */}
+          {/* 아무 공개 계정이나 넣을 수 있으므로 어느 계정을 언제 분석했는지 보인다. */}
           <p className="github-lv-account">
             <strong>{profile.login}</strong> ·{" "}
             {analyzedTime(profile.analyzedAt)} 분석
@@ -378,11 +352,6 @@ export function GithubLvAnalysis() {
             레포 {profile.repos.found}개 찾음 · 분석 {profile.repos.analyzed}개
             · 실패 {profile.repos.failed}개
           </p>
-          {profile.repos.notes.map((note, index) => (
-            <p className="github-lv-note" key={index}>
-              {note}
-            </p>
-          ))}
           <ul>
             {order.map((code) => {
               const category = profile.categories[code];
@@ -394,19 +363,10 @@ export function GithubLvAnalysis() {
                       ? "판정 불가"
                       : `LV ${category.lv.toFixed(1)}`}
                   </strong>
-                  {category.unknown > 0 && (
-                    <small> · 모름 {category.unknown}개</small>
-                  )}
                 </li>
               );
             })}
           </ul>
-          <p className="github-lv-labels">{profile.labels.join(" · ")}</p>
-          {profileHints(profile, stopped).map((hint) => (
-            <p className="github-lv-hint" key={hint}>
-              {hint}
-            </p>
-          ))}
         </div>
       )}
     </section>

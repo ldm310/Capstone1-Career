@@ -1,3 +1,7 @@
+import {
+  canReadOwnDiagnostics,
+  publicPostingLevels,
+} from "@/lib/server/lv-public";
 import { isGuest, user } from "@/lib/server/store";
 import { demoAccount } from "@/lib/server/demo-account";
 import { lvStatEnabled } from "@/lib/server/lv-stat";
@@ -36,7 +40,12 @@ export async function GET(request: Request) {
       !lvStatEnabled() || current.email === demoAccount.email
         ? null
         : await profilePostingLevels(current.id, jobId, version);
-    if (fromProfile) return Response.json(fromProfile, { headers });
+    if (fromProfile) {
+      const result = (await canReadOwnDiagnostics(current.id))
+        ? fromProfile
+        : publicPostingLevels(fromProfile);
+      return Response.json(result, { headers });
+    }
     // 결과가 없으면 지금처럼 저장된 LV(RDS)를 읽는다. 그 길은 분류 버전이 있어야 한다.
     if (version === null) return badInput();
     const result = await postingLevels(current.id, jobId, version);

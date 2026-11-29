@@ -2,39 +2,24 @@ import {
   visibleSkillCategories as skillCategories,
   hasVisibleSkillCategory,
 } from "@/lib/skill-categories";
+import type { DisplayPostingRow, PublicPostingLevels } from "@/types/lv-public";
 import type { LvCategoryCode } from "@/types/lv-stat";
-import type {
-  LvReference,
-  PostingLevels,
-  SavedPostingLevel,
-} from "@/types/posting-level";
+import type { LvReference } from "@/types/posting-level";
 import { RadarPoint } from "./radar-point";
 
-// 분석 결과(프로필)의 판·기술별 계산 상태를 알리는 글(lv-stat/service/CONTRACT.md '사용자에게 보이는 글'). 이 글을
-// 보이는 화면(공고 화면은 PersonalJobComparison이 hints로 넘김, 분석 칸)은 글을 따로 쓰지 않고 이 상수를 쓴다.
-export const lvProfileHints = {
-  // 1판 결과, 또는 기술별 계산(phase2)이 작업자가 다시 켜져 닫힌 2판 결과(skipped): 이름·갈래·종류·AI 도구가 적힌 줄은
-  // 모름이고, 다시 분석하면 2판 값이 나온다.
-  reanalyse: "다시 분석하면 기술별 역량이 나옵니다",
-  // 2판 결과의 기술별 계산(phase2)이 아직 도는 중.
-  computing: "기술별 계산 중",
-  // 2판 결과의 기술별 계산이 시간 상한에 닿아 끊김(cut): 일부 기술·종류·갈래 값이 모름이다.
-  cut: "시간 상한에 닿아 일부 기술은 모름입니다",
-} as const;
 // 2판 답의 파란 선: 그 공고를 ★한 다른 회원(3명 이상)의 축마다 평균(약속 C5). 3명이 안 되면 답에 없다.
 const competitorLabel = "경쟁자 평균";
 const noCompetitors = "경쟁자가 3명 이상이면 비교선이 보입니다";
 
-// 레이더 축 하나: 카테고리와 내 값·비교 값(0~100), 그 축에서 값이 모름인 줄 수.
+// 레이더 축 하나: 카테고리와 내 값·비교 값(0~100).
 type Axis = (typeof skillCategories)[number] & {
   mine: number;
   reference: number | null;
-  unknownLines: number;
 };
 
 // 2판 답의 축: 답의 axes에 있는 카테고리만 카테고리 차례로 둔다. 값은 그 축 값과 경쟁자 평균이다(행으로 다시 내지 않는다).
 function answerAxes(
-  lineAxes: NonNullable<PostingLevels["axes"]>,
+  lineAxes: PublicPostingLevels["axes"],
   reference: LvReference | null | undefined,
 ): Axis[] {
   return skillCategories.flatMap((category) => {
@@ -46,7 +31,6 @@ function answerAxes(
         ...category,
         mine: axis.score,
         reference: reference?.axes[code] ?? null,
-        unknownLines: axis.unknownLines,
       },
     ];
   });
@@ -54,11 +38,11 @@ function answerAxes(
 
 // axes가 없는 답(RDS·체험 화면)에서 행이 놓이는 축. usedCodes가 있는 행(LV_STAT)은 점수를 낸 카테고리에만 놓아,
 // LV가 없는(판정 불가) 축이 다른 카테고리의 점수를 받지 않게 한다. RDS 행은 usedCodes가 없어 문장의 카테고리에 놓는다.
-const axisCodes = (row: SavedPostingLevel) =>
+const axisCodes = (row: DisplayPostingRow) =>
   row.usedCodes ?? row.categoryCodes;
 
 // axes가 없는 답의 축: 카테고리마다 그 축에 놓이는 행의 평균. 비교 값은 모든 행에 있을 때만 평균한다.
-function rowAxes(levels: SavedPostingLevel[]): Axis[] {
+function rowAxes(levels: DisplayPostingRow[]): Axis[] {
   return skillCategories.flatMap((category) => {
     const items = levels.filter((row) =>
       axisCodes(row).includes(category.code),
@@ -74,7 +58,6 @@ function rowAxes(levels: SavedPostingLevel[]): Axis[] {
             ? references.reduce((sum, row) => sum + row.referenceScore!, 0) /
               references.length
             : null,
-        unknownLines: 0,
       },
     ];
   });
@@ -84,19 +67,17 @@ export function SavedLevelRadar({
   levels,
   labels,
   axes: lineAxes,
-  unknownAxes,
   reference,
   hints,
 }: {
-  levels: SavedPostingLevel[];
-  // LV_STAT 결과 라벨(PostingLevels.labels). 있으면 한 줄로 보인다. axes가 없는 답에서는 비교 값(파란 선)을 그리지 않는다.
+  levels: DisplayPostingRow[];
+  // LV_STAT 결과 라벨(PostingLevels.labels). axes가 없는 확정 결과에서는 라벨이 있으면 비교선을 숨긴다.
   labels?: string[];
-  // LV_STAT 2판 답의 축 값과 모름 축, 경쟁자 평균(PostingLevels). axes가 있으면 축과 축 값은 axes에서만 낸다(행으로 다시
+  // LV_STAT 2판 답의 공개 축 값과 경쟁자 평균. axes가 있으면 축과 축 값은 axes에서만 낸다(행으로 다시
   // 내지 않는다). 없으면(RDS·체험 화면) 지금처럼 행을 카테고리마다 평균한다.
-  axes?: PostingLevels["axes"];
-  unknownAxes?: PostingLevels["unknownAxes"];
+  axes?: PublicPostingLevels["axes"];
   reference?: LvReference | null;
-  // 라벨 줄 아래에 한 줄씩 보일 안내(1판 결과·기술별 계산 중·매핑 전 공고). 빈 차트에도 보인다.
+  // 매핑을 기다리는 공고 등 사용자에게 필요한 안내. 빈 차트에도 보인다.
   hints?: string[];
 }) {
   const axes = lineAxes ? answerAxes(lineAxes, reference) : rowAxes(levels);
@@ -104,34 +85,12 @@ export function SavedLevelRadar({
     hasVisibleSkillCategory(axisCodes(row)),
   );
   const demo = visibleLevels.some((row) => row.evaluationKind === "DEMO");
-  // 확정 LV(CONFIRMED)에 라벨이 있으면 '(더미)' 자리에 라벨 한 줄을 둔다.
-  const labelLine = !demo && labels?.length ? labels.join(" · ") : null;
   const kinds = new Set(visibleLevels.map((row) => row.referenceKind));
-  // 모름 줄: 값을 아는 줄이 있는 축의 모름인 줄 수와, 줄이 모두 모름인 카테고리(unknownAxes)를 카테고리 차례로 한 줄에.
-  const unknownLine = lineAxes
-    ? skillCategories
-        .flatMap((category) => {
-          const code = category.code as LvCategoryCode;
-          const count =
-            lineAxes[code]?.unknownLines ?? unknownAxes?.[code] ?? 0;
-          return count > 0 ? [`${category.name} ${count}줄`] : [];
-        })
-        .join(" · ")
-    : "";
-  // 라벨·모름·안내 줄. 분석 결과(LV_STAT)에서 점수를 낸 줄이 없는 공고(빈 차트)에도 보인다(어떤 기준의 결과인지).
-  const notes = (
-    <>
-      {labelLine && <p className="saved-level-labels">{labelLine}</p>}
-      {unknownLine && (
-        <p className="saved-level-unknown">모름: {unknownLine}</p>
-      )}
-      {hints?.map((hint) => (
-        <p key={hint} className="saved-level-hint">
-          {hint}
-        </p>
-      ))}
-    </>
-  );
+  const notes = hints?.map((hint) => (
+    <p key={hint} className="saved-level-hint">
+      {hint}
+    </p>
+  ));
   if (!axes.length) {
     return (
       <section className="personal-radar-card saved-level-radar">
@@ -145,7 +104,7 @@ export function SavedLevelRadar({
   // 모든 축에 비교 값이 있으며 비교 값의 종류가 하나일 때만 그린다.
   const hasReference = lineAxes
     ? !!reference && axes.every((axis) => axis.reference !== null)
-    : !labelLine &&
+    : (demo || !labels?.join(" · ")) &&
       axes.every((axis) => axis.reference !== null) &&
       kinds.size === 1;
   const referenceLabel = lineAxes
@@ -155,10 +114,10 @@ export function SavedLevelRadar({
       : kinds.has("VERIFIED_APPLICANTS")
         ? "경쟁자 평균"
         : "공고 기준";
-  // 2판 답의 범례에는 경쟁자 수를 붙인다. 경쟁자는 아무 공개 계정이나 분석한 결과라 본인 확인이 안 된 값이다.
+  // 2판 답의 범례에는 경쟁자 수를 붙인다.
   const legendLabel =
     lineAxes && reference
-      ? `${competitorLabel}(${reference.count}명) · 본인 확인 안 됨`
+      ? `${competitorLabel}(${reference.count}명)`
       : referenceLabel;
   const point = (index: number, radius: number) => {
     const angle = (index * 2 * Math.PI) / axes.length - Math.PI / 2;
@@ -177,7 +136,7 @@ export function SavedLevelRadar({
   const description = axes
     .map(
       (axis) =>
-        `${axis.name}: 내 LV ${axis.mine.toFixed(1)}${hasReference ? `, ${referenceLabel} LV ${axis.reference!.toFixed(1)}` : ""}${axis.unknownLines > 0 ? `, 모름 ${axis.unknownLines}줄` : ""}`,
+        `${axis.name}: 내 LV ${axis.mine.toFixed(1)}${hasReference ? `, ${referenceLabel} LV ${axis.reference!.toFixed(1)}` : ""}`,
     )
     .join(". ");
   return (

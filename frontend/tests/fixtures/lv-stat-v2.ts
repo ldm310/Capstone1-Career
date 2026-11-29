@@ -157,6 +157,33 @@ export function v1Profile(subjectId = "synthetic-subject"): LvProfile {
   };
 }
 
+// HTTP 계약 시험의 기대값. 합성 원본에 진단 필드나 추가 카테고리가 있어도 공개 응답의 키는 고정이다.
+export function expectedMemberProfile(p: LvAnyProfile) {
+  const summary = ({ name, lv }: LvCategory) => ({ name, lv });
+  const { L, O, B, E, D, F, A } = p.categories;
+  return {
+    schema: p.schema,
+    login: p.login,
+    jobId: p.jobId,
+    analyzedAt: p.analyzedAt,
+    repos: {
+      found: p.repos.found,
+      analyzed: p.repos.analyzed,
+      failed: p.repos.failed,
+    },
+    categories: {
+      L: summary(L),
+      O: summary(O),
+      B: summary(B),
+      E: summary(E),
+      D: summary(D),
+      F: summary(F),
+      A: summary(A),
+    },
+    ...(p.schema === "lv-stat-profile/2" ? { phase2: p.phase2 } : {}),
+  };
+}
+
 // 작업자처럼 <dataDir>/lv-stat/profiles/<profileKey>.json에 프로필을 준 그대로 쓰고(폴더 0700, 파일 0600) 그 경로를
 // 돌려준다. profileKey는 sha256(namespace + ":" + subjectId)의 16진수 앞 32자다(CONTRACT.md). 웹의 profileKey를
 // 부르지 않고 여기서 따로 센다.
