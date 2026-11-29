@@ -740,13 +740,16 @@ PAAS_FILES = [  # (규칙 이름, 경로 정규식, 내용 조건(없으면 None
 # 낱말 하나로 맞던 PaaS 줄(Vercel·Netlify·Heroku·Railway·Firebase Hosting·Dokku·CapRover·Koyeb)은 명령 꼴에만 맞춘다(최종 검토 고침):
 # 명령의 시작에 쓴 그 CLI(_cli), 'git push heroku|dokku', 'uses:' 액션 이름(_uses). PaaS 설정 파일은 규칙 이름(RULE_PROVIDERS)이 맡는다.
 # 대상이 적힌 근거의 버킷·함수·파일·호스트·변수 이름에 든 낱말(s3://my-netlify-mirror 등)은 대상이 아니다.
-# 명령의 시작: 줄 맨 앞(YAML '- '·'키:'·블록 스칼라 표시 뒤 포함), 흐름 매핑의 '{키:'·', 키:' 뒤, ; & | ( ` 따옴표 뒤. 그다음 sudo·env·
-# 환경 변수 대입, 패키지 실행기(npx·bunx·pnpx와 그 옵션, pnpm·yarn·bun(dlx·exec·x), npm exec), 경로(./node_modules/.bin/ 등)는 건너뛴다.
+# 명령의 시작: 줄 맨 앞(YAML '- '·'키:'·블록 스칼라 표시 뒤 포함), 흐름 매핑의 '{키:'·', 키:' 뒤, ; & | ( ` 따옴표 뒤, ssh [옵션] <대상> 뒤
+# (따옴표 없는 원격 명령. 대상은 '-'로 시작하지 않음). 그다음 sudo·env·exec·nohup·time과 환경 변수 대입, 패키지 실행기(npx·bunx·pnpx와
+# 그 옵션, pnpm·yarn·bun(dlx·exec·x), npm exec), 경로($(npm bin)/ 같은 $(…)/, ./node_modules/.bin/ 등)는 건너뛴다.
 # 명령 이름 끝은 @판(npx netlify-cli@17) 뒤의 빈칸·줄 끝·따옴표·; & | ) `다(vercel-deploy.sh 같은 다른 이름은 아님).
-_CMD_AT = (r'(?:^\s*(?:-\s+)?(?:[\w-]+\s*:\s*(?:[|>][-+]?\s*)?)?|[{,]\s*[\w-]+\s*:\s*|[;&|(`\'"]\s*)'
-           r'(?:sudo\s+)?(?:env\s+)?(?:\w+=\S*\s+)*'
+# 줄 글의 ${{ … }}는 분류기처럼 X로 바꾼 뒤 본다(deploy_providers. 빈칸 든 값의 환경 변수 대입 뒤 명령도 찾게).
+_CMD_AT = (r'(?:^\s*(?:-\s+)?(?:[\w-]+\s*:\s*(?:[|>][-+]?\s*)?)?|[{,]\s*[\w-]+\s*:\s*|[;&|(`\'"]\s*'
+           r'|\bssh\s+(?:-\w+(?:\s+[^\s-]\S*)?\s+)*[^\s-]\S*\s+)'
+           r'(?:(?:sudo|env|exec|nohup|time)\s+|\w+=\S*\s+)*'
            r'(?:(?:npx|bunx|pnpx)\s+(?:-{1,2}[\w-]+(?:=\S+)?\s+)*|(?:pnpm|yarn|bun)\s+(?:dlx\s+|exec\s+|x\s+)?|npm\s+exec\s+(?:--\s+)?)?'
-           r'(?:[\w.-]*/)*')
+           r'(?:\$\([^()\s]*(?:\s+[^()\s]+)*\)/)?(?:[\w.-]*/)*')
 _CMD_END = r'(?:@[\w.^~-]+)?(?=\s|$|[\'";&|)`])'
 
 
@@ -803,11 +806,12 @@ def deploy_providers(rule, line):
     """배포 근거 하나(규칙 이름 'deploy.<규칙>@…', 근거 줄 글) -> 대상 원어 이름 목록(정렬·고유). 대상을 모르면 []
     규칙 이름의 끝 마디가 UNKNOWN_TARGET(ssh·scp·rsync·셀프 호스트·배포 스크립트 이름만)이면 []다. 다만 그 줄에 대상이 적힌 배포 명령
     (classify_cmd의 kind가 TARGET_KINDS)이 함께 있으면 '만'이 아니라서 그 명령과 같은 이름(줄 글에 맞는 PROVIDERS 이름 모두)을 낸다.
-    줄 글의 주석(따옴표 밖 맨 앞 # 또는 공백 뒤 #부터, mask_sh)은 근거가 아니라서 보지 않는다. 분류기(YAML 읽개·classify_cmd)도 주석을 떼고 본다."""
+    줄 글의 주석(따옴표 밖 맨 앞 # 또는 공백 뒤 #부터, mask_sh)은 근거가 아니라서 보지 않는다. 분류기(YAML 읽개·classify_cmd)도 주석을 떼고 본다.
+    ${{ … }}(Actions 식)는 워크플로 분류기와 같이 먼저 X로 바꾼다(SECRET_TAIL. 그 안의 빈칸·# 때문에 명령 시작을 놓치지 않게)."""
     key = rule.split('@', 1)[0].removeprefix('deploy.')
     if key in RULE_PROVIDERS:
         return sorted(set(RULE_PROVIDERS[key]))
-    t = mask_sh(line)
+    t = mask_sh(SECRET_TAIL.sub('X', line))
     if key.rsplit('.', 1)[-1] in UNKNOWN_TARGET and not any(kind in TARGET_KINDS for _, kind, _ in classify_cmd(t)):
         return []
     return sorted({n for rx, names in PROVIDERS if re.search(rx, t, re.I) for n in names})

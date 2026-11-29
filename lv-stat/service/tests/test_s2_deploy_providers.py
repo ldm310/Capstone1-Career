@@ -114,7 +114,21 @@ ANCHOR_KEEP_CASES = [("deploy.wf.cmd.paas-cli@spike1", "        run: npx vercel 
                      ("deploy.wf.uses.paas-deploy-action@spike1", "      - uses: bervProject/railway-deploy@main", ["Railway"]),
                      ("deploy.wf.uses.paas-deploy-action@spike1", "      - uses: dokku/github-action@master", ["Dokku"]),
                      ("deploy.wf.uses.paas-deploy-action@spike1", "      - uses: caprover/deploy-from-github@v1.1.2", ["CapRover"]),
-                     ("deploy.wf.uses.paas-deploy-action@spike1", "      - {name: ship, uses: koyeb/action-git-deploy@v1}", ["Koyeb"])]
+                     ("deploy.wf.uses.paas-deploy-action@spike1", "      - {name: ship, uses: koyeb/action-git-deploy@v1}", ["Koyeb"]),
+                     # 다시 검토 고침(N1): 환경 변수 값이 빈칸 든 ${{ … }}여도 명령 시작을 찾는다(분류기처럼 ${{ … }}를 X로 바꾸고 봄)
+                     ("deploy.wf.cmd.paas-cli@spike1", "        run: HEROKU_API_KEY=${{ secrets.HEROKU_API_KEY }} heroku container:release web -a app",
+                      ["Heroku"]),
+                     ("deploy.wf.cmd.paas-cli@spike1", "        run: VERCEL_ORG_ID=${{ secrets.O }} VERCEL_PROJECT_ID=${{ secrets.P }} npx vercel --prod",
+                      ["Vercel"]),
+                     # 다시 검토 고침(N2): ssh 대상 뒤 따옴표 없는 원격 명령, exec·nohup·time 앞머리, $(npm bin)/ 경로
+                     ("deploy.wf.cmd.ssh-scp-rsync@spike1", "        run: ssh u@h dokku ps:rebuild app", ["Dokku"]),
+                     ("deploy.script.name+cmd.ssh-scp-rsync@spike1", "ssh -i ~/.ssh/key.pem -o StrictHostKeyChecking=no u@h dokku ps:rebuild app",
+                      ["Dokku"]),
+                     ("deploy.script.name+cmd.paas-cli@spike1", "exec railway up --detach", ["Railway"]),
+                     ("deploy.script.name+cmd.paas-cli@spike1", "nohup caprover deploy -a app &", ["CapRover"]),
+                     ("deploy.wf.cmd.paas-cli@spike1", "        run: time npx netlify deploy --prod", ["Netlify"]),
+                     ("deploy.wf.cmd.paas-cli@spike1", "        run: $(npm bin)/vercel deploy --prod", ["Vercel"]),
+                     ("deploy.wf.cmd.paas-cli@spike1", "        run: $(yarn bin)/firebase deploy --only hosting", ["Firebase Hosting"])]
 # 한 레포에 내보내는 근거와 아닌 것을 섞는다. 워크플로: 꺼진 배포 단계(if: false, 7번 줄)와 레지스트리 push만 하는 단계(9번 줄).
 # GitLab CI: 한 줄에 Terraform 적용과 kubectl 배포(4번 줄). README: 배포 주소(3번 줄, 흔적).
 OFF_WF = ("name: ship\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n"
