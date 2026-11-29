@@ -160,7 +160,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(classify.from_llm({**empty, 'exclude': 'qsh'}, self.d)[0]['reason'], 'qsh')
         self.assertEqual(classify.from_llm({**empty, 'exclude': 'no'}, self.d)[0]['reason'], 'none')
 
-    def test_map_version(self): self.assertEqual(classify.map_version(self.d), self.d.dict_version + '/2026-11-29.1')
+    def test_map_version(self): self.assertEqual(classify.map_version(self.d), self.d.dict_version + '/2026-11-29.2')
 
     # ---- 아래는 계획 A6 Step 1 밖의 시험: 브리프의 차례·판정 중 위 시험이 지키지 못하는 것 ----
 
@@ -280,13 +280,44 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual((d.fields['names'], d.unknown),
                          ([nm('Spring', 'backend_framework', 'B', 'choose'), nm(u, 'backend_framework', 'B', 'choose')], 1))
 
-    def test_unknown_team_tech_needs_capability_codes(self):   # 모르는 능력·'기타'·apply가 빈 능력(categories가 있어도)에는 예약 칸이 없다(셈만 한다)
+    def test_unknown_team_tech_needs_capability_codes(self):   # 모르는 능력·'기타'·apply가 빈 능력(categories가 있어도)에는 능력의 예약 칸이 없다. 최종 고침 2: 그래서 묻는다
         for cap, want in (('기타', (True, 'undecided', None, 1)), ('없는 능력', (True, 'undecided', None, 2)),
-                          ('MSA', (False, 'excluded', 'none', 1)), ('서버리스·호스팅', (False, 'excluded', 'none', 1))):
+                          ('MSA', (True, 'excluded', 'none', 1)), ('서버리스·호스팅', (True, 'excluded', 'none', 1))):
             with self.subTest(cap=cap):
                 d = self.r.decide('XyzTool 사용 경험', [req(cap, '모두', [(None, 'XyzTool')])])
                 self.assertEqual((d.ask, d.fields['status'], d.fields['reason'], d.unknown), want)
                 self.assertEqual(d.fields['names'], [])
+
+    # ---- 최종 검토 고침 2: 칸을 둘 수 없는 정의에 없는 팀 기술 → 묻고, 규칙만 쓸 때는 줄의 카테고리마다 예약 칸(「모름」) ----
+
+    def test_unknown_team_tech_without_capability_cell_asks(self):   # '기타'·모르는 능력: 줄 글이 B를 정해도 카테고리 LV 전체가 아니라 「모름」
+        u = '정의에 없는 이름'
+        for cap, unknown in (('기타', 1), ('없는 능력', 2)):
+            with self.subTest(cap=cap):
+                self.assertIsNone(self.d.canonical('Laravel'))                   # 전제: 정의에 없는 기술
+                d = self.r.decide('Laravel 기반 백엔드 개발 경험', [req(cap, '모두', [(None, 'Laravel')])])
+                self.assertEqual((d.ask, d.fields['status'], d.fields['categories'], d.fields['names'], d.fields['source'],
+                                  d.unknown), (True, 'mapped', ['B'], [nm(u, 'other', 'B', 'all')], 'rule', unknown))
+
+    def test_unknown_team_tech_cells_on_every_final_category(self):   # 칸은 규칙 답의 카테고리마다, 팀 관계로. 아는 이름이 있으면 웹은 그 값을 쓴다(C4 규칙 2)
+        u = '정의에 없는 이름'
+        d = self.r.decide('XyzMesh·Kubernetes 기반 MSA 경험', [req('MSA', '택1', [(None, 'XyzMesh')])])
+        self.assertEqual((d.ask, d.fields['categories'], d.fields['names'], d.fields['source']),
+                         (True, ['O'], [nm('Kubernetes', 'container', 'O', 'none'), nm(u, 'other', 'O', 'choose')], 'team'))
+        d = self.r.decide('Spring 또는 Laravel 기반 AWS 서버 개발', [req('기타', '택1', [('Spring', 'Spring'), (None, 'Laravel')])])
+        self.assertEqual((d.ask, d.fields['categories'], d.fields['names']),
+                         (True, ['O', 'B'], [nm('AWS', 'cloud', 'O', 'none'), nm('Spring', 'backend_framework', 'B', 'choose'),
+                                             nm(u, 'other', 'O', 'choose'), nm(u, 'other', 'B', 'choose')]))
+
+    def test_unknown_team_tech_with_capability_cell_not_asked(self):   # 능력의 칸을 둘 수 있으면 묻지 않는다(줄기 그대로)
+        d = self.r.decide('XyzFramework 기반 백엔드 개발', [req('백엔드 프레임워크', '모두', [(None, 'XyzFramework')])])
+        self.assertEqual((d.ask, d.fields['names']), (False, [nm('정의에 없는 이름', 'backend_framework', 'B', 'all')]))
+
+    def test_unknown_team_tech_cell_reaches_llm_answer(self):   # LLM을 쓰면 규칙의 칸은 LLM 카테고리 안의 것만 남고 팀 관계를 지킨다
+        u = '정의에 없는 이름'
+        rule = self.r.decide('Laravel 기반 백엔드 개발 경험', [req('기타', '택1', [(None, 'Laravel')])])
+        f, unk = classify.from_llm({**EMPTY_LLM, 'categories': ['B'], 'names': ['Laravel'], 'exclude': 'no'}, self.d, rule.fields)
+        self.assertEqual((f['categories'], f['names'], f['source'], unk), (['B'], [nm(u, 'other', 'B', 'choose')], 'llm', 1))
 
     def test_unknown_team_tech_on_screen_line(self):   # 화면 말 줄: 예약 칸(능력 apply B)에 when 줄의 대체 답 F를 더해 묻는다
         d = self.r.decide('XyzAPI 연동 화면 개발', [req('API 설계', '모두', [(None, 'XyzAPI')])])
@@ -427,7 +458,7 @@ class ClassifyTest(unittest.TestCase):
                          (True, 'mapped', ['B'], [nm('정의에 없는 이름', 'other', 'B', 'all')], 1))
 
     def test_map_version_order(self):   # 정의 판이 앞, 규칙 판이 뒤(두 판 글이 같아도 차례를 가린다)
-        self.assertEqual(classify.map_version(types.SimpleNamespace(dict_version='2026-11-28.99')), '2026-11-28.99/2026-11-29.1')
+        self.assertEqual(classify.map_version(types.SimpleNamespace(dict_version='2026-11-28.99')), '2026-11-28.99/2026-11-29.2')
 
 
 if __name__ == '__main__':

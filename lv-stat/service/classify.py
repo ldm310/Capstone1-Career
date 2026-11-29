@@ -31,9 +31,11 @@
   apply 빔, qsh)이 맞았는데 줄에 인증 말(능력 말 + AUTH_WORDS)도 있으면 그 줄 대신 능력의 몫(B)을 대체 답으로 두고 묻는다(④).
 - LLM에 보낼 줄(Decision.ask): ① 아무것도 정하지 못한 줄(undecided) ② 화면 말 때문에 B·F를 고르지 못한 능력(기술이 정한
   요건도) ③ 자격증 말과 카테고리가 같이 있는 줄 ④ 보안 일반 말과 인증 말이 같이 있는 보안·인증 줄(부록 A 8번은 인증 뜻을 B로,
-  보안 일반을 없음으로 가른다. 설계 3장: 다른 카테고리가 같이 있으면 그것으로 낸다). ②·③·④의 칸은 규칙의 가장 나은 답(대체
-  답)이라 LLM을 쓸 수 없으면 그것을 쓴다(A9). 기술이 정한 ②의 대체 답은 기술의 답에 when 줄의 답을 더한 것이다(화면 말이면
-  B + F). ④의 대체 답은 B다.
+  보안 일반을 없음으로 가른다. 설계 3장: 다른 카테고리가 같이 있으면 그것으로 낸다) ⑤ 능력의 예약 칸을 둘 수 없는 정의에 없는
+  팀 기술이 있는 줄(모르는 능력·'기타'·apply ∩ CODES가 빈 능력. 보안 일반 줄로 뺀 것은 아니다). ②~⑤의 칸은 규칙의 가장 나은
+  답(대체 답)이라 LLM을 쓸 수 없으면 그것을 쓴다(A9). 기술이 정한 ②의 대체 답은 기술의 답에 when 줄의 답을 더한 것이다(화면
+  말이면 B + F). ④의 대체 답은 B다. ⑤의 대체 답은 규칙 답의 카테고리마다 예약 칸(능력의 종류, 없으면 other; 팀 관계)을 더한
+  것이다. 그래서 웹은 그 카테고리를 카테고리 LV 전체(C4 규칙 5)가 아니라 「모름」으로 낸다(아는 이름이 같이 있으면 그 값).
 - Decision.unknown은 정의에 없는 팀 기술 이름과 팀 능력 이름의 수다.
 - from_llm은 LLM 결과 하나를 같은 칸으로 바꾼다(source llm). exclude가 qsh·none이고 LLM 자신의 카테고리가 없으면 그 뺌이
   이긴다. 아니면 그 몫에 카테고리가 있을 때 규칙이 찾은 이름(확실하다)과 예약 칸을 그 관계와 함께 앞에 둔다. 그래서 같은 이름은
@@ -47,7 +49,7 @@ from dataclasses import dataclass, field
 import linescan
 from defs import BRANCHES, CODES, RELATIONS
 
-RULES_VERSION = '2026-11-29.1'
+RULES_VERSION = '2026-11-29.2'
 RELATION = {'예시': 'example', '택1': 'choose', '모두': 'all', '능력만': 'none'}
 OTHER_CAP = '기타'
 UNKNOWN_NAME = '정의에 없는 이름'      # 정의에 없는 이름의 칸에 쓰는 예약 이름(정의의 이름·별칭이 아니다)
@@ -186,6 +188,7 @@ class Rules:
         """줄 글과 그 줄의 팀 요건(백엔드 상세의 requirements[]: {capabilityName, relation, otherName, techs: [{techName,
         writtenName}]})으로 Decision(fields, ask, unknown)을 낸다."""
         p, fallback, ask, unknown, team = Parts(), Parts(), False, 0, False
+        orphans = set()                                       # 능력의 칸을 둘 수 없는 정의에 없는 팀 기술: (종류, 팀 관계)
         for req in requirements or ():
             cap = self.defs.capabilities.get(req.get('capabilityName'))
             relation = RELATION.get(req.get('relation'), 'none')
@@ -197,9 +200,15 @@ class Rules:
                 else:
                     unresolved += 1
             unknown += unresolved + (cap is None)
-            if unresolved and cap is not None:                # 정의에 없는 팀 기술: 능력의 종류와 능력이 줄 글로 정한 apply로 예약 칸
-                p.reserved |= _reserved(cap, self._line_row(cap, text)[0], relation)
-            if cap is None or cap['name'] == OTHER_CAP:      # 쓸 수 있는 팀 자료가 아니다: 기술 이름만 쓴다
+            usable = cap is not None and cap['name'] != OTHER_CAP   # 쓸 수 있는 팀 자료인가
+            if unresolved:                                    # 정의에 없는 팀 기술: 능력의 종류와 능력이 줄 글로 정한 apply로 예약 칸
+                row = self._line_row(cap, text)[0] if usable else None
+                cells = _reserved(cap, row, relation) if usable else set()
+                p.reserved |= cells
+                if not cells and not _general_security(row):  # 칸을 둘 수 없다(보안 일반 뺌이 아님): 묻는다. 규칙만 쓸 때의 칸은 아래
+                    ask = True
+                    orphans.add(((cap['kind'] if usable else None) or 'other', relation))
+            if not usable:                                    # 쓸 수 있는 팀 자료가 아니다: 기술 이름만 쓴다
                 p.add_names(names, relation)
                 continue
             team = True
@@ -233,7 +242,11 @@ class Rules:
                 hit, hit_ask = self._apply(self.defs.capabilities[name], text, kinds=True)
                 (fallback if hit_ask else p).merge_in(hit)
                 ask |= hit_ask
-        fields = finish(p.merge(fallback), self.defs, 'team' if team else 'rule')
+        merged, source = p.merge(fallback), 'team' if team else 'rule'
+        fields = finish(merged, self.defs, source)
+        if orphans and fields['categories']:                  # 규칙만 쓸 때: 줄의 카테고리마다 예약 칸(웹은 카테고리 LV 전체가 아니라 「모름」)
+            merged.reserved |= {(kind, c, relation) for kind, relation in orphans for c in fields['categories']}
+            fields = finish(merged, self.defs, source)
         ask = ask or fields['status'] == 'undecided' or (f.conflict and bool(fields['categories']))
         return Decision(fields, ask, unknown)
 
