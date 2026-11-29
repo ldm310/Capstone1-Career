@@ -538,6 +538,8 @@ const catalogField = z.union([
       max: revision,
       enums: enums.optional(),
       identifiers: z.array(key).optional(),
+      targetIdentifier: key.optional(),
+      boundEnums: z.record(key, key).optional(),
     }),
   }),
 ]);
@@ -574,7 +576,10 @@ const publicCatalogSchema: z.ZodType<ReviewCatalog> = z.object({
               ),
               semanticFields: z.array(catalogField),
               requiredFactKinds: z.array(key),
+              conditionalFactKinds: enums.optional(),
               sdkOperations: enums.optional(),
+              sdkTargetOperations: z.record(key, enums).optional(),
+              excludedAuthOperations: z.array(z.string()).optional(),
             }),
           ),
         }),
@@ -809,6 +814,7 @@ function memberView(m: Member, ob: Row | null, log: Ledger): ReviewMember {
 function evidence(item: Row, option?: ReviewOption) {
   const allowed = new Set([
     ...(option?.requiredFactKinds ?? []),
+    ...Object.values(option?.conditionalFactKinds ?? {}).flat(),
     "counterexample",
     "scope_coverage",
   ]);
@@ -1006,6 +1012,13 @@ function sameKeys(value: Row, allowed: string[]) {
     allowed.every((k) => Object.hasOwn(value, k))
   );
 }
+function safeIdentifier(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[A-Za-z][A-Za-z0-9_-]{0,47}$/.test(value) &&
+    !sensitive.test(value)
+  );
+}
 function checkField(
   field: ReviewSemanticField,
   value: unknown,
@@ -1058,14 +1071,22 @@ function checkField(
     if (
       !enums.every(
         ([k, values]) =>
-          typeof unit[k] === "string" && values.includes(unit[k] as string),
-      ) ||
-      !names.every(
-        (k) =>
           typeof unit[k] === "string" &&
-          /^[A-Za-z][A-Za-z0-9_-]{0,47}$/.test(unit[k] as string) &&
-          !sensitive.test(unit[k] as string),
-      )
+          (values.includes(unit[k] as string) ||
+            (allowed.boundEnums?.[k] &&
+              safeIdentifier(unit[k]) &&
+              unit[k] === local[allowed.boundEnums[k]])),
+      ) ||
+      !names.every((k) => {
+        const name = unit[k];
+        return (
+          typeof name === "string" &&
+          (k === allowed.targetIdentifier
+            ? name.split(":").length <= 2 &&
+              name.split(":").every(safeIdentifier)
+            : safeIdentifier(name))
+        );
+      })
     )
       return false;
     if (
@@ -1087,6 +1108,70 @@ function checkField(
   }
   return true;
 }
+function checkBaas(option: ReviewOption, unit: Row, bindings: Row[]) {
+  const sdk = String(unit.sdk),
+    target = String(unit.collection),
+    operation = String(unit.operation);
+  const groups = option.sdkTargetOperations?.[sdk];
+  demand(groups, 422);
+  const local = bindings.find((u) => u.factId === unit.anchorFactId);
+  if (local?.baasOperation !== undefined)
+    demand(local.baasOperation === operation, 422);
+  if (target.includes(":")) {
+    demand(groups[target.split(":")[0] + ":"]?.includes(operation), 422);
+  } else {
+    demand(
+      groups.collection.includes(operation) ||
+        groups[target]?.includes(operation) ||
+        (sdk === "supabase" &&
+          target === "auth" &&
+          safeIdentifier(operation) &&
+          local?.baasOperation === operation &&
+          !option.excludedAuthOperations?.includes(operation)),
+      422,
+    );
+  }
+}
+
+function checkRequiredFacts(opt: ReviewOption, semantic: Row, selected: Row[]) {
+  const required = new Set(opt.requiredFactKinds);
+  const conditions = opt.conditionalFactKinds ?? {};
+  if (opt.id === "db.depth.unruled") {
+    const tuning = rows(semantic.operations)
+      .filter((u) => u.criterion === "tuning")
+      .map((u) => selected.find((f) => f.id === u.anchorFactId)?.relation);
+    const expected = new Set(tuning);
+    demand(expected.size === tuning.length, 422);
+    for (const kind of conditions["operations.criterion:tuning"]) {
+      if (tuning.length) required.add(kind);
+      const found = new Set(
+        selected.filter((f) => f.kind === kind).map((f) => f.relation),
+      );
+      demand(
+        found.size === expected.size &&
+          [...expected].every((r) => found.has(r)),
+        422,
+      );
+    }
+  } else {
+    const fields =
+      opt.id === "API7.external_call" && semantic.callType === "internal"
+        ? { callType: "internal" }
+        : semantic;
+    for (const [k, v] of Object.entries(fields)) {
+      if (typeof v === "string")
+        for (const kind of conditions[k + ":" + v] ?? []) required.add(kind);
+    }
+    if (new Set(selected.map((f) => f.kind)).size > 1)
+      demand(new Set(selected.map((f) => f.relation)).size === 1, 422);
+  }
+  const kinds = new Set(selected.map((f) => String(f.kind)));
+  demand(
+    required.size === kinds.size && [...required].every((k) => kinds.has(k)),
+    422,
+  );
+}
+
 function checkLink(item: Row, cmd: LinkCommand, cat: ReviewCatalog) {
   const opt = optionFor(cat, item);
   demand(
@@ -1119,10 +1204,6 @@ function checkLink(item: Row, cmd: LinkCommand, cat: ReviewCatalog) {
     422,
   );
   const kinds = new Set(selected.map((f) => String(f.kind)));
-  demand(
-    kinds.size < 2 || new Set(selected.map((f) => f.relation)).size === 1,
-    422,
-  );
   const typed = [
     "API4.response_shape",
     "API7.external_call",
@@ -1131,23 +1212,20 @@ function checkLink(item: Row, cmd: LinkCommand, cat: ReviewCatalog) {
   if (cmd.verdict === "fail" && !typed) {
     demand(
       !Object.keys(semantic).length &&
+        new Set(selected.map((f) => f.relation)).size === 1 &&
         (kinds.has("counterexample") || kinds.has("scope_coverage")) &&
         [...kinds].every((k) =>
           [
             "counterexample",
             "scope_coverage",
             ...opt.requiredFactKinds,
+            ...Object.values(opt.conditionalFactKinds ?? {}).flat(),
           ].includes(k),
         ),
       422,
     );
     return;
   }
-  demand(
-    kinds.size === opt.requiredFactKinds.length &&
-      opt.requiredFactKinds.every((k) => kinds.has(k)),
-    422,
-  );
   demand(
     Object.keys(semantic).every((k) =>
       opt.semanticFields.some((f) => f.key === k),
@@ -1161,13 +1239,10 @@ function checkLink(item: Row, cmd: LinkCommand, cat: ReviewCatalog) {
         : !field.required,
       422,
     );
+  checkRequiredFacts(opt, semantic, selected);
   if (opt.id === "fe.api_url" || opt.id === "fe.api_file") {
     demand(Object.keys(semantic).length === 1, 422);
-    for (const unit of rows(semantic.baas))
-      demand(
-        opt.sdkOperations?.[String(unit.sdk)]?.includes(String(unit.operation)),
-        422,
-      );
+    for (const unit of rows(semantic.baas)) checkBaas(opt, unit, bindings);
   }
   if (typed) {
     let verdict: string;
@@ -1184,7 +1259,9 @@ function checkLink(item: Row, cmd: LinkCommand, cat: ReviewCatalog) {
           ? "exempt"
           : semantic.timeout === "yes" && semantic.failureHandling === "yes"
             ? "accept"
-            : "fail";
+            : semantic.timeout === "no" || semantic.failureHandling === "no"
+              ? "fail"
+              : "needs_evidence";
     else if (
       semantic.kind === "admin" ||
       semantic.kind === "none" ||
@@ -1201,7 +1278,13 @@ function checkLink(item: Row, cmd: LinkCommand, cat: ReviewCatalog) {
       demand(checked === (semantic.owner_check === "yes"), 422);
       verdict = checked ? "accept" : "fail";
     }
-    demand(selected.length === 1 && verdict === cmd.verdict, 422);
+    const primary = selected.filter((f) => f.kind === opt.requiredFactKinds[0]);
+    demand(
+      primary.length === 1 &&
+        bindings.some((u) => u.factId === primary[0].id) &&
+        verdict === cmd.verdict,
+      422,
+    );
   }
 }
 

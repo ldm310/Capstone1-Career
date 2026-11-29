@@ -1,5 +1,5 @@
 import { expect, test as base } from "@playwright/test";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
@@ -645,5 +645,49 @@ test("같은 ID를 두 근거나 출처에 붙인 관측은 판정 명령을 만
     expect(
       (await call("decisions", "", { ...fx.request.command, ...owner })).status,
     ).toBe(422);
+  }
+});
+
+test("작업자와 웹이 조건별 사실·단위·SDK 동작을 같은 계약으로 검사한다", async () => {
+  const { fx, owner, ob } = await currentObservation();
+  const op = path.join(relativeReview, "members", memberId, jobId + ".json");
+  for (const example of fx.optionCases) {
+    await put(op, { ...ob, items: [example.item] });
+    const cmd = { ...example.command, ...owner, requestId: randomUUID() };
+    const detail = await call("items", itemsQuery + "&itemId=" + cmd.itemId);
+    expect(detail.status, example.case).toBe(200);
+    expect(detail.body.choices[0].factIds, example.case).toEqual(
+      expect.arrayContaining(cmd.selectedFactIds),
+    );
+    expect((await call("decisions", "", cmd)).status, example.case).toBe(
+      example.valid ? 202 : 422,
+    );
+  }
+  const firebase = fx.optionCases.find(
+    (e: { case: string }) => e.case === "firestore_get_count",
+  );
+  const item = structuredClone(firebase.item);
+  item.localUnits[0].baasOperation = "signInWithOtp";
+  await put(op, { ...ob, items: [item] });
+  for (const [operation, expected] of [
+    ["signInWithOtp", 202],
+    ["update", 422],
+  ] as const) {
+    const cmd = {
+      ...firebase.command,
+      ...owner,
+      requestId: randomUUID(),
+      semantic: {
+        baas: [
+          {
+            anchorFactId: "f0",
+            sdk: "supabase",
+            collection: "auth",
+            operation,
+          },
+        ],
+      },
+    };
+    expect((await call("decisions", "", cmd)).status, operation).toBe(expected);
   }
 });
