@@ -365,9 +365,12 @@ class _Tags:
 
 
 def _code_repo(repo, cx, units, det, tags, kind_of):
-    """레포 하나의 코드 꼬리표(머리 설명의 읽는 파일·근거 넷)."""
+    """레포 하나의 코드 꼬리표(머리 설명의 읽는 파일·근거 넷). 내 커밋이 건드리지 않았고(own_touched 밖) 내 줄 범위(my_ranges)도 없는
+    파일은 내 줄이 없으므로(RepoCtx.own_lines가 빈 set) 파일 종류·detect.files glob을 보기 전에 건너뛴다(큰 레포에서 느리지 않게)."""
     want = []
     for f in repo.files:
+        if f['path'] not in cx.own_touched and not f.get('my_ranges'):
+            continue
         path, kind = f['path'], kind_of(f)
         if kind in SKIP_KINDS or (f.get('size') or 0) > MAX_READ or ENV_FILE.search(path):
             continue

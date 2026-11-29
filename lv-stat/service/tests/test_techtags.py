@@ -104,6 +104,37 @@ class TechTagsPureTest(unittest.TestCase):
         JS = "import x from './x';\nimport { S3Client } from '@aws-sdk/client-s3';\nconst r = require('react');\n"
         self.assertEqual(T.code_tags("web/a.js", JS, {1, 2, 3}, det), [("S3", 2, "import"), ("React", 3, "import")])
 
+    def test_code_repo_skips_files_without_my_lines_before_globs(self):
+        # 큰 레포(30만 파일)에서 느리지 않게: 내 커밋이 건드리지 않았고(own_touched 밖) 내 줄 범위(my_ranges)도 없는 파일은 detect.files
+        # glob을 맞춰 보기 전에 건너뛴다. 그런 파일은 own_lines가 빈 set이라 앞판에도 꼬리표가 없었다(꼬리표·근거는 그대로).
+        det = T.index_detect(self.D)
+        calls, real = [], det.file_names
+        det.file_names = lambda p: calls.append(p) or real(p)
+        files = [{"path": "assets/img%05d.png" % i, "kind": "other", "size": 10, "my_ranges": None} for i in range(2000)]
+        files += [{"path": "Dockerfile", "kind": "other", "size": 20, "my_ranges": [[2, 2]]},         # 내 줄 범위가 있음
+                  {"path": "deploy/Dockerfile", "kind": "other", "size": 20, "my_ranges": []},      # 남의 파일(범위 빔, 안 건드림)
+                  {"path": "api/Dockerfile", "kind": "other", "size": 20, "my_ranges": None}]       # 내 커밋이 건드림(색인이 blame 안 함)
+
+        class Repo:
+            pass
+
+        class Cx:
+            own_touched = {"api/Dockerfile"}
+
+            def own_lines(self, path):           # RepoCtx.own_lines와 같은 뜻의 합성 값
+                return {"Dockerfile": {2}, "api/Dockerfile": {1}}.get(path, set())
+
+            def texts(self, paths):
+                return {p: "FROM x\nRUN y\n" for p in paths}
+
+        repo = Repo()
+        repo.files = files
+        tags = T._Tags(self.D)
+        T._code_repo(repo, Cx(), T.Units("01-big", [""]), det, tags, lambda f: f["kind"])
+        self.assertEqual(sorted(set(calls)), ["Dockerfile", "api/Dockerfile"])            # glob을 맞춰 본 경로는 내 줄이 있을 수 있는 둘뿐
+        self.assertEqual(tags.evidence, {"01-big": {"Docker": [{"path": "Dockerfile", "line": 2, "how": "file"},
+                                                               {"path": "api/Dockerfile", "line": 1, "how": "file"}]}})
+
     def test_index_detect_rules(self):
         """잴 수 없는(detectable 거짓) 기술의 detect 줄은 꼬리표를 내지 않는다(Review Focus 2). 모르는 접두어는 ValueError."""
         data = copy.deepcopy(MINI_DEFS)
