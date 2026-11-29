@@ -31,7 +31,7 @@ BLOCK_CONTENT = re.compile(
 SOURCE_EXT = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".vue", ".svelte", ".java",
               ".kt", ".kts", ".swift", ".dart", ".go", ".rs", ".cs", ".rb", ".php", ".sql", ".graphql",
               ".html", ".css", ".yaml", ".yml", ".json", ".toml", ".xml", ".properties", ".gradle",
-              ".sh", ".tf", ".conf", ".cfg", ".ini", ".scala", ".ex", ".exs"}
+              ".astro", ".pug", ".jade", ".marko", ".elm", ".sh", ".tf", ".conf", ".cfg", ".ini", ".scala", ".ex", ".exs"}
 MAX_BYTES = 300_000  # S2 blame 상한
 MAX_MATERIAL = 128
 EVIDENCE_REVISION = "pinned-source-1"

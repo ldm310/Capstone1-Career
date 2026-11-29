@@ -21,6 +21,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from review_evidence import safe_path  # noqa: E402
 import ghapi as G  # noqa: E402
 import s2lib as L  # noqa: E402
 
@@ -408,11 +410,15 @@ def index_repo(pid, login, r):
     failed = []                      # blame이 실패한 파일. 표시한 레포만 partial.blame_failed에 남긴다
     for f in files:
         f['my_ranges'], f['lines'] = None, None
-        if f['kind'] in ('code', 'config', 'migration', 'test') and (f.get('size') or 0) <= MAX_BLAME and f['path'] in touched:
+        # Astro는 Linguist markup(other)이지만 F 검토에 실제 본인 줄이 필요하다.
+        review_astro = (f['kind'] == 'other' and f['path'].lower().endswith('.astro')
+                        and f.get('mode') in ('100644', '100755') and safe_path(f['path']))
+        blameable = f['kind'] in ('code', 'config', 'migration', 'test') or review_astro
+        if blameable and (f.get('size') or 0) <= MAX_BLAME and f['path'] in touched:
             f['my_ranges'], f['lines'] = blame(d, f, own_shas)
             if f['my_ranges'] is None:
                 failed.append(f['path'])
-        elif f['kind'] in ('code', 'config', 'migration', 'test') and f['path'] not in touched:
+        elif blameable and f['path'] not in touched:
             f['my_ranges'] = []
         f['my_lines'] = sum(b - a + 1 for a, b in f['my_ranges']) if f['my_ranges'] else 0
     prs = []
