@@ -231,6 +231,22 @@ def file_sha256(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+# 정의 판 지킴이(최종 검토 고침 5): 판(dictVersion) → 그 판의 techs.json 내용 해시(tables_sha256: dictVersion 칸을 뺀 JSON).
+# 표(defs_build.py)·팀 사전·lv_dict가 바뀌어 techs.json을 다시 만들면 내용 해시가 바뀐다. DICT_VERSION을 올리지 않았으면
+# test_dict_version_moves_with_tables가 실패한다.
+# 고치는 법: defs_build.DICT_VERSION을 올리고 다시 만든 뒤(python3 -I lv-stat/service/defs_build.py), 새 판과 시험이 실패하며
+# 알린 해시를 아래에 한 줄로 더한다. 이미 적힌 줄은 고치지 않는다(판 하나에 내용 하나. 판을 올리지 않고 해시만 바꾸면 안 된다).
+DICT_PINS = {
+    '2026-11-28.1': '8099f71969ac34edec1184b95928176feeb4146c950b0dd3ba5f53096cce2bea',
+}
+
+
+def tables_sha256(data):
+    """정의(JSON 값)에서 dictVersion 칸을 뺀 내용의 sha256. 글 꼴(들여쓰기·칸 차례)과 관계없게 sort_keys·빈칸 없는 꼴로 센다."""
+    body = {k: v for k, v in data.items() if k != 'dictVersion'}
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+
+
 def c1_match(entry, eco, name):
     """C1 'detect 꼴'의 맞춤(B7 depnames.match와 같은 뜻. 이 시험이 쓰는 java·py·js·npm만): 생태계가 같고, 소문자로 같거나,
     import의 하위 모듈(java·py는 '.', js는 '/')이거나, 끝이 '/'·'*'인 접두사 줄이면 그 앞으로 시작한다."""
@@ -311,6 +327,26 @@ class DefsBuildTest(unittest.TestCase):
         self.assertEqual(os.path.realpath(defs_build.OUT), os.path.realpath(defs.DEFAULT_PATH))   # 만드는 파일 = 읽는 파일
         self.assertEqual(os.path.realpath(defs_build.SEED), SEED)
         self.assertEqual(os.path.realpath(defs_build.LV_DICT), LV_DICT)
+
+    def test_dict_version_moves_with_tables(self):   # 표를 고쳐 다시 만들고 DICT_VERSION을 올리지 않으면 실패(팀 사전 없이도 돎, 건너뛰지 않음)
+        with open(defs.DEFAULT_PATH, encoding='utf-8') as f:
+            data = json.load(f)
+        version, sha = data['dictVersion'], tables_sha256(data)
+        self.assertEqual(version, defs_build.DICT_VERSION)
+        self.assertIn(version, DICT_PINS, f'새 판 {version}: DICT_PINS에 {version!r}: {sha!r} 줄을 더한다')
+        self.assertEqual(DICT_PINS[version], sha, f'판 {version}의 내용이 바뀜: DICT_VERSION을 올리고 {REBUILD}로 다시 만든다')
+        self.assertEqual(len(set(DICT_PINS.values())), len(DICT_PINS))           # 내용 하나에 판 하나
+
+    def test_dict_version_guard_sees_any_table_change(self):   # 지킴이는 칸 하나만 바뀌어도 알아채고, 판 칸과 글 꼴은 보지 않는다
+        with open(defs.DEFAULT_PATH, encoding='utf-8') as f:
+            text = f.read()
+        data = json.loads(text)
+        base = tables_sha256(data)
+        changed = json.loads(text)
+        changed['techs'][0]['aliases'].append('합성 별칭')
+        self.assertNotEqual(tables_sha256(changed), base)
+        self.assertEqual(tables_sha256({**data, 'dictVersion': '9999-12-31.1'}), base)
+        self.assertEqual(tables_sha256(json.loads(json.dumps(data, indent=4))), base)
 
     def test_committed_file_matches_lv_dict(self):   # lv_dict는 lv-stat 파일이다: 고치고 정의 파일을 다시 만들지 않으면 실패(건너뛰지 않음)
         self.assertEqual(self.d.source.get('lvDictSha256'), file_sha256(LV_DICT), LV_DICT_STALE)
