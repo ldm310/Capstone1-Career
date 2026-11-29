@@ -192,6 +192,10 @@ def recover(dirs):
         if isinstance(profile, dict) and profile.get('phase2') == 'running':
             log.warning('기다리던 2단계를 skipped로 닫음(작업자 다시 시작): %s', name)
             try:
+                job_id = profile.get('jobId')
+                if (isinstance(job_id, str) and JOB_ID.fullmatch(job_id)
+                        and phase2.recover_review(os.path.join(dirs.work, job_id), path, write_json) is not None):
+                    continue
                 write_json(path, dict(profile, phase2='skipped'))
             except Exception as e:
                 log.error('2단계 상태 %s을 닫지 못함: %s', name, _reason(e))

@@ -24,6 +24,7 @@ import time
 
 import analyze as A
 import lines
+import review_pipeline
 import techtags  # analyze가 s2 폴더를 sys.path에 넣는다. Units·BRANCH_KEYS·SCHEMA만 쓴다(맨 위가 순수)
 
 BUDGET_S = 600        # 「Claude 임시값」 설계 5.3의 10분. 2단계에 쓴 시간의 합(초)
@@ -101,10 +102,13 @@ def _tags(home):
     return tags
 
 
-def _profile_of(profile_path, job_id):
+def _profile_of(profile_path, job_id, expected=None):
     """프로필을 다시 읽는다. jobId가 같고 categories가 객체일 때만 그 프로필, 아니면 None(stale)."""
     p = A._load_json(profile_path)
     if isinstance(p, dict) and p.get('jobId') == job_id and isinstance(p.get('categories'), dict):
+        if expected and 'ruleRevision' in expected and any(
+                p.get(k) != expected[k] for k in ('ruleRevision', 'analyzedAt', 'namespace', 'subjectId')):
+            return None
         return p
     return None
 
@@ -291,7 +295,10 @@ def make_virtual(home, vpid, units, tags):
             if kept:
                 commits.append(dict(c, files=kept))
         A._write_json(d, dict(rec, files=[f for f in rec.get('files') or [] if hit(f['path'])], commits=commits))
-    A._write_json(os.path.join(dst, 'person.json'), dict(person, pid=vpid, repo_keys=keys))
+    virtual = dict(person, pid=vpid, repo_keys=keys)
+    if os.path.isfile(os.path.join(home, review_pipeline.SNAPSHOT)):
+        virtual['reviewScopeUnits'] = sorted(chosen)
+    A._write_json(os.path.join(dst, 'person.json'), virtual)
 
 
 # ---------------- 단계
@@ -326,10 +333,16 @@ def _finals_ok(home, vpid):
     return True
 
 
-def _batch(home, vpid, group, tags, left):
+def _batch(home, vpid, group, tags, left, review_state=None):
     """B 묶음 하나 -> {id 튜플: 칸}. 실패하면(가상 사람 만들기·추출기·마무리·subset) 그 묶음은 null 칸이다. 끝나면 가상 사람 폴더를 지운다."""
     ids, units = [tuple(i) for i in group['ids']], list(group['units'])
     out = {i: _null(len(units)) for i in ids}
+
+    def incomplete(reason):
+        if review_state is not None:
+            review_state.setdefault('reviewIssues', []).append(['B', reason, units])
+        return out
+
     try:
         make_virtual(home, vpid, units, tags)
         for script in BATCH_STEPS:
@@ -337,30 +350,35 @@ def _batch(home, vpid, group, tags, left):
             ok, msg = A.run_step(script, home, t, pid=vpid) if t > 0 else (False, A.TIMED_OUT)
             if not ok:
                 log.warning('2단계 가상 사람 %s %s %s: %s', vpid, script, '시간 상한' if msg == A.TIMED_OUT else '실패', msg)
-                return out
+                return incomplete('phase2_cut' if msg == A.TIMED_OUT else
+                                  'finalize_failed' if script == 's2_final.py' else 'extract_failed')
         if not _finals_ok(home, vpid):
             log.warning('2단계 가상 사람 %s 마무리 파일이 없거나 마무리 오류', vpid)
-            return out
+            return incomplete('finalize_failed')
         t = left()
         got, msg = (_subset(home, 'phase2-' + vpid, {'entries': [], 'backend': [{'id': list(i), 'vpid': vpid, 'units': units}
                                                                                  for i in ids]}, set(ids), t)
                     if t > 0 else (None, A.TIMED_OUT))
         if got is None:
             log.warning('2단계 가상 사람 %s subset 실패: %s', vpid, msg)
-            return out
+            return incomplete('phase2_cut' if msg == A.TIMED_OUT else 'finalize_failed')
+        if set(got) != set(ids):
+            incomplete('finalize_failed')
+        elif review_state is not None:
+            review_state.setdefault('reviewScopes', []).append(review_pipeline.scope_result(home, vpid, units))
         out.update(got)
         return out
     except (OSError, ValueError, KeyError, TypeError) as e:
         log.warning('2단계 가상 사람 %s 실패: %s', vpid, type(e).__name__)
-        return out
+        return incomplete('extract_failed')
     finally:
         for d in (os.path.join(home, 'index', vpid), os.path.join(home, 'out', vpid)):
             shutil.rmtree(d, ignore_errors=True)
 
 
-def _apply(profile_path, job_id, entries, write_json):
+def _apply(profile_path, job_id, entries, write_json, expected=None):
     """프로필을 다시 읽어 jobId가 같을 때만 칸을 쓴다. -> 썼으면 참(다르면 거짓 = stale)"""
-    p = _profile_of(profile_path, job_id)
+    p = _profile_of(profile_path, job_id, expected)
     if p is None:
         return False
     for (field, c, key), entry in entries.items():
@@ -396,15 +414,25 @@ def detectable(tags, profile, D, finals=None):
     return out
 
 
-def _end(home, profile_path, job_id, state, tags, write_json, defs_path=None):
+def _end(home, profile_path, job_id, state, tags, write_json, defs_path=None, cause=None):
     """끝: 같은 job이면 phase2 = state를 쓰고, tags가 있으면(계획을 반영한 뒤) usedTechs·detectable도 쓴다. 작업 폴더를 지운다.
     정의(defs_path)는 unknownTarget.O가 비지 않을 때만 읽는다(cloud 종류 이름). -> state(다른 job이면 'stale')"""
-    p = _profile_of(profile_path, job_id)
+    st = A._load_json(_state_path(home))
+    p = _profile_of(profile_path, job_id, st)
     if p is not None:
         p['phase2'] = state
         if tags is not None:
             p['usedTechs'] = list(tags.get('usedTechs') or [])
             p['detectable'] = detectable(tags, p, A._defs(defs_path) if _unknown_target(tags) else None, _finals(home))
+        if os.path.isfile(os.path.join(home, review_pipeline.SNAPSHOT)):
+            issues = list(st.get('reviewIssues', []))
+            if state != 'done':
+                reason = cause or ('phase2_cut' if state == 'cut' else 'extract_failed')
+                if st['step'] == 'backend':
+                    issues.extend(['B', reason, g['units']] for g in st['queue'][st['next']:])
+                else:
+                    issues.extend([c, reason, []] for c in A.CODES)
+            review_pipeline.publish_phase2(home, profile_path, p, state, issues, tags, st.get('reviewScopes', []))
         write_json(profile_path, p)
     shutil.rmtree(home, ignore_errors=True)
     return state if p is not None else 'stale'
@@ -434,7 +462,8 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
     def end(state, tags=None):
         return _end(home, profile_path, job_id, state, tags, write_json, defs_path)
 
-    if _profile_of(profile_path, job_id) is None:
+    p1 = _profile_of(profile_path, job_id, st)
+    if p1 is None:
         return _stale(home)
     if st['step'] == 'start':
         if left() <= 0:
@@ -450,7 +479,7 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
         log.warning('2단계 꼬리표 파일이 없거나 모양이 다름')
         return end('cut' if st['step'] == 'backend' else 'skipped')
     if st['step'] == 'cheap':
-        p = _profile_of(profile_path, job_id)
+        p = _profile_of(profile_path, job_id, st)
         if p is None:
             return _stale(home)
         cheap, fixed, queue = plan(tags, p, line_targets(lines_dir), A._defs(defs_path), _finals(home))
@@ -465,7 +494,11 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
         if got is None and msg != A.TIMED_OUT:
             log.warning('2단계 값싼 계산 실패: %s', msg)
             return end('skipped')
-        if not _apply(profile_path, job_id, {**holes, **fixed, **(got or {})}, write_json):
+        if got is not None and 'ruleRevision' in p1:
+            for entry in cheap:
+                if tuple(entry['id']) not in got:
+                    st.setdefault('reviewIssues', []).append([entry['c'], 'finalize_failed', entry['units']])
+        if not _apply(profile_path, job_id, {**holes, **fixed, **(got or {})}, write_json, st):
             return _stale(home)
         if got is None:
             log.warning('2단계 값싼 계산 시간 상한')
@@ -479,7 +512,8 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
         if should_yield():
             save(next=i)
             return 'paused'
-        if not _apply(profile_path, job_id, _batch(home, 'P%02d' % (i + 2), queue[i], tags, left), write_json):
+        entries = _batch(home, 'P%02d' % (i + 2), queue[i], tags, left, st if 'ruleRevision' in p1 else None)
+        if not _apply(profile_path, job_id, entries, write_json, st):
             return _stale(home)
         save(next=i + 1)
     if len(queue) > VPID_MAX:
@@ -513,3 +547,14 @@ def cut(home, profile_path, write_json, defs_path=None):
         return _stale(home)
     tags = _tags(home) if st['step'] == 'backend' else None
     return _end(home, profile_path, st['jobId'], 'cut', tags, write_json, defs_path)
+
+
+def recover_review(home, profile_path, write_json):
+    """작업자 재시작으로 중단된 새판의 실제 관측을 같은 프로필과 함께 닫는다."""
+    if not os.path.isfile(os.path.join(home, review_pipeline.SNAPSHOT)):
+        return None
+    st = A._load_json(_state_path(home))
+    if not _is_state(st) or st['jobId'] != os.path.basename(home):
+        return None
+    tags = _tags(home) if st['step'] == 'backend' else None
+    return _end(home, profile_path, st['jobId'], 'skipped', tags, write_json, cause='phase2_cut')

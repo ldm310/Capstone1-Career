@@ -44,6 +44,7 @@ import ghapi as G  # noqa: E402
 import techtags  # noqa: E402  BRANCH_KEYS만 쓴다(맨 위가 순수: s2lib를 부르지 않는다)
 import defs  # noqa: E402  서비스 폴더의 defs.py(defs/ 폴더에는 __init__.py가 없어 이 모듈을 집는다)
 import lines  # noqa: E402  write_json(같은 폴더 임시 파일 → fsync → os.replace)만 쓴다
+import review_pipeline  # noqa: E402
 from lines import now_iso  # noqa: E402  지금 시각 글은 lines의 것 하나다(worker도 이 이름을 쓴다)
 
 METHOD = 'lv-stat-s2-20261128'     # 2판(고침 5로 F 값이 바뀜)
@@ -127,8 +128,12 @@ def _s2lib():
 # ---------------- 레포 찾기
 def _repo(info, owned):
     size = info.get('size')
-    return dict(full_name=info['full_name'], default_branch=info.get('default_branch') or 'main',
+    repo = dict(full_name=info['full_name'], default_branch=info.get('default_branch') or 'main',
                 size=size if isinstance(size, int) else 0, pushed_at=info.get('pushed_at'), owned=owned)
+    repo_id = info.get('id')
+    if info.get('private') is False and type(repo_id) is int and repo_id > 0:
+        repo['repoId'] = repo_id
+    return repo
 
 
 def _repo_path(full_name):
@@ -355,6 +360,8 @@ def _clone_all(repos, home, clone_end, progress, clone_fn, notes):
             # PR 목록은 본인 소유·포크 아님·400MB 이하 레포만 받는다(2단계 범위. s2_index는 레포의 PR을 끝까지 받는다)
             entries.append(dict(key=key, full_name=r['full_name'], dir=dest, default_branch=r['default_branch'],
                                 **_branches(dest), prs=r['owned'] and not big, evidence=False))
+            if 'repoId' in r:
+                entries[-1]['repoId'] = r['repoId']
         else:
             failed += 1
         progress('레포 받기', i + 1, total)
@@ -613,12 +620,14 @@ def profile_v2(job, login, repos, categories, variables, ai_tool, D, phase2):
                 phase2=phase2, usedTechs=[], detectable={}, aiTool=dict(ai_tool), categories=cats)
 
 
-def _write_phase2(home, job):
+def _write_phase2(home, job, profile=None):
     """2단계 상태 파일(<home>/PHASE2_STATE)을 lines.write_json으로 쓴다: 같은 폴더의 mkstemp 임시 파일(0600)에 다 쓰고 fsync한 뒤
     os.replace로 바꾸고, 실패하면 임시 파일을 지운다(반쯤 쓴 파일을 2단계가 읽지 않게)."""
-    lines.write_json(os.path.join(home, PHASE2_STATE),
-                     dict(schema=PHASE2_SCHEMA, jobId=str(job['id']), namespace=job['namespace'], subjectId=job['subjectId'],
-                          queuedAt=now_iso(), usedS=0, step='start', queue=[], next=0))
+    state = dict(schema=PHASE2_SCHEMA, jobId=str(job['id']), namespace=job['namespace'], subjectId=job['subjectId'],
+                 queuedAt=now_iso(), usedS=0, step='start', queue=[], next=0)
+    if profile is not None and 'ruleRevision' in profile:
+        state.update(ruleRevision=profile['ruleRevision'], analyzedAt=profile['analyzedAt'])
+    lines.write_json(os.path.join(home, PHASE2_STATE), state)
 
 
 # ---------------- 계정 하나
@@ -640,6 +649,9 @@ def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, de
     os.makedirs(home, mode=0o700)
     keep = False
     try:
+        snapshot = job.get('reviewSnapshot')
+        if snapshot is not None:
+            lines.write_json(os.path.join(home, review_pipeline.SNAPSHOT), snapshot)
         notes = []
         progress('레포 찾기', None, None)
         login, repos = discover(job['login'], notes)
@@ -655,8 +667,12 @@ def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, de
         profile = profile_v2(job, login, dict(found=len(repos), analyzed=analyzed, failed=clone_failed + index_failed,
                                               notes=notes),
                              categories, variables, ai_tool, D, 'running' if phase2 else 'skipped')
+        if snapshot is not None:
+            profile['ruleRevision'] = snapshot['ruleRevision']
+            failed = {key for key, extractor in VARS_OF.items() if extractor in covered}
+            profile['_reviewObservation'] = review_pipeline.collect(home, profile, snapshot, failed)
         if phase2:
-            _write_phase2(home, job)
+            _write_phase2(home, job, profile)
             keep = True                      # 2단계가 이어 쓴다(지우는 것은 2단계)
         return profile
     finally:
