@@ -16,7 +16,6 @@ byTech·byKind·byBranch·byLanguage를 채운다(CONTRACT.md '기술별 계산 
 - 이 모듈은 s2lib를 부르지 않는다(작업자 프로세스에서 불러올 때 작업 폴더를 정하므로). analyze·techtags(맨 위가 순수)·lines만 쓴다.
 """
 import collections
-import json
 import logging
 import os
 import re
@@ -36,25 +35,15 @@ FIELDS = ('byTech', 'byKind', 'byBranch', 'byLanguage')
 LINE_FILE = re.compile(r'[0-9a-f]{64}\.json')
 BATCH_STEPS = ('cat_backend_a.py', 'cat_backend_b.py', 's2_final.py')
 BATCH_FINALS = ('final-backend_a.json', 'final-backend_b.json')
+FINAL_KEYS = ('prog', 'deploy', 'backend_a', 'backend_b', 'de', 'db', 'fe', 'ai')   # out/<pid>/final-<키>.json(calc.FILES와 같음)
+# 칸이 기대는 근거(그 마무리 파일이 없거나 finalize_error면 null. 판정 Task 26 고침 1)
+BRANCH_SOURCE = {'async': 'backend_a', 'batch': 'backend_a', 'realtime': 'backend_b', 'external': 'backend_b'}   # B 갈래
+CATEGORY_SOURCE = {'O': 'deploy', 'E': 'de', 'D': 'db', 'F': 'fe', 'A': 'ai'}   # O·E·D·F·A의 부분집합과 빈 단위
 
 log = logging.getLogger(__name__)
 
 
 # ---------------- 도움
-def _read(path):
-    """JSON 파일 → 값. 없거나 깨졌으면 None."""
-    try:
-        with open(path, encoding='utf-8') as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
-
-
-def _dump(path, data):
-    with open(path, 'w', encoding='utf-8') as f:
-        json.dump(data, f, ensure_ascii=False)
-
-
 def _null(n):
     """안 잰 칸(lv null = 모름). n = 그 범위의 크기."""
     return dict(A.NULL_ENTRY, repos=n)
@@ -88,13 +77,23 @@ def _state_path(home):
 
 def _tags(home):
     """꼬리표(out/P01/tags.json). 없거나 모양이 다르면 None."""
-    tags = _read(os.path.join(home, 'out', A.PID, 'tags.json'))
+    tags = A._load_json(os.path.join(home, 'out', A.PID, 'tags.json'))
     return tags if isinstance(tags, dict) and tags.get('schema') == techtags.SCHEMA else None
+
+
+def _finals(home):
+    """out/P01/의 마무리 파일 중 객체이고 finalize_error가 없는 것의 키(FINAL_KEYS 안)."""
+    out = set()
+    for key in FINAL_KEYS:
+        rec = A._load_json(os.path.join(home, 'out', A.PID, 'final-%s.json' % key))
+        if isinstance(rec, dict) and not rec.get('finalize_error'):
+            out.add(key)
+    return out
 
 
 def _profile_of(profile_path, job_id):
     """프로필을 다시 읽는다. jobId가 같고 categories가 객체일 때만 그 프로필, 아니면 None(stale)."""
-    p = _read(profile_path)
+    p = A._load_json(profile_path)
     if isinstance(p, dict) and p.get('jobId') == job_id and isinstance(p.get('categories'), dict):
         return p
     return None
@@ -118,7 +117,7 @@ def line_targets(lines_dir):
     for name in names:
         if not LINE_FILE.fullmatch(name):
             continue
-        rec = _read(os.path.join(lines_dir, name))
+        rec = A._load_json(os.path.join(lines_dir, name))
         if not (isinstance(rec, dict) and rec.get('schema') == lines.SCHEMA_LINE and rec.get('status') == 'mapped'):
             continue
         keys = set()
@@ -173,8 +172,8 @@ def _l_kind_lv(L):
     return None if L.get('lv') is None else 0.0
 
 
-def plan(tags, profile, targets, D):
-    """-> (cheap, fixed, queue).
+def plan(tags, profile, targets, D, finals=None):
+    """-> (cheap, fixed, queue). finals = 있는 마무리 파일의 키(_finals). None이면 모두 있는 것으로 본다.
     cheap = [{id: [field, C, key], c: C, units}](subset entries, C ∈ O·E·D·F·A이고 단위가 있는 칸. 단위가 빈 종류·갈래는 fixed ZERO_ENTRY).
     fixed = {(field, C, key): 칸}. queue = [{ids: [[field, 'B', key]…], units}](B 가상 사람 묶음).
     - L: byKind.language만(_l_kind_lv, repos = 언어 단위 수 = kinds.L.language의 수).
@@ -183,14 +182,19 @@ def plan(tags, profile, targets, D):
     - 단위가 없는 이름(byTech·byLanguage)은 쓰지 않은 이름이라 칸이 없다(subset에 빈 단위를 보내면 확인된 0이 된다). 종류·갈래는 0이다.
     - O 0 칸: detectable.O에 있고 usedTechs에 있지만 used.O에 없는 이름(언어 빼고: 언어는 byLanguage가 맡음)은 byTech.O ZERO_ENTRY.
       다만 unknownTarget.O가 비지 않으면 _cloud_unknown의 이름은 0 칸을 두지 않고, used.O에 cloud 이름이 없으면 byKind.O.cloud는
-      null(repos = 그 단위 수)이다."""
+      null(repos = 그 단위 수)이다.
+    - 돌지 않은 근거(판정 고침 1): 마무리 파일이 없거나 마무리 오류가 난 값싼 계산·B 갈래·O 0 칸은 null이다. 게이트 근거인
+      backend_a 마무리 파일이 없거나 오류면 B 칸도 null이다. 1단계 B lv가 null이면 전체 단위와 게이트 지름길도 null이다."""
+    have = set(FINAL_KEYS) if finals is None else set(finals)
     cats = profile.get('categories') or {}
     cheap, fixed = [], {}
     for c in CHEAP:
         for field, key, units in _items(tags, c, D):
             if not units and field in ('byTech', 'byLanguage'):
                 continue
-            if units:
+            if CATEGORY_SOURCE[c] not in have:
+                fixed[(field, c, key)] = _null(len(_repos_of(units)))
+            elif units:
                 cheap.append({'id': [field, c, key], 'c': c, 'units': list(units)})
             else:
                 fixed[(field, c, key)] = dict(ZERO_ENTRY)
@@ -206,10 +210,12 @@ def plan(tags, profile, targets, D):
         S, ident = sorted(set(units)), (field, 'B', key)
         if not S and field in ('byTech', 'byLanguage'):
             continue
-        if set(S) == every:
-            fixed[ident] = {'lv': B.get('lv'), 'unknown': B.get('unknown', 0), 'repos': len(S)}
+        if 'backend_a' not in have or (field == 'byBranch' and BRANCH_SOURCE[key] not in have):
+            fixed[ident] = _null(len(S))
+        elif set(S) == every:
+            fixed[ident] = _null(len(S)) if B.get('lv') is None else {'lv': B['lv'], 'unknown': B.get('unknown', 0), 'repos': len(S)}
         elif not set(_repos_of(S)) & backend:
-            fixed[ident] = {'lv': 0.0, 'unknown': 0, 'repos': len(S)}
+            fixed[ident] = _null(len(S)) if B.get('lv') is None else {'lv': 0.0, 'unknown': 0, 'repos': len(S)}
         elif targets.get(ident):
             groups.setdefault(tuple(S), []).append(list(ident))
         else:
@@ -219,14 +225,15 @@ def plan(tags, profile, targets, D):
     for name in (tags.get('detectable') or {}).get('O') or []:
         if (name in used_all and name not in used_o and name not in cloud_unknown
                 and (D.techs.get(name) or {}).get('kind') != 'language'):
-            fixed[('byTech', 'O', name)] = dict(ZERO_ENTRY)
+            fixed[('byTech', 'O', name)] = dict(ZERO_ENTRY) if 'deploy' in have else _null(0)
     cloud = D.kinds.get('cloud') or {}
     if (_unknown_target(tags) and 'O' in cloud.get('categories', ())
             and not set(cloud.get('members') or []) & set(used_o)):
         cheap = [e for e in cheap if e['id'] != ['byKind', 'O', 'cloud']]
         fixed[('byKind', 'O', 'cloud')] = _null(len(set(_unknown_target(tags))))
     queue = [{'ids': ids, 'units': list(S)} for S, ids in groups.items()]
-    queue.sort(key=lambda g: -sum(targets[tuple(i)] for i in g['ids']))    # 안정 정렬: 같으면 첫 id가 나온 차례
+    # 묶음의 줄 수 = id마다 그 칸이 나온 줄 기록 수의 합(한 줄에 두 id가 있으면 두 번 센다). 안정 정렬: 같으면 첫 id가 나온 차례
+    queue.sort(key=lambda g: -sum(targets[tuple(i)] for i in g['ids']))
     return cheap, fixed, queue
 
 
@@ -241,7 +248,7 @@ def make_virtual(home, vpid, units, tags):
     for d in (dst, os.path.join(home, 'out', vpid)):
         shutil.rmtree(d, ignore_errors=True)
     os.makedirs(dst)
-    person = _read(os.path.join(src, 'person.json'))
+    person = A._load_json(os.path.join(src, 'person.json'))
     if not isinstance(person, dict):
         raise ValueError('P01 색인이 없음')
     chosen, by_repo, folders = set(units), tags.get('units') or {}, tags.get('folders') or {}
@@ -260,7 +267,7 @@ def make_virtual(home, vpid, units, tags):
             except OSError:
                 shutil.copyfile(s, d)
             continue
-        rec = _read(s)
+        rec = A._load_json(s)
         if not isinstance(rec, dict):
             raise ValueError('색인 파일을 읽지 못함')
         u = techtags.Units(rk, [folders.get(k, '') for k in mine])
@@ -273,8 +280,8 @@ def make_virtual(home, vpid, units, tags):
             kept = [x for x in c.get('files') or [] if hit(x['path'])]
             if kept:
                 commits.append(dict(c, files=kept))
-        _dump(d, dict(rec, files=[f for f in rec.get('files') or [] if hit(f['path'])], commits=commits))
-    _dump(os.path.join(dst, 'person.json'), dict(person, pid=vpid, repo_keys=keys))
+        A._write_json(d, dict(rec, files=[f for f in rec.get('files') or [] if hit(f['path'])], commits=commits))
+    A._write_json(os.path.join(dst, 'person.json'), dict(person, pid=vpid, repo_keys=keys))
 
 
 # ---------------- 단계
@@ -282,13 +289,13 @@ def _subset(home, name, req, wanted, timeout):
     """subset.py 한 번(P01, 요청 <home>/<name>.json → 결과 <home>/<name>-out.json).
     -> ({id 튜플: 칸}(wanted 안이고 모양이 맞는 것만), None) | (None, 실패 글(시간을 넘기면 TIMED_OUT))"""
     rq, ro = os.path.join(home, name + '.json'), os.path.join(home, name + '-out.json')
-    _dump(rq, req)
+    A._write_json(rq, req)
     if os.path.exists(ro):
         os.remove(ro)
     ok, msg = A.run_step('subset.py', home, timeout, args=(rq, ro))
     if not ok:
         return None, msg
-    out = _read(ro)
+    out = A._load_json(ro)
     rows = out.get('results') if isinstance(out, dict) else None
     if not isinstance(rows, list):
         return None, '결과 파일 모양이 다름'
@@ -303,7 +310,7 @@ def _subset(home, name, req, wanted, timeout):
 def _finals_ok(home, vpid):
     """가상 사람의 백엔드 마무리 파일이 다 있고 마무리 오류가 없는가."""
     for name in BATCH_FINALS:
-        rec = _read(os.path.join(home, 'out', vpid, name))
+        rec = A._load_json(os.path.join(home, 'out', vpid, name))
         if not isinstance(rec, dict) or rec.get('finalize_error'):
             return False
     return True
@@ -354,10 +361,11 @@ def _apply(profile_path, job_id, entries, write_json):
     return True
 
 
-def detectable(tags, profile, D):
+def detectable(tags, profile, D, finals=None):
     """detectable[C] = 꼬리표 detectable[C] 중 그 C의 byTech·byLanguage 칸이 lv null인 이름을 뺀 것. 썼는데(used[C]·languages, C ≠ L)
     칸이 없는 이름도 뺀다(잴 수 있어도 값이 없으면 웹이 0으로 보지 않게. Review Focus 2). unknownTarget.O가 비지 않으면 O에서
-    _cloud_unknown의 이름도 뺀다(D는 그때만 쓴다)."""
+    _cloud_unknown의 이름도 뺀다(D는 그때만 쓴다). O의 이름은 배포 근거로만 재므로 deploy 마무리 파일이 없으면(finals, None이면
+    모두 있음) O에는 잴 수 있는 이름이 없다."""
     used, langs = tags.get('used') or {}, tags.get('languages') or {}
     cats = profile.get('categories') or {}
     drop = {'O': _cloud_unknown(tags, D)} if _unknown_target(tags) else {}
@@ -365,6 +373,8 @@ def detectable(tags, profile, D):
     for c, names in (tags.get('detectable') or {}).items():
         box = cats.get(c) if isinstance(cats.get(c), dict) else {}
         keep = []
+        if c == 'O' and finals is not None and 'deploy' not in finals:
+            names = []
         for n in names:
             have = [e for e in ((box.get(f) or {}).get(n) for f in ('byTech', 'byLanguage')) if isinstance(e, dict)]
             if any(e.get('lv') is None for e in have) or n in drop.get(c, ()):
@@ -384,7 +394,7 @@ def _end(home, profile_path, job_id, state, tags, write_json, defs_path=None):
         p['phase2'] = state
         if tags is not None:
             p['usedTechs'] = list(tags.get('usedTechs') or [])
-            p['detectable'] = detectable(tags, p, A._defs(defs_path) if _unknown_target(tags) else None)
+            p['detectable'] = detectable(tags, p, A._defs(defs_path) if _unknown_target(tags) else None, _finals(home))
         write_json(profile_path, p)
     shutil.rmtree(home, ignore_errors=True)
     return state if p is not None else 'stale'
@@ -399,7 +409,7 @@ def _stale(home):
 def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None, clock=time.monotonic):
     """2단계 한 조각(머리 설명). -> 'done' | 'cut' | 'paused' | 'stale' | 'skipped'"""
     t0 = clock()
-    st = _read(_state_path(home))
+    st = A._load_json(_state_path(home))
     if not _is_state(st):
         return _stale(home)
     job_id, used0 = st['jobId'], st['usedS']
@@ -418,6 +428,7 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
         return _stale(home)
     if st['step'] == 'start':
         if left() <= 0:
+            log.warning('2단계 시간 상한: 꼬리표 전에 씀 %.1f초', used0)
             return end('cut')
         ok, msg = A.run_step('techtags.py', home, left(), args=(defs_path,) if defs_path else ())
         if not ok:
@@ -432,7 +443,7 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
         p = _profile_of(profile_path, job_id)
         if p is None:
             return _stale(home)
-        cheap, fixed, queue = plan(tags, p, line_targets(lines_dir), A._defs(defs_path))
+        cheap, fixed, queue = plan(tags, p, line_targets(lines_dir), A._defs(defs_path), _finals(home))
         holes = {tuple(e['id']): _null(len(_repos_of(e['units']))) for e in cheap}
         holes.update((tuple(i), _null(len(g['units']))) for g in queue for i in g['ids'])
         got, msg = {}, None
@@ -453,6 +464,7 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
     queue = st['queue']
     for i in range(st['next'], min(len(queue), VPID_MAX)):
         if left() <= 0:
+            log.warning('2단계 시간 상한: B 묶음 %d개 중 %d개를 재지 못함', len(queue), len(queue) - i)
             return end('cut', tags)
         if should_yield():
             save(next=i)
@@ -460,6 +472,8 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
         if not _apply(profile_path, job_id, _batch(home, 'P%02d' % (i + 2), queue[i], tags, left), write_json):
             return _stale(home)
         save(next=i + 1)
+    if len(queue) > VPID_MAX:
+        log.warning('2단계 묶음 수 상한: B 묶음 %d개 중 %d개만 잼', len(queue), VPID_MAX)
     return end('cut' if len(queue) > VPID_MAX else 'done', tags)
 
 
@@ -473,7 +487,7 @@ def pending(work_root):
     out = []
     for name in names:
         home = os.path.join(root, name)
-        st = _read(_state_path(home))
+        st = A._load_json(_state_path(home))
         if _is_state(st):
             out.append((home, st))
     out.sort(key=lambda x: x[1]['queuedAt'])
@@ -484,7 +498,7 @@ def cut(home, profile_path, write_json, defs_path=None):
     """작업자가 기다리는 2단계를 잘라 낸다(기다리는 수 상한·조각의 예외). 같은 job이면 phase2 = 'cut'. 계획을 반영한 뒤(step backend)면
     usedTechs·detectable도 쓴다(남은 B 칸은 이미 null). 작업 폴더를 지운다. defs_path는 run과 같은 정의(None = defs/techs.json)다.
     -> 'cut' | 'stale'"""
-    st = _read(_state_path(home))
+    st = A._load_json(_state_path(home))
     if not _is_state(st):
         return _stale(home)
     tags = _tags(home) if st['step'] == 'backend' else None

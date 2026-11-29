@@ -32,8 +32,8 @@ import defs  # noqa: E402
 import lines  # noqa: E402
 import phase2  # noqa: E402
 import worker  # noqa: E402
-from s2fixture import (MINI_DEFS, OWN, _mini_tech, build_person, express_api, fastapi_api, out_json, react_web,  # noqa: E402
-                       run_rules, run_s2, write_mini_defs)
+from s2fixture import (MINI_DEFS, OWN, _mini_tech, build_person, express_api, fastapi_api, out_json, probe,  # noqa: E402
+                       react_web, run_rules, run_s2, write_mini_defs)
 from test_s2_port import code_tree  # noqa: E402
 
 CONTRACT = os.path.join(HERE, "..", "CONTRACT.md")
@@ -76,9 +76,23 @@ def write_sql_defs(folder):
     return path
 
 
+# B에서만 S3 SDK를 쓰는 레포(O 0 칸 시험용)
+S3_LIB = [(OWN, "s3 init", {"package.json": '{"dependencies": {"@aws-sdk/client-s3": "3.0.0"}}\n',
+                            "up.js": "const { S3Client } = require('@aws-sdk/client-s3');\nmodule.exports = new S3Client({});\n"},
+           "2026-02-08")]
+FIELDS = ("byTech", "byKind", "byBranch", "byLanguage")
+O_NAMES = {"AWS", "S3", "Docker", "GitHub Actions", "Vercel"}
+
+
 def read_json(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def zeros(p, c):
+    """프로필 카테고리 c에서 lv가 0.0인 칸 [(field, key)]."""
+    box = p["categories"][c]
+    return [(f, k) for f in FIELDS for k, e in sorted((box.get(f) or {}).items()) if e["lv"] == 0.0]
 
 
 class Case:
@@ -116,12 +130,16 @@ class Phase2Test(unittest.TestCase):
         self.assertEqual(code_tree(), self.tree, "s2 코드 폴더에 파일이 생기면 안 된다")
 
     # ---------------- 준비
-    def prepare(self, people, line_fields, sub="case"):
-        """머리 설명의 준비. line_fields가 None이면 줄 기록 폴더를 만들지 않는다. -> Case"""
+    def prepare(self, people, line_fields, sub="case", drop=()):
+        """머리 설명의 준비. line_fields가 None이면 줄 기록 폴더를 만들지 않는다. drop의 마무리 키(backend_a 등)는 그 추출기가 돌지
+        않은 것처럼(1단계 시간 상한 등) 1단계 계산 전에 규칙 결과(vars-*)와 마무리 파일(final-*)을 지운다. -> Case"""
         root = os.path.join(self.tmp, sub)
         os.makedirs(root)
         home = build_person(root, people)
         run_rules(home)
+        for key in drop:
+            for name in ("vars-%s.json" % key, "final-%s.json" % key):
+                os.remove(os.path.join(home, "out", "P01", name))
         job = TA.new_job()
         cats, variables, ai_tool = analyze._finish(home, time.time() + 600, [])
         n = len(people)
@@ -211,7 +229,8 @@ class Phase2Test(unittest.TestCase):
         self.assertEqual(self.virtual_pids(), ["P02"])
 
     def test_budget_cut_leaves_null_entries(self):
-        state, p = self.run_phase2(PEOPLE, LINES, clock=self.after_subset(601))
+        with self.assertLogs("phase2", "WARNING"):                                     # 시간 상한도 작업자 로그에 남긴다
+            state, p = self.run_phase2(PEOPLE, LINES, clock=self.after_subset(601))
         self.assertEqual((state, p["phase2"]), ("cut", "cut"))
         B = p["categories"]["B"]
         self.assertEqual(B["byTech"]["Express"], NULL1)
@@ -223,7 +242,7 @@ class Phase2Test(unittest.TestCase):
         self.assertFalse(os.path.exists(self.home))
         # 묶음 수 상한: 넘는 묶음은 재지 않고 null, 상태는 cut(상한을 1로 줄여 셋 중 첫 묶음만 돈다)
         self.assertEqual(phase2.VPID_MAX, 98)
-        with mock.patch.object(phase2, "VPID_MAX", 1):
+        with mock.patch.object(phase2, "VPID_MAX", 1), self.assertLogs("phase2", "WARNING"):
             state, p = self.go(self.prepare(PEOPLE, LINES, sub="vpid-max"))
         self.assertEqual((state, p["phase2"]), ("cut", "cut"))
         self.assertEqual(self.virtual_pids(), ["P02"])
@@ -381,6 +400,139 @@ class Phase2Test(unittest.TestCase):
         self.assertEqual(cheap, [])                                                            # O·E·D·F·A에 쓴 단위가 있는 칸 없음
         self.assertEqual(fixed[("byKind", "D", "nosql")], phase2.ZERO_ENTRY)
 
+    def test_missing_source_gives_no_zero_cells(self):
+        # 판정(고침 1): 돌지 않은 근거(마무리 파일이 없거나 finalize_error)는 확인된 0을 내지 않는다. 그 근거에 기대는 0 칸(빈 단위의
+        # 종류·갈래, O 0 칸, 게이트 지름길)은 null이고, null 칸의 이름은 detectable에 없다. 근거: B async·batch → backend_a,
+        # B realtime·external → backend_b, F → fe, E → de, A → ai, O → deploy, D 종류 → db(같은 대접으로 더함)
+        probe_home = os.path.join(self.tmp, "probe")
+        os.makedirs(probe_home)
+        self.assertEqual(probe(probe_home, "import json, sys; sys.path.insert(0, sys.argv[1]); import calc; print(json.dumps(list(calc.FILES)))"),
+                         list(phase2.FINAL_KEYS))                                           # 하위 프로세스: calc의 마무리 파일 키와 같다
+        out = os.path.join(probe_home, "out", "P01")
+        os.makedirs(out)
+        for key, text in (("de", "{}"), ("fe", '{"finalize_error": "x"}'), ("ai", "{"), ("deploy", "[]")):
+            with open(os.path.join(out, "final-%s.json" % key), "w", encoding="utf-8") as f:
+                f.write(text)
+        self.assertEqual(phase2._finals(probe_home), {"de"})                              # 마무리 오류·깨진 파일·객체 아님은 없는 것
+        people = PEOPLE + [("s3", S3_LIB)]
+        cases = {"backend_a": "B", "backend_b": "B", "fe": "F", "de": "E", "ai": "A", "deploy": "O", "db": "D"}
+        got = {}
+        for key, c in cases.items():
+            case = self.prepare(people, [], sub="drop-" + key, drop=(key,))
+            state, p = self.go(case)
+            self.assertEqual(state, "done", key)
+            got[key] = (case, p)
+            if key != "backend_b":
+                self.assertEqual(zeros(p, c), [], key)
+        case, p = got["backend_a"]
+        self.assertIsNone(case.p1["categories"]["B"]["lv"])
+        B = p["categories"]["B"]
+        self.assertEqual((B["byBranch"]["async"], B["byBranch"]["batch"]), (analyze.NULL_ENTRY, analyze.NULL_ENTRY))
+        self.assertEqual(B["byTech"]["S3"], NULL1)                                          # 게이트 지름길: B lv null이면 null
+        self.assertFalse({"S3", "Express", "FastAPI"} & set(p["detectable"]["B"]))
+        case, p = got["backend_b"]
+        B = p["categories"]["B"]
+        self.assertEqual((B["byBranch"]["realtime"], B["byBranch"]["external"]), (analyze.NULL_ENTRY, analyze.NULL_ENTRY))
+        self.assertIsNotNone(case.p1["categories"]["B"]["lv"])
+        self.assertEqual(B["byTech"]["S3"], {"lv": 0.0, "unknown": 0, "repos": 1})           # 게이트를 아는 지름길은 그대로 0
+        p = got["fe"][1]
+        self.assertEqual((p["categories"]["F"]["byBranch"]["mobile"], p["categories"]["F"]["byKind"]["mobile_framework"]),
+                         (analyze.NULL_ENTRY, analyze.NULL_ENTRY))
+        self.assertNotIn("React", p["detectable"]["F"])
+        self.assertEqual(got["de"][1]["categories"]["E"]["byBranch"]["dataplatform"], analyze.NULL_ENTRY)
+        p = got["ai"][1]
+        self.assertEqual((p["categories"]["A"]["byKind"]["llm_api"], p["categories"]["A"]["byBranch"]["llm"]),
+                         (analyze.NULL_ENTRY, analyze.NULL_ENTRY))
+        p = got["deploy"][1]
+        self.assertEqual(p["categories"]["O"]["byTech"]["S3"], analyze.NULL_ENTRY)          # O 0 칸 → null
+        self.assertEqual(p["categories"]["O"]["byKind"]["cloud"], analyze.NULL_ENTRY)
+        self.assertFalse(O_NAMES & set(p["detectable"]["O"]))                               # O 이름은 배포 근거로만 잰다
+        p = got["db"][1]
+        self.assertEqual(p["categories"]["D"]["byKind"]["rdbms"], analyze.NULL_ENTRY)
+        self.assertNotIn("MongoDB", p["detectable"]["D"])
+        # 다른 근거가 없는 카테고리의 0 칸은 그대로다(fe가 없어도 O·E·A 칸은 0)
+        p = got["fe"][1]
+        self.assertEqual(p["categories"]["O"]["byKind"]["cloud"], phase2.ZERO_ENTRY)
+        self.assertEqual(p["categories"]["O"]["byTech"]["S3"], phase2.ZERO_ENTRY)
+        self.assertIn("AWS", p["detectable"]["O"])
+
+    def test_finalize_error_ignores_remaining_frontend_and_branch_material(self):
+        c = self.prepare(PEOPLE, [mapped(branches=[{"branch": "realtime", "category": "B"}])])
+        out = os.path.join(c.home, "out", "P01")
+        fe = out_json(c.home, "vars-fe.json")
+        backend = out_json(c.home, "vars-backend_b.json")
+        backend["variables"]["backend.extras.EXT2"] = {"by_repo": {"01-api": 1}}
+        for key, record in (("fe", fe), ("backend_b", backend)):
+            worker.write_json(os.path.join(out, "final-%s.json" % key), dict(record, finalize_error="ValueError('synthetic')"))
+
+        state, p = self.go(c)
+        self.assertEqual(state, "done")
+        with self.subTest(source="fe"):
+            F = p["categories"]["F"]
+            self.assertEqual(F["byTech"]["React"], NULL1)
+            self.assertEqual(F["byKind"]["frontend_framework"], NULL1)
+            self.assertNotIn("React", p["detectable"]["F"])
+        with self.subTest(source="backend_b"):
+            self.assertEqual(p["categories"]["B"]["byBranch"]["realtime"], NULL1)
+            self.assertEqual(self.virtual_pids(), [])
+
+    def test_finalize_error_makes_backend_gate_shortcut_unknown(self):
+        c = self.prepare(PEOPLE + [("s3", S3_LIB)], LINES)
+        self.assertIsNotNone(c.p1["categories"]["B"]["lv"])
+        path = os.path.join(c.home, "out", "P01", "final-backend_a.json")
+        record = out_json(c.home, "vars-backend_a.json")
+        worker.write_json(path, dict(record, finalize_error="ValueError('synthetic')"))
+
+        state, p = self.go(c)
+        self.assertEqual(state, "done")
+        self.assertEqual(p["categories"]["B"]["byTech"]["S3"], NULL1)
+        self.assertEqual(p["categories"]["B"]["byTech"]["Express"], NULL1)
+        self.assertNotIn("S3", p["detectable"]["B"])
+        self.assertEqual(self.virtual_pids(), [])
+
+    def test_timeouts_cut_and_keep_unknown(self):   # 판정(고침 1): TIMED_OUT 갈래
+        # 꼬리표 시간 상한 → cut, 1단계 값 그대로
+        c = self.prepare(PEOPLE[:2], LINES, sub="t-tags")
+        self.fake["techtags.py"] = [(False, analyze.TIMED_OUT)]
+        with self.assertLogs("phase2", "WARNING"):
+            state, p = self.go(c)
+        self.assertEqual((state, p["phase2"], p["usedTechs"], p["detectable"]), ("cut", "cut", [], {}))
+        self.assertEqual(p["categories"], c.p1["categories"])
+        # 값싼 계산 시간 상한 → fixed 칸과 null 칸을 쓰고 cut(usedTechs·detectable도 씀)
+        c = self.prepare(PEOPLE[:2], LINES, sub="t-cheap")
+        self.fake["subset.py"] = [(False, analyze.TIMED_OUT)]
+        with self.assertLogs("phase2", "WARNING"):
+            state, p = self.go(c)
+        self.assertEqual((state, p["phase2"]), ("cut", "cut"))
+        D_ = p["categories"]["D"]
+        self.assertEqual((D_["byTech"]["MongoDB"], D_["byKind"]["rdbms"]), (NULL1, phase2.ZERO_ENTRY))
+        self.assertEqual(p["categories"]["B"]["byTech"]["Express"], NULL1)
+        self.assertIn("Express", p["usedTechs"])
+        self.assertNotIn("MongoDB", p["detectable"]["D"])
+        self.assertIn("MySQL", p["detectable"]["D"])
+        # 꼬리표 뒤 남은 시간이 없음(left() ≤ 0): subset을 부르지 않고 같은 cut
+        c = self.prepare(PEOPLE[:2], LINES, sub="t-left")
+        n = len(self.calls)
+
+        def clock():
+            return 601.0 if any(s == "techtags.py" for s, _ in self.calls[n:]) else 0.0
+
+        with self.assertLogs("phase2", "WARNING"):
+            state, p = self.go(c, clock=clock)
+        self.assertEqual((state, p["phase2"]), ("cut", "cut"))
+        self.assertNotIn("subset.py", [s for s, _ in self.calls[n:]])
+        self.assertEqual(p["categories"]["D"]["byTech"]["MongoDB"], NULL1)
+        self.assertIn("MySQL", p["detectable"]["D"])
+        # 묶음 단계 시간 상한: 그 묶음만 null, 시간이 남았으면 다음 묶음
+        c = self.prepare(PEOPLE[:2], LINES, sub="t-batch")
+        self.fake["cat_backend_a.py"] = [(False, analyze.TIMED_OUT)]
+        with self.assertLogs("phase2", "WARNING"):
+            state, p = self.go(c)
+        self.assertEqual(state, "done")
+        B = p["categories"]["B"]
+        self.assertEqual((B["byTech"]["Express"], B["byLanguage"]["JavaScript"]), (NULL1, NULL1))
+        self.assertIsNotNone(B["byTech"]["FastAPI"]["lv"])
+
     def test_plan_names_without_units_have_no_cell(self):   # 판정: 단위가 없는 이름은 쓰지 않은 이름(칸 없음), 종류·갈래는 0
         D = defs.load(self.mini)
         tags = self._tags2(used={"B": {"S3": []}, "D": {"MongoDB": []}}, languages={"Go": []}, usedTechs=[],
@@ -396,7 +548,8 @@ class Phase2Test(unittest.TestCase):
     def test_subset_failure_leaves_batch_unknown(self):   # 판정: subset CLI가 rc ≠ 0이면 그 부름의 칸은 모두 모름
         c = self.prepare(PEOPLE[:2], LINES, sub="batch-fail")
         self.fake["subset.py"] = [None, (False, "Traceback ... rc 1")]                     # 값싼 계산은 진짜, 첫 묶음(01-api)의 subset만 실패
-        state, p = self.go(c)
+        with self.assertLogs("phase2", "WARNING"):
+            state, p = self.go(c)
         self.assertEqual(state, "done")                                                   # 다음 묶음으로 간다
         B = p["categories"]["B"]
         self.assertEqual((B["byTech"]["Express"], B["byLanguage"]["JavaScript"]), (NULL1, NULL1))
@@ -406,7 +559,8 @@ class Phase2Test(unittest.TestCase):
         # 값싼 계산의 subset이 rc ≠ 0: skipped(1단계 값 그대로, 이름 칸·usedTechs·detectable 없음 → 이름 줄은 모름)
         c = self.prepare(PEOPLE[:2], LINES, sub="cheap-fail")
         self.fake["subset.py"] = [(False, "Traceback ... rc 1")]
-        state, p = self.go(c)
+        with self.assertLogs("phase2", "WARNING"):
+            state, p = self.go(c)
         self.assertEqual((state, p["phase2"], p["usedTechs"], p["detectable"]), ("skipped", "skipped", [], {}))
         self.assertEqual(p["categories"], c.p1["categories"])
 
@@ -529,13 +683,15 @@ class Phase2Test(unittest.TestCase):
         c = self.prepare(PEOPLE[:2], LINES, sub="spent")
         st = read_json(os.path.join(c.home, analyze.PHASE2_STATE))
         worker.write_json(os.path.join(c.home, analyze.PHASE2_STATE), dict(st, usedS=phase2.BUDGET_S))
-        state, p = self.go(c)
+        with self.assertLogs("phase2", "WARNING"):
+            state, p = self.go(c)
         self.assertEqual((state, p["phase2"], p["usedTechs"], p["detectable"]), ("cut", "cut", [], {}))
         self.assertEqual(p["categories"], c.p1["categories"])
         self.assertNotIn("techtags.py", [s for s, _ in self.calls])
         # 꼬리표가 시간 상한 말고 실패(정의 파일 없음): skipped, 1단계 값 그대로
         c = self.prepare(PEOPLE[:2], LINES, sub="skip")
-        state, p = self.go(c, defs_path=os.path.join(self.tmp, "no-such-defs.json"))
+        with self.assertLogs("phase2", "WARNING"):
+            state, p = self.go(c, defs_path=os.path.join(self.tmp, "no-such-defs.json"))
         self.assertEqual((state, p["phase2"], p["usedTechs"], p["detectable"]), ("skipped", "skipped", [], {}))
         self.assertEqual(p["categories"], c.p1["categories"])
         self.assertFalse(os.path.exists(c.home))
@@ -552,6 +708,18 @@ class Phase2Test(unittest.TestCase):
         self.assertIn("Express", p["usedTechs"])
         self.assertFalse(os.path.exists(c.home))
         self.assertEqual(self.virtual_pids(), [])
+
+    def test_missing_tags_on_backend_resume_preserves_applied_cells(self):
+        c = self.prepare(PEOPLE[:2], LINES)
+        state, partial = self.go(c, should_yield=lambda: True)
+        self.assertEqual(state, "paused")
+        os.remove(os.path.join(c.home, "out", "P01", "tags.json"))
+        with self.assertLogs("phase2", "WARNING"):
+            state, p = self.go(c)
+        self.assertEqual((state, p["phase2"], p["usedTechs"], p["detectable"]), ("cut", "cut", [], {}))
+        self.assertEqual(p["categories"], partial["categories"])
+        self.assertIsNotNone(p["categories"]["D"]["byTech"]["MongoDB"]["lv"])
+        self.assertFalse(os.path.exists(c.home))
 
     def test_pending_oldest_first(self):
         work = os.path.join(self.tmp, "work")

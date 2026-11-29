@@ -148,12 +148,13 @@
   - 그 밖은 재지 않은 칸 `{lv: null, unknown: 0, repos: 단위 수}`(모름).
 - 빌드 폴더 단위(R20·R35): 빌드 파일(`package.json`·`build.gradle`·`requirements.txt`·`manage.py` 등)이 있는 폴더가 둘 이상인 레포(모노레포)는 꼬리표를 빌드 폴더마다 붙인다. 값을 빌드 폴더마다 따로 세는 것은 B뿐이다: 가상 사람의 색인을 그 폴더의 파일(어느 빌드 폴더에도 없는 공유 파일 포함)과 그 파일을 바꾼 커밋으로 거른다. L·O·E·D·F·A는 레포 재료로 센다(폴더별 재료는 2단계 규칙 고침 5가지 밖이다). 알려진 섞임: 같은 레포 안의 두 백엔드는 B 값 안의 D 깊이·O를 레포 것으로 같이 쓴다. 한 앱이 빌드 폴더 여럿으로 나뉘면(멀티 모듈 Gradle·Maven, 루트 `requirements.txt` + `backend/manage.py` 등) B는 이름마다 그 폴더 몫만 센다.
 - 잘린·안 잰 칸은 `lv` null(모름)이지 0이 아니다: 10분이나 묶음 수(98)에 닿아 못 센 칸, 실패한 가상 사람 묶음의 칸(추출기·마무리 실패, `subset.py`가 0이 아닌 코드로 끝남 등), 줄에 없어 재지 않은 B 칸. `repos`는 그 범위의 크기다(B는 단위 수, 그 밖은 레포 수).
-- O 0 칸: O의 이름은 배포 근거로만 잰다(부록 A 23번). 꼬리표의 O `detectable`에 있고 `usedTechs`에 있지만 O에서 쓰지 않은 이름(예: B에서 SDK로만 쓴 `S3`)은 `byTech.O`에 `{lv: 0.0, unknown: 0, repos: 0}` 칸을 둔다. 웹이 W1로 O에서 그 이름을 모름으로 보지 않게 한다. 언어는 `byLanguage`가 맡아 이 칸이 없다.
+- 1단계 마무리 파일(`out/P01/final-<키>.json`)이 없거나 `finalize_error`가 있으면, 그 파일을 근거로 하는 칸은 단위가 집계됐어도 `lv: null`이다. B `async`·`batch`는 `backend_a`, B `realtime`·`external`은 `backend_b`를 본다. O·E·D·F·A의 칸은 각각 `deploy`·`de`·`db`·`fe`·`ai`를 본다. `backend_a`의 근거를 쓸 수 없으면 B 칸 전체가 null이다. 1단계 B `lv`가 null이면 전체 단위와 게이트 레포가 없는 부분집합의 지름길도 null이다. O의 이름은 배포 근거로만 재므로 `deploy`의 근거를 쓸 수 없으면 `detectable.O`는 빈 목록이다.
+- O 0 칸: O의 이름은 배포 근거로만 잰다(부록 A 23번). 꼬리표의 O `detectable`에 있고 `usedTechs`에 있지만 O에서 쓰지 않은 이름(예: B에서 SDK로만 쓴 `S3`)은 `byTech.O`에 `{lv: 0.0, unknown: 0, repos: 0}` 칸을 둔다. `deploy`의 근거를 쓸 수 없으면 이 칸도 null이다. 언어 칸은 `byLanguage`에 둔다.
 - 배포 대상을 모르는 배포(꼬리표 `unknownTarget.O`: ssh·scp·self-hosted처럼 대상이 없는 배포 항목의 단위. 키가 없으면 빈 목록): 그 목록이 비지 않으면 정의 종류 `cloud`의 이름(정의 members) 중 O에서 쓰지 않은 이름은 `detectable.O`에서 빼고 O 0 칸도 두지 않는다. 그 대상이 그 클라우드였을 수 있으므로 웹은 그 이름의 O 줄(예: AWS)을 0이 아니라 모름으로 본다. O에서 쓴 cloud 이름이 하나도 없으면 `byKind.O.cloud`도 `{lv: null, unknown: 0, repos: 그 단위 수}`다.
 - `detectable[C]` = 꼬리표의 잴 수 있는 이름 중 그 C의 `byTech`·`byLanguage` 칸이 `lv` null인 이름(썼는데 값을 못 낸 이름)과 썼는데 칸이 없는 이름, 위의 모르는 배포 대상 때문에 뺀 cloud 이름을 뺀 것이다. 그래서 웹이 0으로 보는 이름(칸 없음 + `detectable`)은 잴 수 있는데 내가 쓰지 않은 이름뿐이다. `usedTechs` = 꼬리표가 찾은 쓴 이름 전부(값을 냈든 못 냈든).
 - `phase2` 상태(위 `profiles` 절):
   - `done`: 다 셌다(실패한 묶음의 칸은 null).
-  - `cut`: 10분·묶음 수 상한에 닿았거나 작업자가 기다리는 2단계를 잘라 냈다. 남은 칸은 null이다. 꼬리표 전이나 값싼 계산 반영 전에 잘리면 칸·`usedTechs`·`detectable`은 1단계 그대로(`[]`·`{}`)다.
+  - `cut`: 10분·묶음 수 상한에 닿았거나 작업자가 기다리는 2단계를 잘라 냈다. 남은 칸은 null이다. 꼬리표 전이나 값싼 계산 반영 전에 잘리면 1단계 칸을 보존하고 `usedTechs`·`detectable`은 각각 `[]`·`{}`다. B 묶음 단계에서 이어 돌 때 꼬리표 파일(`tags.json`)이 없으면 반영한 칸을 보존하고 `usedTechs`·`detectable`은 각각 `[]`·`{}`다. 웹은 반영된 칸의 `lv`를 읽고, 빠진 기술별 이름 칸을 모름으로 본다(L의 언어는 아래 규칙을 따른다).
   - `skipped`: 꼬리표나 값싼 계산이 시간 상한 말고 다른 까닭(`subset.py`가 0이 아닌 코드로 끝남 등)으로 실패했다. 1단계 값 그대로(`usedTechs`·`detectable`도 `[]`·`{}`)라 이름·종류·갈래 줄은 모두 모름이다.
 - 같은 사람의 새 분석이 프로필을 바꿨으면(`jobId`가 다름) 2단계는 그 프로필을 쓰지 않고 작업 폴더만 지운다. 작업자는 칸을 쓸 때마다 프로필을 다시 읽어 `jobId`를 본다.
 - 끝나면(`done`·`cut`·`skipped`·새 분석) 작업 폴더를 지운다. 멈춘 동안(대기열의 1단계를 먼저 돌림)에는 남긴다.
