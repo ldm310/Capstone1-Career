@@ -3,7 +3,7 @@ export type ReviewExplanation = {
   facts: [string, string][];
   check: string;
   original: string;
-  unitName?: string;
+  target?: { name: string; job: string };
 };
 
 function savedText(reason: unknown) {
@@ -46,8 +46,7 @@ export function explainReviewReason(reason: unknown): ReviewExplanation {
         ["사이트 경력 조건", career[1]],
         ["추출된 경력", career[2] || "기록 없음"],
       ],
-      check:
-        "공고에서 직무별 지원 경력을 찾아 신입과 경력 지원 대상이 추출 결과에 모두 담겼는지 확인하세요.",
+      check: `공고에서 직무별 지원 대상을 확인하고, 사이트 경력 조건 ‘${career[1]}’이 추출 결과에 반영됐는지 대조하세요.`,
     };
   }
   const empty = original
@@ -59,7 +58,7 @@ export function explainReviewReason(reason: unknown): ReviewExplanation {
     return {
       title: "직무별 추출 내용 확인 필요",
       original,
-      unitName: empty[2],
+      target: { name: empty[2], job: empty[1] },
       facts: [
         ["확인할 자리", empty[2]],
         ["검사 대상", empty[1]],

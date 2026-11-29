@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { explainReviewReason } from "@/lib/extraction-review-explanation";
+import {
+  explainReviewReason,
+  type ReviewExplanation,
+} from "@/lib/extraction-review-explanation";
 import type {
   ExtractionReviewDetail,
   ReviewItem,
@@ -30,12 +33,23 @@ export async function fetchReviewDetail(
 
 // Only use literal text within a visible text node. Boundaries, images and
 // content whose visibility depends on author CSS need a manual comparison.
-function currentSourceFragments(html: string | null) {
-  if (!html || typeof DOMParser === "undefined") return [];
-  const source = new DOMParser().parseFromString(html, "text/html");
-  if (source.querySelector('style, link[rel~="stylesheet" i]')) return [];
-  const walker = source.createTreeWalker(source.body, NodeFilter.SHOW_TEXT);
+function inspectCurrentSource(html: string | null) {
   const fragments: string[] = [];
+  const result = { fragments, hasText: false, hasImage: false };
+  if (!html || typeof DOMParser === "undefined") return result;
+  const source = new DOMParser().parseFromString(html, "text/html");
+  const hasStyleSheet = source.querySelector(
+    'style, link[rel~="stylesheet" i]',
+  );
+  source.body
+    .querySelectorAll(
+      "script, style, template, noscript, iframe, [hidden], [aria-hidden=true i]",
+    )
+    .forEach((node) => node.remove());
+  result.hasText = !!source.body.textContent?.trim();
+  result.hasImage = !!source.body.querySelector("img[src]");
+  if (hasStyleSheet) return result;
+  const walker = source.createTreeWalker(source.body, NodeFilter.SHOW_TEXT);
   const textContainers =
     "html body main section article header footer aside nav h1 h2 h3 h4 h5 h6 p div span ol ul li dl dt dd table caption thead tbody tfoot tr th td a em strong b i u s small sub sup blockquote pre code figure figcaption"
       .split(" ")
@@ -50,28 +64,33 @@ function currentSourceFragments(html: string | null) {
       : literal.replace(/[\t\n\f\r ]+/g, " ");
     if (visible.trim()) fragments.push(visible);
   }
-  return fragments;
+  return result;
 }
 
 function ReviewEvidence({
   detail,
-  unitName,
+  target,
   onCompare,
   busy,
 }: {
   detail: ExtractionReviewDetail;
-  unitName?: string;
+  target?: ReviewExplanation["target"];
   onCompare?: () => void;
   busy?: boolean;
 }) {
   const { extraction, posting } = detail;
-  const fragments = useMemo(
-    () =>
-      extraction.isCurrent ? currentSourceFragments(posting.bodyHtml) : [],
-    [extraction.isCurrent, posting.bodyHtml],
+  const source = useMemo(
+    () => inspectCurrentSource(posting.bodyHtml),
+    [posting.bodyHtml],
   );
-  const units = unitName
-    ? extraction.units.filter((unit) => unit.name === unitName)
+  const legacy = target?.job === "IT";
+  const units = target
+    ? extraction.units.filter(
+        (unit) =>
+          unit.name === target.name &&
+          unit.isIt &&
+          (legacy || unit.job === target.job),
+      )
     : extraction.units;
   return (
     <section className="review-evidence" aria-label="저장된 추출 근거">
@@ -85,25 +104,38 @@ function ReviewEvidence({
           이 결과는 이전 실행입니다. 현재 본문은 추출 뒤 달라졌을 수 있습니다.
         </p>
       )}
-      {!posting.bodyHtml?.trim() && (
+      {!source.hasText && (
         <p>
-          {posting.images.length
+          {source.hasImage || posting.images.length > 0
             ? "현재 공고에는 이미지만 저장되어 있어 글자를 직접 대조해야 합니다."
             : "현재 저장된 본문과 이미지가 없어 인용을 대조할 수 없습니다."}
         </p>
       )}
+      {legacy && (
+        <p>
+          구판 IT 경고에는 세부 분류가 기록되지 않아 이름이 일치하는 IT 직무를
+          표시합니다.
+        </p>
+      )}
+      {target && units.length > 1 && (
+        <p>
+          이름과 검사 대상이 일치하는 직무가 {units.length}개입니다. 어느
+          직무에서 경고가 발생했는지 구분할 기록이 없습니다.
+        </p>
+      )}
       {units.length === 0 && (
         <p>
-          {unitName
-            ? "이 이름과 일치하는 저장 직무를 찾을 수 없습니다."
+          {target
+            ? "이 이름과 검사 대상에 일치하는 저장 직무를 찾을 수 없습니다."
             : "이 실행에 저장된 직무가 없습니다."}
         </p>
       )}
       {units.map((unit) => {
         const match = unit.items.find(
           (item) =>
+            extraction.isCurrent &&
             item.quote?.trim() &&
-            fragments.some((part) => part.includes(item.quote)),
+            source.fragments.some((part) => part.includes(item.quote)),
         );
         return (
           <div className="review-evidence-unit" key={unit.id}>
@@ -229,7 +261,7 @@ export function ReviewReasons({
                 {result ? (
                   <ReviewEvidence
                     detail={result}
-                    unitName={explainReviewReason(reason).unitName}
+                    target={explainReviewReason(reason).target}
                     onCompare={onCompare}
                     busy={busy}
                   />

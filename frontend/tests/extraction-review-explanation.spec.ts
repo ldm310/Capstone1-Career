@@ -30,7 +30,7 @@ test("구판 IT와 현재 직무별 경고에서 해당 자리와 비어 있는 
     const original = `${target} 자리 '합성 자리'의 필수·우대·업무가 비어 있음`;
     const result = explainReviewReason({ 검사: 3, 내용: original });
     expect(result.original).toBe(original);
-    expect(result.unitName).toBe("합성 자리");
+    expect(result.target).toEqual({ name: "합성 자리", job: target });
     expect(result.facts).toEqual([
       ["확인할 자리", "합성 자리"],
       ["검사 대상", target],
@@ -55,6 +55,19 @@ test("다른 형식·숫자·미지 사유의 기록은 그대로 남고 비교�
     const result = explainReviewReason(reason);
     expect(result.original).toBe(original);
     expect(result.facts).toEqual([["저장된 검토 사유", original]]);
-    expect(result.unitName).toBeUndefined();
+    expect(result.target).toBeUndefined();
   }
 });
+
+for (const [condition, extracted] of [
+  ["신입만", "경력"],
+  ["경력 2년 이상", "신입"],
+]) {
+  test(`단일 경력 조건 ‘${condition}’에 맞는 확인 사항을 안내한다`, () => {
+    const { check } = explainReviewReason({
+      내용: `경력 조건 '${condition}' / 만든 자리 경력: ${extracted}`,
+    });
+    expect(check).toContain(condition);
+    expect(check).not.toContain("신입과 경력");
+  });
+}

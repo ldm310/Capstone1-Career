@@ -341,3 +341,102 @@ for (const width of [1440, 390, 320]) {
       ]);
   });
 }
+
+test("검사 3은 동명 직무의 분류를 대조하고 구판·복수 단위의 한계를 표시한다", async ({
+  page,
+}) => {
+  const name = "합성 공통 자리";
+  const reason = (target: string) => ({
+    내용: `${target} 자리 '${name}'의 필수·우대·업무가 비어 있음`,
+  });
+  const item = {
+    ...first,
+    reviewReasons: [reason("데이터 엔지니어"), reason("백엔드"), reason("IT")],
+  };
+  await screen(
+    page,
+    async (route, review) => {
+      const value = detail(review);
+      const base = { ...value.extraction.units[0], name, items: [] };
+      value.extraction.units = [
+        {
+          ...base,
+          id: "11",
+          job: "데이터 엔지니어",
+          career: "경력",
+          years: "5년",
+        },
+        {
+          ...base,
+          id: "12",
+          job: "백엔드",
+          career: "신입",
+          items: [{ category: "필수", text: "합성 전용 항목", quote: "" }],
+        },
+        {
+          ...base,
+          id: "13",
+          job: "백엔드",
+          career: "경력",
+          years: "2년",
+        },
+        { ...base, id: "14", job: "그 외", isIt: false },
+      ];
+      return route.fulfill({ json: value });
+    },
+    item,
+  );
+  const rowReasons = page
+    .locator("li")
+    .filter({ has: page.getByRole("button", { name: /근거/ }) });
+  await rowReasons.nth(0).getByRole("button").click();
+  const panel = evidence(page);
+  await expect(panel.locator(".review-evidence-unit")).toHaveCount(1);
+  await expect(panel).toContainText("데이터 엔지니어");
+  await expect(panel).not.toContainText("백엔드");
+  await expect(panel).not.toContainText("합성 전용 항목");
+  await rowReasons.nth(1).getByRole("button").first().click();
+  await expect(panel.locator(".review-evidence-unit")).toHaveCount(2);
+  await expect(panel).toContainText("어느 직무에서 경고가 발생했는지");
+  await expect(panel).not.toContainText("데이터 엔지니어");
+  await expect(panel).toContainText("합성 전용 항목");
+  await rowReasons.nth(2).getByRole("button").first().click();
+  await expect(panel.locator(".review-evidence-unit")).toHaveCount(3);
+  await expect(panel).toContainText("구판");
+  await expect(panel).toContainText("세부 분류");
+  await expect(panel).not.toContainText("그 외");
+});
+
+for (const [source, html, expected] of [
+  [
+    "HTML에만 이미지",
+    '<p><img src="https://example.invalid/fixture.png" alt="합성 이미지"></p>',
+    "이미지만 저장",
+  ],
+  ["빈 본문", null, "저장된 본문과 이미지가 없어"],
+  [
+    "스타일 문구와 이미지",
+    '<p style="font-weight:bold">합성 본문</p><img src="https://example.invalid/fixture.png">',
+    "",
+  ],
+] as const) {
+  test(`항목이 없는 실행의 자료 상태를 원문으로 판별한다 · ${source}`, async ({
+    page,
+  }) => {
+    await screen(page, async (route, review) => {
+      const value = detail(review);
+      value.posting.bodyHtml = html;
+      value.posting.images = [];
+      value.extraction.units = [];
+      return route.fulfill({ json: value });
+    });
+    await buttons(page).first().click();
+    const panel = evidence(page);
+    await expect(panel).toContainText("저장된 직무가 없습니다");
+    if (expected) await expect(panel).toContainText(expected);
+    else await expect(panel).not.toContainText("이미지만 저장");
+    await expect(
+      panel.getByRole("button", { name: "전체 원문·이미지 비교" }),
+    ).toBeVisible();
+  });
+}
