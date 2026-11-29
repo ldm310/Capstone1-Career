@@ -13,7 +13,10 @@ anthropic을 쓰는 모듈은 이것 하나다(작업자 venv, requirements-llm.
    예외 종류·HTTP 상태·몇 번째인지·모델(그리고 답의 stop_reason·멈춘 원인·누계·받지 못한 줄 수)만 남는다. 키는 client에 넘길 뿐 찍지 않는다.
 ④ 서버 쪽 fallbacks(베타)를 쓰지 않는다(2026-11-28 사용자 결정). 그것은 거절된 요청을 대신 돈 모델의 값으로 청구해 비용을 미리
    알 수 없다. 대신 Sonnet이 거절하면 이 모듈이 그 묶음의 남은 줄을 Haiku로 한 번 더 보낸다. Haiku가 거절하면 그 줄은
-   refusal이다(Haiku 5.5에는 서버 쪽 fallback이 없다).
+   refusal이다(Haiku 5.5에는 서버 쪽 fallback이 없다). 거절은 묶음이 아니라 줄의 것이다: Haiku가 줄 둘 이상인 묶음을 거절하면
+   남은 줄을 반으로 나눠(앞 반이 하나 더 많다) 반쪽마다 새 묶음처럼 Haiku로 보내고, 줄 하나가 거절될 때까지 되풀이한다. 반쪽도
+   부르기 전마다 pick_model·비용 기록을 보므로 $5 바꿈과 $10 상한은 그대로다. 반쪽은 다시 하기 횟수를 새로 센다(묶음 20줄이면
+   나눈 묶음은 많아야 38개다).
 ⑤ 지시문(카테고리 정의·부록 A 능력표·이름 표)은 같은 정의에서 늘 같은 글이라 system 블록 하나에 두고 cache_control
    {type: 'ephemeral'}(5분)을 붙인다. 묶음 사이가 5분 안이면 다음 묶음은 캐시 읽기 값을 낸다. 줄 글이 든 user 메시지와 요청 맨
    위에는 캐시 표시를 두지 않는다. 캐시는 모델마다 따로라 Haiku로 넘어가면 한 번 더 쓴다. 값표(PRICES·LONG_PRICES)와 캐시
@@ -387,11 +390,11 @@ class Llm(_Handle):
                 out.update((key, ('cause', self.cause)) for key, _ in chunk)
         return out
 
-    def _send(self, chunk, out):
-        """묶음 하나를 보내 out에 채운다. 판단은 머리 설명의 '다시 부르기'다."""
+    def _send(self, chunk, out, haiku_only=False):
+        """묶음 하나를 보내 out에 채운다. 판단은 머리 설명의 '다시 부르기'다. haiku_only면 Haiku만 쓴다(거절로 나눈 반쪽)."""
         keys = [key for key, _ in chunk]
         pending = {i: text for i, (_, text) in enumerate(chunk)}
-        haiku_only, retries, wait, last, n = False, 0, 0, None, 0
+        retries, wait, last, n = 0, 0, None, 0
         while pending:
             items = sorted(pending.items())
             pb = self.prompt_bytes(items)
@@ -431,6 +434,15 @@ class Llm(_Handle):
                 if model == SONNET:                    # 남은 줄을 Haiku로 한 번 더(다시 하기 횟수에 넣지 않는다)
                     haiku_only, wait = True, 0
                     continue
+                if len(pending) > 1:                   # 거절은 그 줄만: 남은 줄을 반으로 나눠 따로 보낸다(줄 하나까지)
+                    rest = [chunk[i] for i in sorted(pending)]
+                    half = (len(rest) + 1) // 2
+                    for part in (rest[:half], rest[half:]):
+                        if self.usable:                # 반쪽도 부르기 전마다 pick_model로 비용 상한을 본다
+                            self._send(part, out, haiku_only=True)
+                        else:
+                            out.update((key, ('cause', self.cause)) for key, _ in part)
+                    return
                 last = 'refusal'
                 break
             if stop != 'max_tokens':                   # max_tokens인 답은 잘렸으므로 읽지 않는다

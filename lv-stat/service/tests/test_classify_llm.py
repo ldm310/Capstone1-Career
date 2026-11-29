@@ -305,13 +305,59 @@ class LlmTest(unittest.TestCase):
         self.assertEqual((out, h.usable, self.sleeps), ({K1: ('cause', 'refusal')}, True, []))
         self.assertIn('refusal', lines.FAILED)
 
-    def test_refusal_twice_fails(self):   # refusal(sonnet), refusal(haiku) → 2번 부름, refusal
-        client, h = self.fresh(0.0, [reply([], model=llm.SONNET, stop='refusal'), reply([], model=llm.HAIKU, stop='refusal')])
+    def test_refusal_twice_fails(self):   # refusal(sonnet), refusal(haiku) → 반으로 나눠 줄마다 Haiku → 그래도 거절이면 refusal
+        client, h = self.fresh(0.0, [reply([], model=llm.SONNET, stop='refusal')] + [reply([], model=llm.HAIKU, stop='refusal')] * 3)
         with self.logs():
             out = h.classify([(K1, '줄 가'), (K2, '줄 나')])
-        self.assertEqual([kw['model'] for kw in client.calls], [llm.SONNET, llm.HAIKU])
+        self.assertEqual([kw['model'] for kw in client.calls], [llm.SONNET, llm.HAIKU, llm.HAIKU, llm.HAIKU])
+        self.assertEqual([sent(kw) for kw in client.calls], [[(0, '줄 가'), (1, '줄 나')]] * 2 + [[(0, '줄 가')], [(0, '줄 나')]])
         self.assertEqual((out, self.sleeps), ({K1: ('cause', 'refusal'), K2: ('cause', 'refusal')}, []))
-        self.assertEqual(h.totals()['calls'], 2)
+        self.assertEqual(h.totals()['calls'], 4)
+
+    # 최종 검토 고침 4: 거절은 묶음이 아니라 그 줄만(설계). 거절된 묶음은 반으로 나눠(줄 하나까지) 다시 보낸다
+
+    @staticmethod
+    def refuse_if(bad):
+        """bad 글이 든 요청은 거절하고(요청 모델로), 아니면 모든 id에 답한다."""
+        def answer(**kw):
+            if any(t == bad for _, t in sent(kw)):
+                return reply([], model=kw['model'], stop='refusal')
+            return answer_all()(**kw)
+        return answer
+
+    def test_refusal_split_down_to_the_line(self):   # 셋 중 한 줄만 거절 → 그 줄만 refusal, 나머지는 ok
+        client, h = self.fresh(0.0, [self.refuse_if('나쁜 줄')] * 20)
+        with self.logs():
+            out = h.classify([(K1, '줄 가'), (K2, '나쁜 줄'), (K3, '줄 다')])
+        self.assertEqual([kw['model'] for kw in client.calls], [llm.SONNET] + [llm.HAIKU] * 5)   # 반쪽은 Haiku만(그 묶음은 이미 Haiku만 쓴다)
+        self.assertEqual([sent(kw) for kw in client.calls],
+                         [[(0, '줄 가'), (1, '나쁜 줄'), (2, '줄 다')]] * 2 + [[(0, '줄 가'), (1, '나쁜 줄')], [(0, '줄 가')],
+                                                                         [(0, '나쁜 줄')], [(0, '줄 다')]])
+        self.assertEqual(out, {K1: ('ok', result(0)), K2: ('cause', 'refusal'), K3: ('ok', result(0))})
+        self.assertEqual((h.totals()['calls'], h.usable, self.sleeps), (6, True, []))
+        for kw, spent in zip(client.calls, client.spent):   # 나눈 호출도 부르기 전마다 '누계 + 이번 호출 상한'으로 모델을 골랐다
+            bound = llm.call_bound_usd(kw['model'], h.prompt_bytes(sent(kw)))
+            self.assertLessEqual(spent + bound, llm.SONNET_UNTIL_USD if kw['model'] == llm.SONNET else llm.CAP_USD)
+        # 큰 묶음: 20줄 중 한 줄 → 그 줄만 refusal
+        items = [(key(i), f'합성 줄 {i:02d}') for i in range(20)]
+        client, h = self.fresh(0.0, [self.refuse_if('합성 줄 13')] * 40)
+        with self.logs():
+            out = h.classify(items)
+        self.assertEqual((len(out), {k for k, v in out.items() if v[0] != 'ok'}), (20, {key(13)}))
+        self.assertEqual(out[key(13)], ('cause', 'refusal'))
+        self.assertEqual(len(client.calls), 2 + 2 * 4)                 # Sonnet·Haiku 한 번씩 + 거절된 반쪽마다 두 개씩 네 층(20→10→5→2→1)
+
+    def test_refusal_split_stops_at_the_cap(self):   # 나눈 호출 전에도 비용 상한을 본다: 상한에 닿으면 남은 줄은 cap_reached
+        items = [(K1, '줄 가'), (K2, '나쁜 줄'), (K3, '줄 다')]
+        pb = self.h.prompt_bytes([(i, t) for i, (_, t) in enumerate(items)])
+        b = llm.call_bound_usd(llm.HAIKU, pb)
+        client, h = self.fresh(llm.CAP_USD - b - 1e-9, [self.refuse_if('나쁜 줄')] * 10)   # Sonnet은 맞지 않음, Haiku 한 번만 맞음
+        with self.logs():
+            out = h.classify(items)
+        self.assertEqual([kw['model'] for kw in client.calls], [llm.HAIKU])   # 거절 답 값(0.0002)을 더하면 반쪽의 상한이 맞지 않는다
+        self.assertEqual(out, {K1: ('cause', 'cap_reached'), K2: ('cause', 'cap_reached'), K3: ('cause', 'cap_reached')})
+        self.assertEqual((h.usable, h.cause), (False, 'cap_reached'))
+        self.assertLessEqual(client.spent[0] + b, llm.CAP_USD)
 
     def test_401_disables(self):   # 401·403 → key_rejected로 멈춤(다음 묶음·다음 classify도 부르지 않음)
         for status in (401, 403):
