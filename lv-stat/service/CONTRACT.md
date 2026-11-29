@@ -415,6 +415,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 | 19 | `" \t\n"` | 키 없음 |
 
 - 11: U+001F는 White_Space가 아니라 그대로 남는다. 12–14: 앞뒤의 U+0000–0020은 지운다(Java `trim()`). 앞뒤의 특수 공백은 한 칸이 된 뒤 지워진다. 15–17: U+FEFF·U+200B(폭 없는 공백)는 White_Space가 아니라 그대로 남는다.
+- 표 밖의 시험 값(짝 없는 surrogate): `"합성 줄 " + chr(0xD800) + " 끝"`의 키는 `"합성 줄 ? 끝"`의 키 `aaa190db434ea29502b543ef30c14bcf2806447008da3f03cc594460de2ce1b7`이고, `"합성 " + chr(0xDC00) + chr(0xD800) + " 줄"`(거꾸로 놓인 반쪽 둘)은 `"합성 ?? 줄"`의 키 `2be8761805016809a6b174a5dba46f18591b25822972aca3db0367cdf449c5ac`다. 앞뒤를 지운 뒤 짝 없는 반쪽을 하나마다 `?`로 바꾸고, 짝이 맞는 둘(그림 글자 등)은 그대로 둔다(웹은 u 깃발 정규식 `\p{Cs}`로 바꾼다. Node의 UTF-8은 그대로 두면 U+FFFD로 잰다). 이 값은 위 표에 넣지 않는다: 표는 `lines.line_key`의 `VECTORS`이고, `line_key`는 이런 글에 UnicodeEncodeError를 내며 `?`로 바꾸는 것은 `backend_api._key`다. 작업자 `tests/test_backend_api.py`(`KQ`)와 웹 `tests/lv-stat-lines-contract.spec.ts`의 `line key`가 이 값을 본다.
 
 ### 줄 기록 `lines/<lineKey>.json`
 

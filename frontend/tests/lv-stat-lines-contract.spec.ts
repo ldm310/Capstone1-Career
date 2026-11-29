@@ -1335,6 +1335,31 @@ test.describe("line key", () => {
     for (const [text, want] of VECTORS)
       expect(lineKey(text), JSON.stringify(text)).toBe(want);
   });
+
+  // 위 표 밖의 값(작업자 tests/test_backend_api.py의 KQ와 같은 글): 짝 없는 surrogate는 백엔드 getBytes(UTF_8)·작업자
+  // backend_api._key처럼 하나마다 '?'로 바꿔 잰다(Node는 그대로 두면 U+FFFD로 잰다). 짝이 맞는 surrogate(그림 글자)는 그대로다.
+  const KQ = "aaa190db434ea29502b543ef30c14bcf2806447008da3f03cc594460de2ce1b7"; // "합성 줄 ? 끝"
+  test("a lone surrogate counts as '?' like the backend and the worker; a surrogate pair stays as it is", () => {
+    const sha = (text: string) =>
+      createHash("sha256").update(text, "utf8").digest("hex");
+    expect(sha("합성 줄 ? 끝")).toBe(KQ);
+    expect(lineKey("합성 줄 \u{d800} 끝")).toBe(KQ); // 짝 없는 앞쪽
+    expect(lineKey("합성 줄 \u{dc00} 끝")).toBe(KQ); // 짝 없는 뒤쪽
+    expect(lineKey(" 합성 줄 \u{d800} 끝\u{3000}")).toBe(KQ); // 앞뒤 공백을 지운 뒤에 바꾼다
+    // 거꾸로 놓인 반쪽 둘은 '?' 둘이다(작업자 시험과 같은 글).
+    expect(lineKey("합성 \u{dc00}\u{d800} 줄")).toBe(sha("합성 ?? 줄"));
+    expect(lineKey("합성 \u{dc00}\u{d800} 줄")).toBe(
+      "2be8761805016809a6b174a5dba46f18591b25822972aca3db0367cdf449c5ac",
+    );
+    // 짝이 맞는 surrogate는 한 글자라 바꾸지 않는다. 짝 없는 반쪽과 붙어 있어도 짝 쪽은 그대로다.
+    expect(lineKey("합성 줄 \u{1f600}")).toBe(
+      "581c2a6bf73294e89d57a709c5e02c4734d4eddebbeb4918f0b30ee57245defe",
+    );
+    expect(lineKey("합성 줄 \u{d800}\u{1f600}")).toBe(
+      sha("합성 줄 ?\u{1f600}"),
+    );
+    expect(lineKey("\u{d800}")).toBe(sha("?")); // 짝 없는 반쪽만 있는 줄도 키가 있다
+  });
 });
 
 // app/api/lv-stat/mapping/lines/route.ts의 GET(관리자 전용 매핑 줄 목록)을 직접 부른다. route의 store·notices만

@@ -35,14 +35,18 @@ export const lineTextTimes = { detailMs: 5000, budgetMs: 25000 };
 const whiteSpace =
   /[\t\n\v\f\r \x85\xa0\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}]+/gu;
 const edges = /^[\x00-\x20]+|[\x00-\x20]+$/gu;
+// 짝 없는 surrogate 하나. u 깃발이라 짝이 맞는 둘(그림 글자 등)은 한 글자로 읽혀 걸리지 않는다.
+const loneSurrogate = /\p{Cs}/gu;
 
 // 줄 키(약속 C2, 작업자 lines.line_key·백엔드 SkillCategoryService.fingerprint와 같다): NFC → 공백 묶음을 한 칸 →
-// 앞뒤 U+0000–U+0020을 지운 글의 UTF-8 sha256 16진수. 정리한 글이 비면 null이다.
+// 앞뒤 U+0000–U+0020을 지운 글의 UTF-8 sha256 16진수. 정리한 글이 비면 null이다. 짝 없는 surrogate는 백엔드
+// getBytes(UTF_8)·작업자 backend_api._key처럼 하나마다 '?'로 바꿔 잰다(Node의 UTF-8은 U+FFFD로 바꾼다).
 export function lineKey(text: string): string | null {
   const normalized = text
     .normalize("NFC")
     .replace(whiteSpace, " ")
-    .replace(edges, "");
+    .replace(edges, "")
+    .replace(loneSurrogate, "?");
   return normalized
     ? createHash("sha256").update(normalized, "utf8").digest("hex")
     : null;
