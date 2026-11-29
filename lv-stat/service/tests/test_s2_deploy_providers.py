@@ -237,6 +237,29 @@ class DeployProvidersTest(unittest.TestCase):
         self.assertEqual(probe(self.home, PROBE, json.dumps([(r, t) for r, t, _ in UNKNOWN_TARGET_CASES])),
                          [w for _, _, w in UNKNOWN_TARGET_CASES])
 
+    def test_ssh_commands_and_quoted_arguments_inside_config_values(self):
+        command = "ssh u@h dokku ps:rebuild app"
+        sync = 'aws s3 sync dist s3://bucket --exclude "x; ssh host netlify"'
+        package = json.dumps({"scripts": {"deploy": f"npm run build && {command}", "deploy:assets": sync}}, indent=2)
+        workflow = ("name: ship\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n"
+                    f"      - {{run: {command}}}\n"
+                    f"      - {{run: '{sync}'}}\n")
+        wf_path = ".github/workflows/ship.yml"
+        files = {"package.json": package, wf_path: workflow}
+        home = build_person(self.tmp, [("ship", [(OWN, "ship config", files, "2026-01-07")])])
+        run_s2(home, "cat_prog_deploy.py")
+        items = out_json(home, "vars-deploy.json")["stats"]["repos"]["01-ship"]["items"]
+        with self.subTest(path="package.json"):
+            self.assertEqual(sorted((i["line"], i["rule"], i["providers"]) for i in items if i["path"] == "package.json"),
+                             [(3, "deploy.npm-script.cmd.ssh-scp-rsync@spike1", ["Dokku"]),
+                              (4, "deploy.npm-script.cmd.ssh-scp-rsync@spike1", ["AWS", "S3"])])
+        with self.subTest(path=wf_path):
+            self.assertEqual(sorted((i["line"], i["rule"], i["providers"]) for i in items if i["path"] == wf_path),
+                             [(7, "deploy.wf.cmd.paas-cli@spike1", ["Dokku"]),
+                              (7, "deploy.wf.cmd.ssh-scp-rsync@spike1", ["Dokku"]),
+                              (8, "deploy.wf.cmd.cloud-deploy@spike1", ["AWS", "S3"]),
+                              (8, "deploy.wf.cmd.ssh-scp-rsync@spike1", ["AWS", "S3"])])
+
     def test_target_command_on_the_line_gives_its_names(self):
         # '이름만은 대상을 모름'의 '만': 대상을 모르는 근거라도 그 줄에 대상이 적힌 배포 명령이 함께 있으면 그 명령의 이름을 낸다.
         # 항목을 하나만 내는 npm 스크립트·다른 CI의 ssh 항목이 같은 줄의 GCP·Kubernetes·Firebase Hosting·Terraform을 잃지 않게 한다.

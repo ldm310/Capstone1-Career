@@ -665,12 +665,13 @@ def _node_range(n):
 
 
 def analyze_workflow(text):
-    """-> dict(steps=[…], error) — 스텝마다 (job, 번호, 범위, hits=[(cls, kind, rule, line)], disabled, selfhosted)"""
+    """스텝별 분류 결과와 대상 이름을 찾을 때 쓸 줄별 셸 본문."""
     node = Y.parse(text)
     jobs = Y.get(node, 'jobs')
     if not jobs or jobs.get('t') != 'map':
         raise Y.YamlError('jobs 없음')
     steps = []
+    command_lines = {}
     for jid, jl, job in jobs['items']:
         if not job or job.get('t') != 'map':
             continue
@@ -708,11 +709,15 @@ def analyze_workflow(text):
             for ln, t in lines:
                 for c, kind, rule in classify_cmd(SECRET_TAIL.sub('X', t)):
                     hits.append((c, kind, rule, ln))
+            # 흐름 매핑의 scalar_lines는 설정값 바깥 따옴표를 포함할 수 있다.
+            sources = [(r['line'], Y.scalar(r))] if s.get('flow') and r is not None else lines
+            for ln, t in sources:
+                command_lines.setdefault(ln, []).append(t)
             if selfhosted:
                 hits = [(('deploy', 'selfhosted', 'wf.selfhosted-run', ln) if c == 'run' else (c, kind, rule, ln)) for c, kind, rule, ln in hits]
             lo, hi = _node_range(s)
             steps.append(dict(job=jid, idx=idx, start=lo, end=hi, hits=hits, disabled=dis, selfhosted=selfhosted))
-    return dict(steps=steps)
+    return dict(steps=steps, command_lines=command_lines)
 
 
 PAAS_FILES = [  # (규칙 이름, 경로 정규식, 내용 조건(없으면 None), kind)
@@ -815,25 +820,31 @@ UNKNOWN_TARGET = frozenset({'ssh-scp-rsync', 'ssh-deploy-action', 'selfhosted-ru
 TARGET_KINDS = frozenset({'k8s', 'cloud', 'paas', 'iac'})
 
 
-def deploy_providers(rule, line):
+def deploy_providers(rule, line, command_lines=()):
     """배포 근거 하나(규칙 이름 'deploy.<규칙>@…', 근거 줄 글) -> 대상 원어 이름 목록(정렬·고유). 대상을 모르면 []
     규칙 이름의 끝 마디가 UNKNOWN_TARGET(ssh·scp·rsync·셀프 호스트·배포 스크립트 이름만)이면 []다. 다만 그 줄에 대상이 적힌 배포 명령
     (classify_cmd의 kind가 TARGET_KINDS)이 함께 있으면 '만'이 아니라서 그 명령과 같은 이름(줄 글에 맞는 PROVIDERS 이름 모두)을 낸다.
     줄 글의 주석(따옴표 밖 맨 앞 # 또는 공백 뒤 #부터, mask_sh)은 근거가 아니라서 보지 않는다. 분류기(YAML 읽개·classify_cmd)도 주석을 떼고 본다.
-    ${{ … }}(Actions 식)는 워크플로 분류기와 같이 먼저 X로 바꾼다(SECRET_TAIL. 그 안의 빈칸·# 때문에 명령 시작을 놓치지 않게)."""
+    ${{ … }}(Actions 식)는 워크플로 분류기와 같이 먼저 X로 바꾼다(SECRET_TAIL. 그 안의 빈칸·# 때문에 명령 시작을 놓치지 않게).
+    JSON·YAML 설정값의 셸 본문에서 SSH 원격 명령의 시작을 찾고, 원문 줄에서 찾은 이름과 합친다."""
     key = rule.split('@', 1)[0].removeprefix('deploy.')
     if key in RULE_PROVIDERS:
         return sorted(set(RULE_PROVIDERS[key]))
     t = mask_sh(SECRET_TAIL.sub('X', line))
     if key.rsplit('.', 1)[-1] in UNKNOWN_TARGET and not any(kind in TARGET_KINDS for _, kind, _ in classify_cmd(t)):
         return []
-    return sorted({n for rx, names in PROVIDERS if re.search(rx, t, re.I) for n in names})
+    sources = [t]
+    for command in command_lines:
+        shell = mask_sh(SECRET_TAIL.sub('X', command))
+        if shell != t and re.search(_SSH_REMOTE_AT, shell, re.I):
+            sources.append(shell)
+    return sorted({n for rx, names in PROVIDERS if any(re.search(rx, s, re.I) for s in sources) for n in names})
 
 
 PROVIDER_CLS = ('deploy', 'disabled', 'other-ci', 'pages')     # 대상 이름을 다는 근거(내보내는 근거)
 
 
-def item_providers(it, t):
+def item_providers(it, t, command_lines=()):
     """배포 항목 하나(cls·rule·line)와 그 파일 글 t -> providers. cls가 PROVIDER_CLS가 아니거나 글이 없거나 줄 번호가 글 밖이면 [].
     워크플로 근거(규칙 'deploy.wf.…')의 줄 번호는 YAML 읽개가 CRLF·CR을 줄바꿈으로 보고 매긴 것이라, 글도 같은 방식(CRLF·CR → LF)으로
     나눠 그 줄을 찾는다(홀로 쓴 CR이 있어도 줄이 밀리지 않게). 그 밖의 근거는 줄 번호를 LF로 나눈 줄로 매겼으므로 LF로만 나눈다."""
@@ -842,7 +853,7 @@ def item_providers(it, t):
     if it['rule'].startswith('deploy.wf.'):
         t = t.replace('\r\n', '\n').replace('\r', '\n')
     ls = t.split('\n')
-    return deploy_providers(it['rule'], ls[it['line'] - 1]) if 0 < it['line'] <= len(ls) else []
+    return deploy_providers(it['rule'], ls[it['line'] - 1], command_lines) if 0 < it['line'] <= len(ls) else []
 
 
 OTHER_CI = re.compile(r'(^|/)(Jenkinsfile|\.gitlab-ci\.yml|\.travis\.yml|bitbucket-pipelines\.yml|azure-pipelines\.ya?ml|cloudbuild\.ya?ml|buildspec\.ya?ml)$|^\.circleci/config\.ya?ml$')
@@ -874,6 +885,7 @@ def scan_deploy_repo(repo, cx):
     tf = [p for p in files if TF.search(p)]
     rd = [p for p in files if README.search(p) and p.count('/') <= 1]
     texts = cx.texts(wf_paths + [p for p, _ in paas] + scripts + pkg + others + yml[:200] + tf[:50] + rd)
+    command_lines = {}
 
     def add(cls_, kind, rule, path, line, end=None, example=False, step=None, note=None):
         items.append(dict(cls=cls_, kind=kind, rule=f'deploy.{rule}@{RULE_VER}', path=path, line=line, end=end or line, example=example, step=step, note=note))
@@ -889,6 +901,7 @@ def scan_deploy_repo(repo, cx):
             errors.append(dict(path=p, why=f'YAML 못 읽음: {str(e)[:80]}', parser=Y.PARSER,
                                trace=bool(any(classify_cmd(x) for x in t.split('\n')) or A_SERVER.search(t) or A_CLOUD.search(t) or A_PAAS.search(t))))
             continue
+        command_lines[p] = a['command_lines']
         wcls = set()
         for s in a['steps']:
             for c, kind, rule, ln in s['hits']:
@@ -964,6 +977,7 @@ def scan_deploy_repo(repo, cx):
             if c == 'deploy' and kind == 'script':
                 continue          # npm run deploy를 부르는 다른 스크립트: 그 대상 스크립트가 근거
             add(c, kind, 'npm-script.' + rule, p, ln)
+            command_lines.setdefault(p, {}).setdefault(ln, []).append(v)
     for p in others:
         t = texts.get(p)
         if t is None:
@@ -993,7 +1007,8 @@ def scan_deploy_repo(repo, cx):
             add('readme', 'readme', 'trace.readme-deploy-mention', p, ln[0], note=f'줄 {len(ln)}개')
     dirs = sorted({m.group(0) for p in files for m in [DEPLOY_DIR.search(p)] if m})
     for it in items:   # 2판 고침 1: 내보내는 근거(배포·꺼진 배포·다른 CI·Pages)만 근거 줄 글로 대상 이름을 단다. 그 밖과 줄 글이 없으면 []
-        it['providers'] = item_providers(it, texts.get(it['path']))
+        p = it['path']
+        it['providers'] = item_providers(it, texts.get(p), command_lines.get(p, {}).get(it['line'], ()))
     return dict(items=items, wf=wfs, errors=errors, wf_paths=wf_paths, deploy_dirs=dirs[:10], files=files)
 
 
