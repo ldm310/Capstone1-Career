@@ -23,6 +23,7 @@ import unittest
 import uuid
 from unittest import mock
 
+from s2fixture import write_mini_defs
 from test_s2_port import CODE, OTHER_EMAIL, OWN_EMAIL, base_env, code_tree, git_run
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -413,17 +414,32 @@ class AnalyzeTest(unittest.TestCase):
         return repos
 
     def run_analyze(self, job, clone_fn, seconds=1200, progress=None):
-        return analyze.analyze(job, self.work, time.time() + seconds, progress or Progress(), clone_fn=clone_fn)
+        return analyze.analyze(job, self.work, time.time() + seconds, progress or Progress(), clone_fn=clone_fn,
+                               defs_path=write_mini_defs(self.tmp))
 
     def home(self, job):
         return os.path.join(self.work, job["id"])
 
     # ---------------- 확인
     def check_profile(self, p, job, login="tester"):
-        """CONTRACT.md의 profile 모양 그대로인지(웹 readProfile이 받는 모양). 칸 이름·종류·범위를 모두 본다."""
+        """CONTRACT.md의 profile 2판 모양 그대로인지(웹 readProfile이 받는 모양). 칸 이름·종류·범위를 모두 본다."""
         self.assertEqual(set(p), {"schema", "method", "labels", "namespace", "subjectId", "login", "jobId",
-                                  "analyzedAt", "repos", "categories"})
-        self.assertEqual((p["schema"], p["method"], p["labels"]), ("lv-stat-profile/1", "lv-stat-s2-20261127", LABELS))
+                                  "analyzedAt", "repos", "categories", "dictVersion", "phase2", "usedTechs", "detectable",
+                                  "aiTool"})
+        self.assertEqual((p["schema"], p["method"], p["labels"]), ("lv-stat-profile/2", "lv-stat-s2-20261128", LABELS))
+        self.assertIsInstance(p["dictVersion"], str)
+        self.assertIn(p["phase2"], ("done", "running", "cut", "skipped"))
+        self.assertIsInstance(p["usedTechs"], list)
+        self.assertTrue(all(isinstance(n, str) for n in p["usedTechs"]), p["usedTechs"])
+        self.assertIsInstance(p["detectable"], dict)
+        for code, names in p["detectable"].items():
+            self.assertIn(code, NAMES)
+            self.assertTrue(isinstance(names, list) and all(isinstance(n, str) for n in names), (code, names))
+        ai = p["aiTool"]
+        self.assertEqual(set(ai), {"prStage", "trace"})
+        self.assertIs(type(ai["prStage"]), int)
+        self.assertTrue(0 <= ai["prStage"] <= 5, ai)
+        self.assertTrue(ai["trace"] is None or type(ai["trace"]) is bool, ai)   # 확인하지 못했으면 null(약속 C3)
         self.assertEqual((p["namespace"], p["subjectId"], p["login"], p["jobId"]),
                          (job["namespace"], job["subjectId"], login, job["id"]))
         when = datetime.datetime.fromisoformat(p["analyzedAt"].replace("Z", "+00:00"))
@@ -438,12 +454,31 @@ class AnalyzeTest(unittest.TestCase):
         cats = p["categories"]
         self.assertEqual(set(cats), set(NAMES))
         for code, c in cats.items():
-            want = {"name", "lv", "unknown"} | ({"languages", "best"} if code == "L" else set()) | ({"note"} if code == "B" else set())
+            maps = ("byTech", "byKind", "byBranch") + (() if code == "L" else ("byLanguage",))
+            want = ({"name", "lv", "unknown", "variables", *maps} | ({"languages", "best"} if code == "L" else set())
+                    | ({"note"} if code == "B" else set()))
             self.assertEqual(set(c), want, code)
             self.assertEqual(c["name"], NAMES[code])
             self.assertTrue(c["lv"] is None or is_level(c["lv"]), (code, c["lv"]))
             self.assertIs(type(c["unknown"]), int, code)
             self.assertGreaterEqual(c["unknown"], 0, code)
+            self.assertIsInstance(c["variables"], dict, code)
+            for vid, cell in c["variables"].items():     # 변수 하나 = {value: 수|null, stage: 0~5 정수|null, unknown: 참·거짓}
+                self.assertIsInstance(vid, str)
+                self.assertEqual(set(cell), {"value", "stage", "unknown"}, (code, vid))
+                self.assertTrue(cell["value"] is None or type(cell["value"]) in (int, float), (code, vid, cell))
+                self.assertTrue(cell["stage"] is None or (type(cell["stage"]) is int and 0 <= cell["stage"] <= 5),
+                                (code, vid, cell))
+                self.assertIs(type(cell["unknown"]), bool, (code, vid))
+            for field in maps:                           # 묶음 하나 = {lv: 0~5|null, unknown: 0 이상 정수, repos: 0 이상 정수}
+                self.assertIsInstance(c[field], dict, (code, field))
+                for name, e in c[field].items():
+                    self.assertIsInstance(name, str)
+                    self.assertEqual(set(e), {"lv", "unknown", "repos"}, (code, field, name))
+                    self.assertTrue(e["lv"] is None or is_level(e["lv"]), (code, field, name, e))
+                    for k in ("unknown", "repos"):
+                        self.assertIs(type(e[k]), int, (code, field, name, k))
+                        self.assertGreaterEqual(e[k], 0, (code, field, name, k))
         langs = cats["L"]["languages"]
         self.assertIsInstance(langs, dict)
         self.assertTrue(all(isinstance(k, str) and is_level(v) for k, v in langs.items()), langs)
@@ -751,8 +786,9 @@ class AnalyzeTest(unittest.TestCase):
         p = self.run_analyze(job, clone, progress=prog)
         self.check_profile(p, job)
         self.assertEqual(p["repos"], {"found": 1, "analyzed": 1, "failed": 0, "notes": []})
-        self.assertEqual(p["categories"]["L"], {"name": "프로그래밍 활용", "lv": 1.3, "unknown": 0,
-                                                "languages": {"Python": 1.3}, "best": "Python"})
+        L = p["categories"]["L"]                          # 1판 칸만 본다(2판 칸은 test_profile_v2)
+        self.assertEqual({k: L[k] for k in ("name", "lv", "unknown", "languages", "best")},
+                         {"name": "프로그래밍 활용", "lv": 1.3, "unknown": 0, "languages": {"Python": 1.3}, "best": "Python"})
         self.assertEqual(prog.stages(), STAGES)
         self.assertEqual([prog.last(s) for s in STAGES], [(None, None), (1, 1), (1, 1), (7, 7), (None, None)])
         self.assertEqual([(f, b) for f, b, _ in clone.calls], [("tester/demo", False)])

@@ -36,24 +36,70 @@
 
 ## profiles/<profileKey>.json
 
+2판(`lv-stat-profile/2`, 2026-11-29)이다. 1판 칸은 모두 그대로이고(`schema`·`method`만 2판 값) 2판 칸이 더 있다. 작업자는 2판만 쓴다. 옛 1판 프로필(`lv-stat-profile/1`, `method` `lv-stat-s2-20261127`)에는 2판 칸이 없고, 웹은 그것도 계속 읽는다(줄 점수는 아래 '공고 줄 점수'의 1판 규칙). 아래 예시는 1단계 프로필이다. `byKind`는 정의의 그 카테고리 종류를 모두 쓰지만 예시에는 일부만 적었다.
+
 ```json
 {
-  "schema": "lv-stat-profile/1",
-  "method": "lv-stat-s2-20261127",
+  "schema": "lv-stat-profile/2",
+  "method": "lv-stat-s2-20261128",
   "labels": ["2단계 규칙", "LLM 보충 끔", "제안 기준", "본인 확인 안 됨"],
   "namespace": "staging", "subjectId": "...", "login": "...", "jobId": "...", "analyzedAt": "<ISO 8601>",
   "repos": {"found": 12, "analyzed": 11, "failed": 1, "notes": ["..."]},
+  "dictVersion": "2026-11-28.1",
+  "phase2": "running",
+  "usedTechs": [],
+  "detectable": {},
+  "aiTool": {"prStage": 0, "trace": false},
   "categories": {
-    "L": {"name": "프로그래밍 활용", "lv": 3.3, "unknown": 0, "languages": {"Java": 3.3, "Python": 2.0}, "best": "Java"},
-    "O": {"name": "운영 배포", "lv": 1.5, "unknown": 0},
-    "B": {"name": "백엔드 개발", "lv": 2.0, "unknown": 2},
-    "E": {"name": "데이터 엔지니어", "lv": 0.0, "unknown": 0},
-    "D": {"name": "데이터베이스", "lv": 2.7, "unknown": 0},
-    "F": {"name": "프론트엔드 앱", "lv": 0.0, "unknown": 1},
-    "A": {"name": "AI 기술", "lv": 0.0, "unknown": 0}
+    "L": {"name": "프로그래밍 활용", "lv": 3.3, "unknown": 0, "languages": {"Java": 3.3, "Python": 2.0}, "best": "Java",
+          "variables": {"prog.commits:Java": {"value": 120, "stage": 3, "unknown": false},
+                        "prog.lines:Java": {"value": 8000, "stage": 4, "unknown": false},
+                        "prog.period:Java": {"value": 90, "stage": 3, "unknown": false},
+                        "prog.commits:Python": {"value": 20, "stage": 2, "unknown": false},
+                        "prog.lines:Python": {"value": 900, "stage": 2, "unknown": false},
+                        "prog.period:Python": {"value": 10, "stage": 2, "unknown": false}},
+          "byTech": {}, "byKind": {"language": {"lv": 3.3, "unknown": 0, "repos": 0}}, "byBranch": {}},
+    "O": {"name": "운영 배포", "lv": 1.5, "unknown": 0,
+          "variables": {"deploy.repos": {"value": 1, "stage": 1, "unknown": false},
+                        "deploy.period": {"value": 20, "stage": 2, "unknown": false}},
+          "byTech": {}, "byKind": {"cloud": {"lv": null, "unknown": 0, "repos": 0}, "ci": {"lv": null, "unknown": 0, "repos": 0}}, "byBranch": {}, "byLanguage": {}},
+    "B": {"name": "백엔드 개발", "lv": 2.0, "unknown": 2, "note": "백엔드 게이트 통과 레포 1개",
+          "variables": {"backend.gate": {"value": 1, "stage": null, "unknown": false},
+                        "backend.login": {"value": 3.0, "stage": null, "unknown": false},
+                        "backend.was": {"value": 2.0, "stage": null, "unknown": false},
+                        "backend.api": {"value": null, "stage": null, "unknown": true},
+                        "backend.log": {"value": 0.5, "stage": null, "unknown": false}},
+          "byTech": {}, "byKind": {"backend_framework": {"lv": null, "unknown": 0, "repos": 0}},
+          "byBranch": {"async": {"lv": null, "unknown": 0, "repos": 0}, "batch": {"lv": null, "unknown": 0, "repos": 0},
+                       "realtime": {"lv": null, "unknown": 0, "repos": 0}, "external": {"lv": null, "unknown": 0, "repos": 0}}, "byLanguage": {}},
+    "E": {"name": "데이터 엔지니어", "lv": 0.0, "unknown": 0,
+          "variables": {"dataeng.dags": {"value": 0, "stage": 0, "unknown": false},
+                        "dataeng.period": {"value": 0, "stage": 0, "unknown": false}},
+          "byTech": {}, "byKind": {"data_platform": {"lv": null, "unknown": 0, "repos": 0}}, "byBranch": {"dataplatform": {"lv": null, "unknown": 0, "repos": 0}},
+          "byLanguage": {}},
+    "D": {"name": "데이터베이스", "lv": 2.7, "unknown": 0,
+          "variables": {"database.depth": {"value": 3, "stage": 3, "unknown": false},
+                        "database.tables": {"value": 5, "stage": 2, "unknown": false},
+                        "database.period": {"value": 60, "stage": 3, "unknown": false}},
+          "byTech": {}, "byKind": {"rdbms": {"lv": null, "unknown": 0, "repos": 0}, "nosql": {"lv": null, "unknown": 0, "repos": 0}}, "byBranch": {}, "byLanguage": {}},
+    "F": {"name": "프론트엔드 앱", "lv": 0.0, "unknown": 1,
+          "variables": {"api_calls": {"value": 0, "stage": 0, "unknown": false},
+                        "data_io": {"value": null, "stage": null, "unknown": true},
+                        "events": {"value": 0, "stage": 0, "unknown": false}},
+          "byTech": {}, "byKind": {"frontend_framework": {"lv": null, "unknown": 0, "repos": 0}},
+          "byBranch": {"external": {"lv": null, "unknown": 0, "repos": 0}, "mobile": {"lv": null, "unknown": 0, "repos": 0}}, "byLanguage": {}},
+    "A": {"name": "AI 기술", "lv": 0.0, "unknown": 0,
+          "variables": {"ai.integrations": {"value": 0, "stage": 0, "unknown": false},
+                        "ai.techniques": {"value": 0, "stage": 0, "unknown": false},
+                        "ai.features": {"value": 0, "stage": 0, "unknown": false}},
+          "byTech": {}, "byKind": {"llm_api": {"lv": null, "unknown": 0, "repos": 0}},
+          "byBranch": {"llm": {"lv": null, "unknown": 0, "repos": 0}, "ml": {"lv": null, "unknown": 0, "repos": 0}, "finetune_serving": {"lv": null, "unknown": 0, "repos": 0},
+                       "mlops": {"lv": null, "unknown": 0, "repos": 0}, "vision": {"lv": null, "unknown": 0, "repos": 0}}, "byLanguage": {}}
   }
 }
 ```
+
+1판 칸:
 
 - `lv`: 0.0~5.0(소수 첫째 자리). 그 카테고리의 변수가 모두 모름이면 `null`(판정 불가).
 - `unknown`: 그 카테고리에서 확인하지 못한 변수·항목 수('모름 n개').
@@ -62,6 +108,29 @@
 - LLM 보충을 끈 판에서는 LLM 확인을 기다리는 변수를 '모름'으로 센다. 확인된 값이 0이면 평균에서 빼고, 0보다 크면 확인된 만큼으로 단계를 매긴다.
 - `languages`: 언어 이름(GitHub Linguist 이름: `Java`, `Kotlin`, `Python`, `JavaScript`, `TypeScript`, `Go`, `C`, `C++`, `C#`, `Swift`, `Dart`, `Ruby`, `PHP`, `Rust`, `Scala` 등) → 그 언어의 LV.
 - 팀 카테고리 코드 Q·S·H는 재지 않으므로 칸이 없다.
+
+2판 칸(약속 C3, 2026-11-29):
+
+- `method`: 2판은 `lv-stat-s2-20261128`이다(2단계 규칙 고침 5가지로 F 값 등이 바뀜). 1판은 `lv-stat-s2-20261127`이다.
+- `dictVersion`: 분석에 쓴 정의 파일(`defs/techs.json`)의 `dictVersion`이다. 작업자는 정의 파일을 읽지 못하면 분석을 시작하지 않는다(요청 실패).
+- `phase2`: 기술별 계산(2단계)의 상태다. 작업자가 다시 시작하면 `running`은 `skipped`가 된다.
+  - `running`: 1단계만 있다. 2단계가 기다리거나 도는 중이다.
+  - `done`: 2단계가 끝났다.
+  - `cut`: 2단계가 10분 상한이나 묶음 수 상한에 닿았다. 남은 칸은 `lv` null이다.
+  - `skipped`: 2단계를 하지 않았다(1단계만 돌린 분석, 작업자 다시 시작, 꼬리표·계산 실패). 1단계 값 그대로다.
+- `usedTechs`(내 줄에서 쓴 기술의 정규 이름)·`detectable`(카테고리마다 작업자가 잴 수 있는 이름)은 2단계 꼬리표가 채운다. 1단계와 `skipped`에서는 `[]`·`{}`다. 1단계는 내 줄의 의존성·import를 아직 읽지 않았기 때문이다.
+- `aiTool`: `prStage`는 검증된 AI PR 수의 단계(0~5 정수, 값이 없으면 0)다. `trace`는 AI 도구 흔적이 있으면 `true`, 없으면 `false`, 작업자가 확인하지 못했으면 `null`이다.
+- `variables`: 그 카테고리의 변수마다 `{value, stage, unknown}`이다. 키는 추출기 변수 id다(`prog.commits:<언어>`·`prog.lines:<언어>`·`prog.period:<언어>`, `deploy.repos`·`deploy.period`, `backend.gate`·`backend.login`·`backend.was`·`backend.api`·`backend.log`, `dataeng.dags`·`dataeng.period`, `database.depth`·`database.tables`·`database.period`, `api_calls`·`data_io`·`events`, `ai.integrations`·`ai.techniques`·`ai.features`).
+  - `value`: 잰 수(기록 그대로). 모르면 `null`이다.
+  - `stage`: 0~5 단계. 모르면 `null`이고, 백엔드 성분은 단계가 없어 언제나 `null`이다.
+  - `unknown`: 그 변수를 카테고리의 '모름'으로 셌는지(단계가 없거나 LLM 확인을 기다림).
+- 묶음(`byTech`·`byKind`·`byBranch`·`byLanguage`의 값)은 `{lv, unknown, repos}`다.
+  - `lv`: 그 기술·종류·갈래·언어의 근거만으로 다시 센 그 카테고리의 LV(0.0~5.0)다. `null`은 '모름'이지 0이 아니다.
+  - `unknown`: 그 계산의 모름 수다. `repos`: 그 값을 낸 범위의 크기다(B는 단위 수, 그 밖은 레포 수). 1단계 칸은 둘 다 0이다.
+- `byTech`: 기술의 정규 이름 → 묶음. kind `ai_tool`·`language`인 이름은 없다. 1단계와 `skipped`에서는 `{}`이다.
+- `byKind`: 정의 파일의 종류 중 categories에 그 카테고리가 있고 `ai_tool`이 아닌 것마다 칸이 있다(`ai_tool`은 줄 규칙 1번이 `aiTool`로 낸다). 1단계와 `skipped`에서는 `lv` null 칸이다. 다만 L의 `byKind.language`는 1단계에도 값이다: 구성 언어의 L LV 중 최고(`languages`의 최댓값, 언어가 없으면 0.0)이고 2단계도 같은 값을 쓴다.
+- `byBranch`: 작업자가 근거를 찾는 갈래 12쌍(B `async`·`batch`·`realtime`·`external`, F `external`·`mobile`, E `dataplatform`, A `llm`·`ml`·`finetune_serving`·`mlops`·`vision`) 중 그 카테고리의 것마다 칸이 있다. L·O는 `{}`이다. 1단계와 `skipped`에서는 `lv` null 칸이다.
+- `byLanguage`: L이 아닌 카테고리에만 있다. 언어 → 그 언어로 한 그 카테고리 근거만으로 센 묶음이다. L은 1판의 `languages`를 쓴다. 1단계와 `skipped`에서는 `{}`이다.
 
 ## 공고 줄 점수 (2판, 웹이 읽을 때 계산)
 

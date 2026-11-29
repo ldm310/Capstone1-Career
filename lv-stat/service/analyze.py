@@ -1,6 +1,10 @@
 """lv-stat 스테이징: GitHub 계정 하나를 분석한다(레포 찾기 → 레포 받기 → 색인 → 규칙 적용 → 계산). 2026-11-27 첫 판.
 
-analyze(job, work_root, deadline, progress)가 CONTRACT.md의 profile을 돌려준다. 작업자(worker.py)가 부른다.
+analyze(job, work_root, deadline, progress)가 CONTRACT.md의 profile 2판(1단계)을 돌려준다. 작업자(worker.py)가 부른다.
+- 2판 1단계(2026-11-29, B10): 카테고리 LV에 변수 값(variables)·AI 도구 값(aiTool)과 기술별 자리(byTech·byKind·byBranch·
+  byLanguage)를 더한다. 기술별 값은 2단계(phase2.py)가 채운다. 1단계의 byKind·byBranch는 lv null 칸(NULL_ENTRY)이고, L의
+  byKind.language만 구성 언어의 L LV 중 최고(언어가 없으면 0.0)다(2단계를 기다리지 않아도 되는 값, 판정 Task 30 F2).
+- 정의 파일(defs/techs.json, A1 defs.load)은 처음 쓸 때 경로마다 한 번 읽는다(_defs). 읽지 못하면 분석 오류(DefsError)다.
 - 2단계 규칙 코드(s2/)는 고치지 않고 감싼다. s2 모듈은 불러올 때 작업 폴더(LV_S2_HOME)를 정하므로, 단계마다 새 프로세스
   (python3 -I -B, LV_S2_HOME = 요청 작업 폴더의 절대 경로)로 돌린다. 계산(calc)도 자식 프로세스에서 한다(요청끼리 섞이지 않게).
   -B: -I는 PYTHONDONTWRITEBYTECODE를 읽지 않으므로, 코드 폴더에 컴파일 파일을 쓰지 않게 따로 준다.
@@ -17,12 +21,14 @@ analyze(job, work_root, deadline, progress)가 CONTRACT.md의 profile을 돌려�
 - 모든 단계는 마감(deadline) 안에 끝난다(시간 계획은 CLONE_SHARE·INDEX_SHARE·FINISH_S 설명).
 - 디스크 여유(DISK_FLOOR): 받기 전마다 남은 공간에서 그 레포의 예상 크기를 뺀 값이 DISK_FLOOR보다 작으면 그 레포부터는 받지 않고,
   받기·색인 중에 남은 공간이 DISK_FLOOR 밑으로 내려가면 그 단계를 멈춘다(받은·색인한 레포로 계속, notes에 메모 한 줄).
-- 작업 폴더 <work_root>/<요청 id>는 끝나면(실패해도) 지운다.
+- 작업 폴더 <work_root>/<요청 id>는 끝나면(실패해도) 지운다. phase2가 참이고 성공하면 지우지 않고 phase2.json(PHASE2_STATE)을
+  남긴다(2단계가 그 폴더의 마무리 파일·색인을 읽는다).
 """
 import ast
 import datetime
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -35,8 +41,14 @@ import time
 S2DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 's2')
 sys.path.insert(0, S2DIR)
 import ghapi as G  # noqa: E402
+import techtags  # noqa: E402  BRANCH_KEYS만 쓴다(맨 위가 순수: s2lib를 부르지 않는다)
+import defs  # noqa: E402  서비스 폴더의 defs.py(defs/ 폴더에는 __init__.py가 없어 이 모듈을 집는다)
 
-METHOD = 'lv-stat-s2-20261127'
+METHOD = 'lv-stat-s2-20261128'     # 2판(고침 5로 F 값이 바뀜)
+SCHEMA = 'lv-stat-profile/2'
+NULL_ENTRY = {'lv': None, 'unknown': 0, 'repos': 0}    # 안 잰 묶음(lv null = 모름, 0이 아님)
+PHASE2_STATE = 'phase2.json'                           # 작업 폴더의 2단계 상태 파일(웹은 읽지 않음)
+PHASE2_SCHEMA = 'lv-stat-phase2/1'
 LABELS = ['2단계 규칙', 'LLM 보충 끔', '제안 기준', '본인 확인 안 됨']
 EXTRACTORS = ['cat_prog_deploy', 'cat_backend_a', 'cat_backend_b', 'cat_db', 'cat_de', 'cat_fe', 'cat_ai']
 # out/<pid>/vars-<키>.json → 그 파일을 쓰는 추출기(s2_final.MODULE_OF와 같은 표. 시험이 같은지 본다)
@@ -80,7 +92,12 @@ GITHUB_ENV = ('LV_GITHUB_API', 'LV_GITHUB_OFFLINE', 'LV_GITHUB_TOKEN')   # ghapi
 POLL_S = 1.0                                   # 자식 프로세스를 기다리며 진행을 보는 간격(초)
 TAIL = 2000                                    # 로그에 남기는 자식 출력의 끝 글자 수
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', re.I)
-CALC = 'import json, sys; sys.path.insert(0, sys.argv[1]); import calc; print(json.dumps(calc.calc_person(sys.argv[2])))'
+# 계산 자식: 카테고리 LV(calc)와 2판의 변수 값·AI 도구 값(B9 subset). argv[1] = s2 폴더, argv[2] = pid
+CALC = ('import json, sys; sys.path.insert(0, sys.argv[1]); import calc, subset; d = calc.load(sys.argv[2]); '
+        'print(json.dumps({"categories": calc.calc_person(sys.argv[2]), "variables": subset.variables(d), '
+        '"aiTool": subset.ai_tool(d)}))')
+CALC_KEYS = ('categories', 'variables', 'aiTool')
+_DEFS = {}                                     # 정의 파일 경로(None = defs/techs.json) → Defs(_defs)
 
 log = logging.getLogger(__name__)
 
@@ -247,14 +264,14 @@ def _child_env(home, api):
     return env
 
 
-def run_step(script, home, timeout, poll=None):
-    """s2 단계 하나(python3 -I -B <s2>/<script> P01)를 새 세션의 자식 프로세스로 돌린다. LV_S2_HOME은 home의 절대 경로다.
+def run_step(script, home, timeout, poll=None, pid=PID, args=()):
+    """s2 단계 하나(python3 -I -B <s2>/<script> <pid> <args…>)를 새 세션의 자식 프로세스로 돌린다. LV_S2_HOME은 home의 절대 경로다.
     GitHub API를 부르는 단계(s2_index)만 토큰을 받는다. timeout초를 넘기면 프로세스 묶음 전체를 끝낸다. 디스크를 쓰는 단계
     (DISK_STEPS)는 home 디스크의 남은 공간이 DISK_FLOOR 밑으로 내려가도 끝낸다.
     -> (0으로 끝났으면 참, 시간을 넘겼으면 TIMED_OUT, 디스크 감시가 끝냈으면 DISK_LOW, 아니면 출력의 끝 부분)"""
     home = os.path.abspath(home)
     name = os.path.basename(script)
-    rc, out, err = _spawn([sys.executable, '-I', '-B', os.path.join(S2DIR, script), PID],
+    rc, out, err = _spawn([sys.executable, '-I', '-B', os.path.join(S2DIR, script), pid, *args],
                           _child_env(home, name in API_STEPS), timeout, poll, watch=home if name in DISK_STEPS else None)
     if rc is None:
         return False, TIMED_OUT
@@ -507,9 +524,36 @@ def _categories(res):
     return out
 
 
+def _is_number(v):
+    """유한한 수(참·거짓·NaN·무한은 아님). JSON으로 쓸 수 있고 웹이 읽는 값."""
+    return type(v) in (int, float) and math.isfinite(v)
+
+
+def _v2_check(variables, ai_tool):
+    """2판 계산 결과(B9 subset.variables·ai_tool)의 모양을 본다. 다르면 ValueError(_categories와 같은 까닭).
+    variables = {C: {변수 id: {value: 유한한 수|None, stage: 0~5 정수|None, unknown: 참·거짓}}}(CODES 일곱 모두),
+    ai_tool = {prStage: 0~5 정수, trace: 참·거짓|None(확인하지 못함)}."""
+    if not (isinstance(variables, dict) and set(variables) == set(CODES)):
+        raise ValueError('계산 결과 모양이 다름: variables')
+    for code in CODES:
+        cells = variables[code]
+        if not isinstance(cells, dict):
+            raise ValueError(f'계산 결과 모양이 다름: variables {code}')
+        for vid, c in cells.items():
+            if not (isinstance(c, dict) and set(c) == {'value', 'stage', 'unknown'}
+                    and (c['value'] is None or _is_number(c['value']))
+                    and (c['stage'] is None or (type(c['stage']) is int and 0 <= c['stage'] <= 5))
+                    and type(c['unknown']) is bool):
+                raise ValueError(f'계산 결과 모양이 다름: variables {code} {vid}')
+    if not (isinstance(ai_tool, dict) and set(ai_tool) == {'prStage', 'trace'} and type(ai_tool['prStage']) is int
+            and 0 <= ai_tool['prStage'] <= 5 and (ai_tool['trace'] is None or type(ai_tool['trace']) is bool)):
+        raise ValueError('계산 결과 모양이 다름: aiTool')
+
+
 def _finish(home, deadline, notes):
-    """LLM 없는 마무리(s2_final, deadline − FINISH_S까지)와 계산(calc, 자식 프로세스, deadline까지) → categories.
-    단계마다 FINISH_S초까지다. 마무리하지 못한 카테고리는 notes에 남긴다."""
+    """LLM 없는 마무리(s2_final, deadline − FINISH_S까지)와 계산(calc·subset, 자식 프로세스, deadline까지)
+    -> (categories, variables, ai_tool). 단계마다 FINISH_S초까지다. 마무리하지 못한 카테고리는 notes에 남긴다.
+    계산 결과의 모양(CALC_KEYS, 카테고리·변수·AI 도구 값)이 다르면 ValueError."""
     ok, msg = run_step('s2_final.py', home, min(FINISH_S, deadline - FINISH_S - time.time()))
     if not ok:
         notes.append('규칙 마무리 실패')
@@ -529,22 +573,73 @@ def _finish(home, deadline, notes):
                              min(FINISH_S, deadline - time.time()))
     if rc != 0:
         raise RuntimeError(f'계산 실패({"시간 초과" if rc is None else rc}): {err.strip()[-300:]}')
-    return _categories(json.loads(stdout))
+    res = json.loads(stdout)
+    if not (isinstance(res, dict) and set(res) == set(CALC_KEYS)):
+        raise ValueError('계산 결과 모양이 다름')
+    categories = _categories(res['categories'])
+    _v2_check(res['variables'], res['aiTool'])
+    return categories, res['variables'], res['aiTool']
+
+
+# ---------------- 프로필 2판
+def _defs(path=None):
+    """정의(A1 defs.load)를 처음 쓸 때 읽고 경로마다 한 번 둔다(path None = 부를 때의 defs/techs.json). 읽지 못하면
+    defs.DefsError(분석 오류). 잘못된 정의가 배포되지 않게 작업자 자체 점검(A10)이 막는다."""
+    if path not in _DEFS:
+        _DEFS[path] = defs.load(path)
+    return _DEFS[path]
+
+
+def profile_v2(job, login, repos, categories, variables, ai_tool, D, phase2):
+    """1단계 결과 → CONTRACT.md profile 2판. 1판 칸(schema만 2판)은 그대로 두고 2판 칸을 더한다.
+    - dictVersion = D.dict_version, phase2 = 그 상태, aiTool = ai_tool. usedTechs·detectable은 비운다(2단계 꼬리표가 채운다).
+    - 카테고리마다 variables = variables[C], byTech = {}, byKind = 정의 종류 중 categories에 C가 있고 ai_tool이 아닌 것(정의 파일
+      차례)마다 NULL_ENTRY, byBranch = techtags.BRANCH_KEYS의 C 갈래마다 NULL_ENTRY, C ≠ L이면 byLanguage = {}.
+    - L byKind.language만 값이다: 구성 언어(categories.L.languages)의 L LV 중 최고, 언어가 없으면 0.0(2단계가 쓰는 값과 같다).
+      unknown·repos는 NULL_ENTRY의 0이다(언어 단위는 2단계 꼬리표가 정한다)."""
+    cats = {}
+    for code in CODES:
+        kinds = {k: dict(NULL_ENTRY) for k, row in D.kinds.items() if code in row['categories'] and k != 'ai_tool'}
+        box = dict(categories[code], variables=variables[code], byTech={}, byKind=kinds,
+                   byBranch={b: dict(NULL_ENTRY) for c, b in techtags.BRANCH_KEYS if c == code})
+        if code == 'L':
+            langs = categories['L']['languages']
+            if 'language' in kinds:
+                kinds['language']['lv'] = max(langs.values()) if langs else 0.0
+        else:
+            box['byLanguage'] = {}
+        cats[code] = box
+    return dict(schema=SCHEMA, method=METHOD, labels=list(LABELS), namespace=job['namespace'], subjectId=job['subjectId'],
+                login=login, jobId=str(job['id']), analyzedAt=now_iso(), repos=repos, dictVersion=D.dict_version,
+                phase2=phase2, usedTechs=[], detectable={}, aiTool=dict(ai_tool), categories=cats)
+
+
+def _write_phase2(home, job):
+    """2단계 상태 파일(<home>/PHASE2_STATE)을 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔 넣는다(반쯤 쓴 파일을 2단계가 읽지 않게)."""
+    tmp = os.path.join(home, '.' + PHASE2_STATE + '.tmp')
+    _write_json(tmp, dict(schema=PHASE2_SCHEMA, jobId=str(job['id']), namespace=job['namespace'], subjectId=job['subjectId'],
+                          queuedAt=now_iso(), usedS=0, step='start', queue=[], next=0))
+    os.replace(tmp, os.path.join(home, PHASE2_STATE))
 
 
 # ---------------- 계정 하나
-def analyze(job, work_root, deadline, progress, clone_fn=clone):
-    """요청 하나(job: id·namespace·subjectId·login)를 분석해 CONTRACT.md의 profile을 돌려준다. deadline은 절대 시각(epoch 초).
-    progress(단계 이름, done, total)로 진행을 알린다. 사용자에게 보일 실패는 UserError(GitHub 호출 한도는 ghapi.RateLimited일 수도
-    있다). 작업 폴더 <work_root>/<job id>는 끝나면(실패해도) 지운다."""
+def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, defs_path=None):
+    """요청 하나(job: id·namespace·subjectId·login)를 분석해 CONTRACT.md의 profile 2판(1단계)을 돌려준다. deadline은 절대
+    시각(epoch 초). progress(단계 이름, done, total)로 진행을 알린다. 사용자에게 보일 실패는 UserError(GitHub 호출 한도는
+    ghapi.RateLimited일 수도 있다). 정의 파일(defs_path, None이면 defs/techs.json)을 읽지 못하면 GitHub를 부르거나 작업 폴더를
+    만들기 전에 defs.DefsError다.
+    phase2가 참이고 성공하면 작업 폴더 <work_root>/<job id>를 지우지 않고 phase2.json을 쓴 뒤 프로필의 phase2를 'running'으로 둔다
+    (2단계가 그 폴더를 이어 쓴다). 그 밖(phase2 거짓, 실패)은 끝나면(실패해도) 그 폴더를 지우고, 성공이면 phase2는 'skipped'다."""
     job_id = str(job.get('id') or '')
     if not UUID.fullmatch(job_id):
         raise ValueError('요청 id가 uuid가 아님')      # 작업 폴더 이름으로 쓴다
+    D = _defs(defs_path)
     t0 = time.time()
     work = deadline - 2 * FINISH_S - t0      # 규칙 적용까지 쓸 시간(마무리·계산 몫을 뗌. 머리의 시간 계획)
     home = os.path.join(os.path.abspath(work_root), job_id)
     shutil.rmtree(home, ignore_errors=True)
     os.makedirs(home, mode=0o700)
+    keep = False
     try:
         notes = []
         progress('레포 찾기', None, None)
@@ -557,10 +652,14 @@ def analyze(job, work_root, deadline, progress, clone_fn=clone):
         covered = _rules(home, deadline - 2 * FINISH_S, progress, notes)
         _drop_broken_vars(home, covered, notes)
         progress('계산', None, None)
-        categories = _finish(home, deadline, notes)
-        return dict(schema='lv-stat-profile/1', method=METHOD, labels=list(LABELS), namespace=job['namespace'],
-                    subjectId=job['subjectId'], login=login, jobId=job_id, analyzedAt=now_iso(),
-                    repos=dict(found=len(repos), analyzed=analyzed, failed=clone_failed + index_failed, notes=notes),
-                    categories=categories)
+        categories, variables, ai_tool = _finish(home, deadline, notes)
+        profile = profile_v2(job, login, dict(found=len(repos), analyzed=analyzed, failed=clone_failed + index_failed,
+                                              notes=notes),
+                             categories, variables, ai_tool, D, 'running' if phase2 else 'skipped')
+        if phase2:
+            _write_phase2(home, job)
+            keep = True                      # 2단계가 이어 쓴다(지우는 것은 2단계)
+        return profile
     finally:
-        shutil.rmtree(home, ignore_errors=True)
+        if not keep:
+            shutil.rmtree(home, ignore_errors=True)
