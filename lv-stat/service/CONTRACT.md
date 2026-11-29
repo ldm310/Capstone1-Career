@@ -114,10 +114,10 @@
 - `method`: 2판은 `lv-stat-s2-20261128`이다(2단계 규칙 고침 5가지로 F 값 등이 바뀜). 1판은 `lv-stat-s2-20261127`이다.
 - `dictVersion`: 분석에 쓴 정의 파일(`defs/techs.json`)의 `dictVersion`이다. 작업자는 정의 파일을 읽지 못하면 분석을 시작하지 않는다(요청 실패).
 - `phase2`: 기술별 계산(2단계)의 상태다. 작업자가 다시 시작하면 `running`은 `skipped`가 된다.
-  - `running`: 1단계만 있다. 2단계가 기다리거나 도는 중이다.
+  - `running`: 1단계가 끝났고 2단계가 기다리거나 도는 중이다. 2단계가 이미 기록한 칸은 읽을 수 있다.
   - `done`: 2단계가 끝났다.
   - `cut`: 2단계가 10분 상한이나 묶음 수 상한에 닿았다. 남은 칸은 `lv` null이다.
-  - `skipped`: 2단계를 하지 않았다(1단계만 돌린 분석, 작업자 다시 시작, 꼬리표·계산 실패). 1단계 값 그대로다.
+  - `skipped`: 1단계만 돌렸거나, 꼬리표나 값싼 계산이 실패했으면 1단계 값이 남는다. 작업자가 다시 시작하거나 2단계를 자르는 데 실패했으면 그때까지 프로필에 기록한 기술별 칸이 남는다.
 - `usedTechs`(내 줄에서 쓴 기술의 정규 이름)·`detectable`(카테고리마다 작업자가 잴 수 있는 이름)은 2단계 꼬리표가 채운다. 1단계와 `skipped`에서는 `[]`·`{}`다. 1단계는 내 줄의 의존성·import를 아직 읽지 않았기 때문이다.
 - `aiTool`: `prStage`는 검증된 AI PR 수의 단계(0~5 정수, 값이 없으면 0)다. `trace`는 AI 도구 흔적이 있으면 `true`, 없으면 `false`, 작업자가 확인하지 못했으면 `null`이다.
 - `variables`: 그 카테고리의 변수마다 `{value, stage, unknown}`이다. 키는 추출기 변수 id다(`prog.commits:<언어>`·`prog.lines:<언어>`·`prog.period:<언어>`, `deploy.repos`·`deploy.period`, `backend.gate`·`backend.login`·`backend.was`·`backend.api`·`backend.log`, `dataeng.dags`·`dataeng.period`, `database.depth`·`database.tables`·`database.period`, `api_calls`·`data_io`·`events`, `ai.integrations`·`ai.techniques`·`ai.features`).
@@ -127,10 +127,10 @@
 - 묶음(`byTech`·`byKind`·`byBranch`·`byLanguage`의 값)은 `{lv, unknown, repos}`다.
   - `lv`: 그 기술·종류·갈래·언어의 근거만으로 다시 센 그 카테고리의 LV(0.0~5.0)다. `null`은 '모름'이지 0이 아니다.
   - `unknown`: 그 계산의 모름 수다. `repos`: 그 값을 낸 범위의 크기다(B는 단위 수, 그 밖은 레포 수). 1단계 칸은 둘 다 0이다(1단계에는 꼬리표가 없어 단위를 모르므로, 아래 L `byKind.language`도 `repos`는 0이다).
-- `byTech`: 기술의 정규 이름 → 묶음. kind `ai_tool`·`language`인 이름은 없다. 1단계와 `skipped`에서는 `{}`이다.
-- `byKind`: 정의 파일의 종류 중 categories에 그 카테고리가 있고 `ai_tool`이 아닌 것마다 칸이 있다(`ai_tool`은 줄 규칙 1번이 `aiTool`로 낸다). 1단계와 `skipped`에서는 `lv` null 칸이다. 다만 L의 `byKind.language`는 1단계에도 `lv`가 있다: 구성 언어의 L LV 중 최고(`languages`의 최댓값)이고 2단계도 같은 `lv`를 쓴다. 언어가 없으면 L `lv`가 null일 때(프로그래밍 결과가 없거나 깨짐) null(모름)이고, L `lv`가 확인된 수(0.0)일 때만 0.0이다.
-- `byBranch`: 작업자가 근거를 찾는 갈래 12쌍(B `async`·`batch`·`realtime`·`external`, F `external`·`mobile`, E `dataplatform`, A `llm`·`ml`·`finetune_serving`·`mlops`·`vision`) 중 그 카테고리의 것마다 칸이 있다. L·O는 `{}`이다. 1단계와 `skipped`에서는 `lv` null 칸이다.
-- `byLanguage`: L이 아닌 카테고리에만 있다. 언어 → 그 언어로 한 그 카테고리 근거만으로 센 묶음이다. L은 1판의 `languages`를 쓴다. 1단계와 `skipped`에서는 `{}`이다.
+- `byTech`: 기술의 정규 이름 → 묶음. kind `ai_tool`·`language`인 이름은 없다. 1단계에서는 `{}`이다.
+- `byKind`: 정의 파일의 종류 중 categories에 그 카테고리가 있고 `ai_tool`이 아닌 것마다 칸이 있다(`ai_tool`은 줄 규칙 1번이 `aiTool`로 낸다). 1단계에서는 `lv` null 칸이다. 다만 L의 `byKind.language`는 1단계에도 구성 언어의 L LV 중 최고(`languages`의 최댓값)이고 2단계도 같은 `lv`를 쓴다. 언어가 없으면 L `lv`가 null일 때(프로그래밍 결과가 없거나 깨짐) null(모름)이고, L `lv`가 확인된 수(0.0)일 때만 0.0이다.
+- `byBranch`: 작업자가 근거를 찾는 갈래 12쌍(B `async`·`batch`·`realtime`·`external`, F `external`·`mobile`, E `dataplatform`, A `llm`·`ml`·`finetune_serving`·`mlops`·`vision`) 중 그 카테고리의 것마다 칸이 있다. L·O는 `{}`이다. 1단계에서는 `lv` null 칸이다.
+- `byLanguage`: L이 아닌 카테고리에만 있다. 언어 → 그 언어로 한 그 카테고리 근거만으로 센 묶음이다. L은 1판의 `languages`를 쓴다. 1단계에서는 `{}`이다.
 
 ## 기술별 계산 (2단계)
 
@@ -155,7 +155,7 @@
 - `phase2` 상태(위 `profiles` 절):
   - `done`: 다 셌다(실패한 묶음의 칸은 null).
   - `cut`: 10분·묶음 수 상한에 닿았거나 작업자가 기다리는 2단계를 잘라 냈다. 남은 칸은 null이다. 꼬리표 전이나 값싼 계산 반영 전에 잘리면 1단계 칸을 보존하고 `usedTechs`·`detectable`은 각각 `[]`·`{}`다. B 묶음 단계에서 이어 돌 때 꼬리표 파일(`tags.json`)이 없으면 반영한 칸을 보존하고 `usedTechs`·`detectable`은 각각 `[]`·`{}`다. 웹은 반영된 칸의 `lv`를 읽고, 빠진 기술별 이름 칸을 모름으로 본다(L의 언어는 아래 규칙을 따른다).
-  - `skipped`: 꼬리표나 값싼 계산이 시간 상한 말고 다른 까닭(`subset.py`가 0이 아닌 코드로 끝남 등)으로 실패했다. 1단계 값 그대로(`usedTechs`·`detectable`도 `[]`·`{}`)라 이름·종류·갈래 줄은 모두 모름이다.
+  - `skipped`: 꼬리표나 값싼 계산이 시간 상한 말고 다른 까닭(`subset.py`가 0이 아닌 코드로 끝남 등)으로 실패하면 1단계 값이 남는다. 작업자가 다시 시작하거나 자르기에 실패하면 그때까지 기록한 기술별 칸을 보존한다. 어느 경우든 `usedTechs`는 `[]`, `detectable`은 `{}`다.
 - 같은 사람의 새 분석이 프로필을 바꿨으면(`jobId`가 다름) 2단계는 그 프로필을 쓰지 않고 작업 폴더만 지운다. 작업자는 칸을 쓸 때마다 프로필을 다시 읽어 `jobId`를 본다.
 - 끝나면(`done`·`cut`·`skipped`·새 분석) 작업 폴더를 지운다. 멈춘 동안(대기열의 1단계를 먼저 돌림)에는 남긴다.
 - `running`인 동안에는 기술별 값이 아직 없거나 일부만 있다(값싼 계산 뒤 B 칸은 null). 웹 표시는 웹 절이 정한다.
@@ -180,7 +180,7 @@
 웹 보충(약속 C4에서 '없음'의 뜻):
 
 - W1: 이름 칸이 없는데 그 이름이 `usedTechs`에 있으면 모름이다. L의 언어는 C4대로 0이다. 다만 `categories.L.lv`가 null이면 L의 언어도 모름이다(0은 L LV가 확인된 숫자일 때만, 2026-11-29 고침).
-- W2: 없는 `byKind`·`byBranch` 칸은 `phase2`와 관계없이 모름이다. 0은 칸이 있고 `lv`가 0일 때만 나온다. 작업자는 `done`·`cut` 프로필에 정의의 종류·갈래 칸을 모두 쓰고(쓰지 않은 것은 `lv` 0 칸 `{lv: 0, unknown: 0, repos: 0}`), 1단계·`skipped` 프로필에는 `lv` null 칸으로 쓴다(L의 `byKind.language`는 뺌, 프로필 절). 그래서 칸이 없는 것은 그 프로필을 잰 정의 판에 그 종류·갈래가 없을 때(옛 정의 판)뿐이다(2026-11-29 고침: 전에는 `done`이면 없는 칸이 0이었다).
+- W2: 없는 `byKind`·`byBranch` 칸은 `phase2`와 관계없이 모름이다. 0은 칸이 있고 `lv`가 0일 때만 나온다. 1단계의 종류·갈래 칸은 `lv` null로 시작한다(L의 `byKind.language`는 위 프로필 규칙을 따른다). 웹은 `cut`·`skipped`로 끝난 프로필에서도 이미 기록된 칸의 `lv`를 읽는다.
 - W3: 5번에서 `categories[c].lv`가 null이면 그 줄의 c는 모름이다.
 - W4: `example` 이름의 종류 `byKind[kind]`는 `lv`가 숫자일 때만 후보다. 칸이 없거나 `lv`가 null이면 후보가 아니다(0이 되지 않는다). 그래서 잴 수 없는 이름의 '예시' 줄은 그 종류 값이 있을 때만 값이 나고, 아니면 모름이다.
 - W5: 계산은 0.1 단위 정수로 한다. `t = round(값 × 10)`, `categoryValues[c] = t × 2`, 행 `score` = `round(Σt × 2 ÷ 값이 있는 카테고리 수)`, 축 `score` = `round(Σt × 2 ÷ 아는 줄 수)`. 정확한 .5는 올림한다. 같은 줄 키는 한 번 센다. Q·S·H 등 모르는 코드는 무시한다.
@@ -236,7 +236,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
   - 2단계: 기술별 계산('기술별 계산 (2단계)'), 분석마다 10분(「Claude 임시값」 `BUDGET_S`)이다. 그 작업 폴더를 이어 쓴다.
   - 대기 요청의 1단계가 늘 먼저 돈다. 대기 요청이 없을 때 기다리는 2단계 중 가장 이른 것(`phase2.json`의 `queuedAt`) 한 조각을 돌린다. 그사이 대기 요청이 생기면 2단계는 B 묶음 사이에서 멈추고(`paused`), 그 1단계를 돌린 뒤 남은 묶음부터 이어 돈다. 한 프로세스에서 차례로 돌므로 1단계와 2단계는 함께 돌지 않는다(메모리). 처리하다 예외가 나(요청 파일 쓰기 실패 등) 작업자가 도는 동안 건너뛰는 요청(`queued`로 남음)은 2단계를 멈추게 하지 않는다.
   - 기다리는 2단계는 2개까지다(「Claude 임시값」 `PENDING_MAX = 2`, 작업 폴더가 운영 웹과 같은 디스크라서). 새 1단계를 돌리기 전에 기다리는 2단계(멈춘 것 포함)가 2개 이상이면 1개가 남을 때까지 가장 이른 것부터 자른다(`cut`, 남은 칸은 `lv` null).
-  - 2단계 조각에서 예외가 나면 작업자 로그에 예외 종류만 남기고 그 2단계를 자른다(`cut`). 자르기도 실패하면 종류만 남기고 작업 폴더를 지운 뒤, 그 분석(`jobId`가 같음)의 프로필이 아직 `running`이면 `skipped`로 닫는다(웹이 끝없이 기다리지 않게). 이 쓰기도 실패하면 다음 시작이 닫는다.
+  - 2단계 조각에서 예외가 나면 작업자 로그에 예외 종류만 남기고 그 2단계를 자른다(`cut`). 자르기도 실패하면 종류만 남기고 작업 폴더를 지운 뒤, 그 분석(`jobId`가 같음)의 프로필이 아직 `running`이면 상태만 `skipped`로 바꾼다. 이미 기록한 기술별 칸과 `usedTechs`·`detectable`의 1단계 값(`[]`·`{}`)은 그대로다. 이 쓰기도 실패하면 다음 시작이 닫는다.
   - 다시 시작하면(배포·`systemctl stop`·작업자가 죽음) `phase2`가 `running`인 프로필을 모두 `skipped`로 바꾼다. work를 비우므로 기다리던·돌던 2단계는 이어 돌 수 없다. 그때까지 쓴 기술별 칸은 그대로이고, `usedTechs`·`detectable`은 1단계 값(`[]`·`{}`)이다. 다시 요청하면 처음부터 다시 잰다.
   - `--once`는 대기 요청 하나의 1단계와 그 요청의 2단계를 끝까지(멈추지 않고) 돌리고 끝난다.
   - 시작 때 띄운 줄 매핑 자식(아래 '시작 매핑', A10)은 1단계·2단계와 함께 돈다(같은 메모리 묶음 512MB).
@@ -279,7 +279,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 - `판정 불가` — 요약 목록(github-lv-analysis.tsx) · 그 카테고리의 `lv`가 null일 때 `LV {n.n}` 자리에
 - `모름 {n}개` — 요약 목록(github-lv-analysis.tsx) · 그 카테고리의 `unknown`이 1 이상일 때 그 줄 끝에 가운뎃점 뒤로
 - `2단계 규칙 · LLM 보충 끔 · 제안 기준 · 본인 확인 안 됨` — 라벨 줄(analyze.py `LABELS`) · 결과가 있을 때 요약 끝에. 분석 칸은 프로필 `labels`를 가운뎃점으로 이어 보인다
-- `다시 분석하면 기술별 역량이 나옵니다` — `lvProfileHints.reanalyse`(saved-level-radar.tsx) · 결과가 1판(`lv-stat-profile/1`)이거나, 2판인데 `phase2`가 `skipped`(작업자가 다시 켜지며 기술별 계산을 닫음. 배포마다 다시 켜진다)일 때 요약의 라벨 줄 아래에(github-lv-analysis.tsx `profileHints`)
+- `다시 분석하면 기술별 역량이 나옵니다` — `lvProfileHints.reanalyse`(saved-level-radar.tsx) · 결과가 1판(`lv-stat-profile/1`)이거나 2판에서 `phase2`가 `skipped`일 때 요약의 라벨 줄 아래에(github-lv-analysis.tsx `profileHints`)
 - `시간 상한에 닿아 일부 기술은 모름입니다` — `lvProfileHints.cut`(saved-level-radar.tsx) · 결과가 2판이고 `phase2`가 `cut`(기술별 계산이 시간 상한에 닿아 끊김)일 때 요약의 라벨 줄 아래에(`profileHints`)
 - `기술별 계산 중` — `lvProfileHints.computing`(saved-level-radar.tsx) · 결과가 2판이고 `phase2`가 `running`일 때 요약의 라벨 줄 아래에(`profileHints`). 30초마다 다시 읽는 동안과 읽기를 멈춘 뒤 모두 보인다
 - `새로 고치면 다시 확인합니다` — `refreshHint`(github-lv-analysis.tsx) · `기술별 계산 중`을 보이는데 다시 읽지 않을 때 그 아래에: 그 요청의 2판 결과를 24번(「Claude 임시값」 `phase2Reads`) 더 읽어도 `phase2`가 `running`이라 읽기를 멈췄을 때, 또는 2단계를 기다린 적이 없고 진행 중인 요청도 없을 때(마지막 요청이 실패했거나 요청이 없음). 진행 중인 요청을 5초마다 읽는 동안과 2단계를 30초마다 읽는 동안에는 보이지 않는다
