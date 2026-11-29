@@ -707,7 +707,7 @@ function selectedFacts(item: Row) {
       Array.isArray(f.sourceRefIds) &&
       f.sourceRefIds.length &&
       f.sourceRefIds.every((id) =>
-        refs.some((r) => r.id === id && safeSource(r)),
+        refs.some((r) => r.id === id && pinnedLink(r) !== null),
       ),
   );
 }
@@ -929,7 +929,10 @@ async function history(
     )
       continue;
     const category = cat.categories.find((c) =>
-      c.variables.some((v) => v.id === d.variableId),
+      c.variables.some(
+        (v) =>
+          v.id === d.variableId && v.options.some((o) => o.id === d.optionId),
+      ),
     )?.code;
     if (!category || !idOk(d.variableId)) continue;
     const r = log.receipts.find(

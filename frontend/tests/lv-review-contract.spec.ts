@@ -400,6 +400,7 @@ test("목록·상세·변수의 고정 계약과 안전한 pinned 링크를 반�
     { commit: "main" },
     { path: "../outside" },
     { repoFullName: "bad/name/extra" },
+    { repoFullName: undefined },
     { path: "config/private-key.pem" },
   ]) {
     const changed = structuredClone(ob);
@@ -407,6 +408,32 @@ test("목록·상세·변수의 고정 계약과 안전한 pinned 링크를 반�
     await put(obPath, changed);
     const result = await call("items", itemsQuery + "&itemId=" + itemId);
     expect(result.body.sources).toEqual([]);
+    expect(result.body.choices[0]).toMatchObject({
+      availability: "needsEvidence",
+      verdicts: ["needs_evidence"],
+      factIds: [],
+    });
+    expect(
+      (
+        await call("decisions", "", {
+          ...fx.request.command,
+          ...owner,
+          requestId: randomUUID(),
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await call("decisions", "", {
+          ...fx.request.command,
+          ...owner,
+          requestId: randomUUID(),
+          verdict: "needs_evidence",
+          selectedFactIds: [],
+          semantic: {},
+        })
+      ).status,
+    ).toBe(202);
     for (const fact of result.body.facts) expect(fact.sourceRefIds).toEqual([]);
   }
 });
@@ -857,4 +884,29 @@ test("게시 프로필과 판·시각이 맞는 관측만 상세·적용 이력�
       })
     ).status,
   ).toBe(202);
+});
+
+test("백엔드에서 재사용한 DB 깊이와 원래 판정 규칙의 이력 카테고리를 구분한다", async () => {
+  const { fx, owner } = await currentObservation();
+  const db = fx.optionCases.find(
+    (c: { case: string }) => c.case === "db_tuning_coverage",
+  );
+  const orig = {
+    ...fx.ledger.decisions[0],
+    ...owner,
+    variableId: db.command.variableId,
+    optionId: db.command.optionId,
+  };
+  await put(path.join(relativeReview, "ledger.json"), {
+    ...fx.ledger,
+    decisions: [orig],
+  });
+  const r = await call("decisions", "?memberId=" + memberId);
+  expect(r.body.events).toEqual([
+    expect.objectContaining({
+      category: "D",
+      variableId: "database.depth",
+      action: "link",
+    }),
+  ]);
 });
