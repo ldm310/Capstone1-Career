@@ -16,10 +16,16 @@ import {
 } from "@/lib/job-evidence";
 import type { Workspace } from "@/types/workspace";
 import type { SkillReview } from "@/types/growth";
+import type { DisplayPostingRow, PublicPostingLevels } from "@/types/lv-public";
 import type { PostingLevels } from "@/types/posting-level";
 import { SavedLevelRadar } from "./saved-level-radar";
 import { RadarPoint } from "./radar-point";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
+
+// RDS는 행을 주고, 현재 LV_STAT은 공개 축을 함께 준다. 축이 없는 이전 답의 라벨은 비교선 판정에만 쓴다.
+type DisplayLevels = Pick<PostingLevels, "source" | "sources" | "labels"> & {
+  levels: DisplayPostingRow[];
+} & Partial<Pick<PublicPostingLevels, "axes" | "reference" | "mapping">>;
 
 interface Result {
   jobId: string;
@@ -30,7 +36,7 @@ interface Result {
   rows: PersonalKeyword[];
   error?: string;
   keywordError?: string;
-  saved?: PostingLevels;
+  saved?: DisplayLevels;
   levelError?: string;
 }
 
@@ -264,7 +270,7 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
           `/api/jobs/my-levels?jobId=${encodeURIComponent(jobId)}${version ? `&version=${encodeURIComponent(version)}` : ""}`,
         );
         if (saved.response.ok) {
-          const data = saved.data as PostingLevels;
+          const data = saved.data as DisplayLevels;
           // 분석 결과(LV_STAT)는 우리 줄 기록으로 계산한 답이라 문장과 맞추지 않고 그대로 둔다. 점수를 낸 줄이 없어도
           // 분석한 회원이라 '미등록'이 아니라 빈 차트와 라벨을 본다. 저장된 LV(RDS)는 지금처럼 문장과 맞는 행만 둔다.
           if (data.source === "LV_STAT") current.saved = data;
@@ -377,7 +383,7 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
               {current.saved ? (
                 <SavedLevelRadar
                   levels={current.saved.levels}
-                  labels={current.saved.labels}
+                  labels={current.saved.axes ? undefined : current.saved.labels}
                   axes={current.saved.axes}
                   reference={current.saved.reference}
                   hints={

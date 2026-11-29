@@ -15,7 +15,7 @@ import { demoAccount } from "@/lib/server/demo-account";
 import examples from "@/mock/reviewed-keyword-examples.json";
 import type { LvAnyProfile, LvJob, LvPhase2, LvProfile } from "@/types/lv-stat";
 import type { PostingLevels } from "@/types/posting-level";
-import { key, v2Profile } from "./fixtures/lv-stat-v2";
+import { expectedMemberProfile, key, v2Profile } from "./fixtures/lv-stat-v2";
 
 // GitHub 계정 LV 분석 요청 API(/api/lv-stat/analysis)를 dev 서버로 시험한다. 로그인은 다른 e2e 시험처럼
 // /api/account 가입·로그인이다. 분석 작업자는 돌지 않는다(요청은 queued로 남고 GitHub에 가지 않는다).
@@ -300,13 +300,15 @@ test.describe("analysis API", () => {
     expect((await post(other.api, valid, baseURL)).status()).toBe(202);
   });
 
-  test("GET returns the finished job and the profile the worker wrote", async ({
+  test("GET returns the finished job and the member summary of the worker profile", async ({
     baseURL,
   }) => {
     const { api, id } = await signUp(baseURL!);
     const job = await finishedJob(id);
     const profile = await analyzed(id);
-    expect(await answer(await api.get(route))).toEqual(found({ job, profile }));
+    expect(await answer(await api.get(route))).toEqual(
+      found({ job, profile: expectedMemberProfile(profile) }),
+    );
   });
 
   test("the shared demo account can neither request nor read an analysis", async ({
@@ -403,7 +405,8 @@ test.describe("analysis screen", () => {
   }
   const reading = (
     fields: Partial<LvJob>,
-    profile: LvAnyProfile | null = null,
+    profile:
+      LvAnyProfile | ReturnType<typeof expectedMemberProfile> | null = null,
   ) => ({
     status: 200,
     json: { job: job(fields), profile },
@@ -1215,7 +1218,7 @@ test.describe("analysis screen", () => {
     api.answerGet(
       reading(
         { status: "done", stage: "끝", progress: { done: 1, total: 1 } },
-        syntheticProfile("screen-member", screenJobId),
+        expectedMemberProfile(syntheticProfile("screen-member", screenJobId)),
       ),
     );
     await page.clock.install({ time: loaded });
@@ -1223,12 +1226,12 @@ test.describe("analysis screen", () => {
     const block = page.getByRole("region", { name: title });
     await expect(block.getByRole("listitem")).toHaveText(summary);
     await expect(block).not.toContainText(internalDetails);
-    // 아무 공개 계정이나 넣을 수 있으므로 어느 계정을 언제(한국 시각) 분석했는지, 레포 수와 메모(시간 상한 등)를 그대로 보인다.
+    // 아무 공개 계정이나 넣을 수 있으므로 어느 계정을 언제(한국 시각) 분석했는지, 찾은 레포 수와 분석·실패한 수를 보인다.
     await expect(block).toContainText(
       "synthetic-user · 2026. 11. 28. 09:05 분석",
     );
     await expect(block).toContainText("레포 2개 찾음 · 분석 1개 · 실패 1개");
-    await expect(block.getByText("합성 메모", { exact: true })).toBeVisible();
+    await expect(block.getByText("합성 메모", { exact: true })).toHaveCount(0);
     await page.clock.pauseAt(paused);
     const first = api.calls.get;
     await page.clock.runFor(30000);
@@ -1565,9 +1568,24 @@ test.describe("analysis screen", () => {
   test("without a competitor average the blue line is hidden and the 3-member note shows", async ({
     page,
   }) => {
+    const raw = lvAnswer();
+    // 회원 전송 형식만으로 차트를 그린다. 같은 화면의 다른 시험은 관리자 전체 응답을 받는다.
     await analyzedMemberOn(page, [], {
       status: 200,
-      json: lvAnswer({ reference: null }),
+      json: {
+        jobId: raw.jobId,
+        taxonomyVersion: raw.taxonomyVersion,
+        source: "LV_STAT",
+        sources: raw.sources,
+        levels: [],
+        axes: {
+          L: { score: 40, lines: 3 },
+          B: { score: 30, lines: 4 },
+          D: { score: 60, lines: 1 },
+        },
+        reference: null,
+        mapping: { status: "mapped" },
+      },
     });
     await page.goto(postingStats);
     const card = page.locator(".saved-level-radar"),

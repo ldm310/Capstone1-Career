@@ -174,7 +174,7 @@
   4. `kinds`에 category가 c인 종류가 있으면 3번과 같게 `byKind[종류]`로만 낸다.
   5. 그 밖: `categories[c].lv`와 c의 `byTech`·`byKind`·`byBranch`·`byLanguage` 값(L은 `languages` 값도) 중 가장 높은 것. `lv`가 null인 칸은 빼고, `categories[c].lv`가 null이면 모름(W3).
 - 1판 프로필(`lv-stat-profile/1`)에는 기술·종류·갈래·AI 도구 값이 없다. 그래서 1~4번이 c를 정할 줄(c가 A인 AI 도구 줄, category가 c인 이름·갈래·종류가 있는 줄)의 c는 모름이고(다시 분석하면 2판 값이 나온다), 아니면 5번을 1판 칸(`categories[c].lv`, L은 `languages`도)으로 낸다.
-- 행(`lineRow`, `GET /api/jobs/my-levels`의 `levels`): `keywordId` = 줄 키, `text` = `""`, `categoryCodes` = 그 줄에서 재는 카테고리, `usedCodes`·`unknownCodes` = 그중 값이 있는 것·모름인 것, `categoryValues[c]` = 값 × 20(0~100 정수, 모름이면 null), `score` = 값이 있는 카테고리의 평균 × 20(0~100 정수), `referenceScore`·`referenceKind` = null, `evaluationKind` = `CONFIRMED`, `evaluatedAt` = 프로필 `analyzedAt`. 값이 하나도 없는 줄은 행이 없다.
+- 내부 점수 행(`lineRow`, 관리자 응답의 `levels`): `keywordId` = 줄 키, `text` = `""`, `categoryCodes` = 그 줄에서 재는 카테고리, `usedCodes`·`unknownCodes` = 그중 값이 있는 것·모름인 것, `categoryValues[c]` = 값 × 20(0~100 정수, 모름이면 null), `score` = 값이 있는 카테고리의 평균 × 20(0~100 정수), `referenceScore`·`referenceKind` = null, `evaluationKind` = `CONFIRMED`, `evaluatedAt` = 프로필 `analyzedAt`. 값이 하나도 없는 줄은 행이 없다.
 - 축 값(`postingAxes`): 카테고리 c마다 그 공고 줄 중 c 값을 아는 줄의 평균 × 20을 반올림한 0~100 정수(`score`), 아는 줄 수(`lines`), 모름인 줄 수(`unknownLines`). 줄이 모두 모름인 c는 축 값 없이 모름인 줄 수만 둔다(`unknownAxes`). 그 공고의 축은 둘의 키를 합친 것이고(`postingAxisCodes`, 차례 L·O·B·E·D·F·A), 프로필과 관계없이 같다.
 
 웹 보충(약속 C4에서 '없음'의 뜻):
@@ -188,6 +188,12 @@
 
 1판 문장 점수(팀 문장, `lib/lv-stat/score.ts`)는 2판 공고 화면에서 쓰지 않는다. 그 파일은 정의 파일 재료(설계 5.1)라 지우지 않는다.
 
+## 회원·관리자 응답 (웹)
+
+- `GET /api/lv-stat/analysis`는 로그인한 본인의 마지막 요청과 프로필을 읽는다. 회원 프로필은 `schema`, `login`, `jobId`, `analyzedAt`, 레포 수(`found`, `analyzed`, `failed`), 일곱 카테고리의 `name`·`lv`만 담는다. 2판에는 자동 갱신에 필요한 `phase2`도 담는다. `lv: null`은 판정 불가이며 0점과 구분한다. 작업 요청(`job`)은 진행 조회와 재시도를 위한 기존 형식이다.
+- `GET /api/jobs/my-levels`에서 회원의 `LV_STAT` 응답은 공고 ID·분류 버전·출처, 점수 행, 자료 출처 목록, 축별 점수와 해당 줄 수, 경쟁자 평균, 매핑 상태를 담는다. 행의 `categoryCodes`와 `usedCodes`는 실제 점수를 낸 카테고리이며, `categoryValues`에는 확인된 숫자만 들어간다. 데이터베이스에서 읽는 저장 점수와 데모 응답은 기존 계약을 따른다.
+- 두 경로는 서버에서 로그인 세션의 회원 역할을 확인한다. 관리자는 본인 프로필 원본과 계산 진단을 볼 수 있다. 역할 조회에 실패하면 오류 이름만 기록하고 회원용 응답을 준다. 두 경로의 응답은 `Cache-Control: private, no-store`다.
+
 ## 스테이징 스위치 (웹)
 
 작업자는 스테이징에만 있다. 웹의 분석 기능은 서버 설정 `CAREER_LV_STAT`가 정확히 `on`일 때만 켜진다(없거나 다른 값이면 꺼짐). 요청 때마다 읽는다.
@@ -200,7 +206,7 @@
 
 공고 줄 매핑의 점검 숫자(`lines/report.json`, 수뿐이고 글은 없다)는 작업자만 쓰고 웹은 읽기만 한다.
 
-- 숫자 API `GET /api/lv-stat/mapping`: 로그인한 회원이 읽는다. 숫자뿐이라 데모 계정도 읽는다. 비로그인·게스트는 401, 스위치가 꺼져 있으면 404(위 절)다. 답은 `{"report": <점검 숫자 또는 null>}`이고 `Cache-Control: private, no-store`다.
+- 숫자 API `GET /api/lv-stat/mapping`: 스위치가 꺼져 있으면 404, 비로그인·게스트는 401이다. 로그인한 일반 회원과 공유 데모 계정은 403이다. 서버가 관리자 역할을 확인한 뒤 보고서를 읽는다. 답은 `{"report": <점검 숫자 또는 null>}`이고 `Cache-Control: private, no-store`다.
 - 옮기는 칸(약속 C2)은 아래 이름뿐이고, 웹(`readMappingReport`)이 새 객체로 옮긴다. 작업자만 쓰는 칸(`mapVersion`·`unknownTeamNames`)과 그 밖의 칸은 옮기지 않는다.
   - `schema`·`updatedAt`·`postings`·`lines`·`listed`·`listComplete`·`postingsFailed`·`postingsPending`
   - `byStatus`(`mapped`·`excluded_qsh`·`excluded_none`·`undecided`·`failed`)·`bySource`(`team`·`rule`·`llm`)·`byCategory`(`L`·`O`·`B`·`E`·`D`·`F`·`A`)·`byCause`(이유마다 줄 수, 키는 그대로)·`topNames`(`[이름, 줄 수]` 목록)
@@ -262,7 +268,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 
 ### 분석 칸
 
-`/analysis`의 분석 칸이 그리는 글이다. 아래 웹 API 오류·요청 실패 글·레포 메모는 받은 그대로 보인다. 결과 요약은 모름 수·프로필 내부 라벨·기술별 계산 안내를 생략한다.
+`/analysis`의 분석 칸이 그리는 글이다. 웹 API 오류와 요청 실패 글을 표시한다. 레포 메모는 관리자 진단 응답에 포함한다. 결과 요약은 모름 수·프로필 내부 라벨·기술별 계산 안내를 생략한다.
 
 - `GitHub 계정으로 공고별 LV 보기` — 제목(github-lv-analysis.tsx) · 칸을 그릴 때(첫 GET이 답한 뒤. 404면 그리지 않는다)
 - `분석이 끝나면 공고 상세의 레이더 차트에 공고마다 LV가 나와요.` — 안내(github-lv-analysis.tsx) · 칸을 그릴 때
@@ -274,7 +280,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 - `대기` — 진행 글(github-lv-analysis.tsx `progressText`) · 요청이 queued·running인데 `stage`가 없을 때(웹이 막 만든 요청)
 - `<단계> (<done>/<total>)` — 진행 글(github-lv-analysis.tsx `progressText`) · 요청이 queued·running일 때. `progress`가 없으면 `<단계>`만. `<단계>`는 작업자가 쓴 `stage`(`레포 찾기`·`레포 받기`·`색인`·`규칙 적용`·`계산`)
 - `<계정> · <분석 시각> 분석` — 요약 첫 줄(github-lv-analysis.tsx) · 결과가 있을 때(그 요청의 결과를 기다리는 중이 아니면). `<분석 시각>`은 한국 시각(`2026. 11. 28. 09:05` 꼴)
-- `레포 {n}개 찾음 · 분석 {n}개 · 실패 {n}개` — 요약 레포 줄(github-lv-analysis.tsx) · 결과가 있을 때. 그 아래에 레포 메모를 한 줄씩 보인다
+- `레포 {n}개 찾음 · 분석 {n}개 · 실패 {n}개` — 요약 레포 줄(github-lv-analysis.tsx) · 결과가 있을 때
 - `<카테고리 이름> LV {n.n}` — 요약 목록(github-lv-analysis.tsx) · 결과가 있을 때 카테고리 7개마다(`lv`, 소수 첫째 자리). `<카테고리 이름>`은 프로필 `name`(s2/calc.py `NAMES`: `프로그래밍 활용`·`운영 배포`·`백엔드 개발`·`데이터 엔지니어`·`데이터베이스`·`프론트엔드 앱`·`AI 기술`)
 - `판정 불가` — 요약 목록(github-lv-analysis.tsx) · 그 카테고리의 `lv`가 null일 때 `LV {n.n}` 자리에
 - `연결을 확인해 주세요.` — `offline`(github-lv-analysis.tsx) · 분석 요청(POST)이 끊겼을 때, 결과나 2단계(기술별 계산)를 기다리는 중 GET이 끊겼을 때, 답에 오류 글(`error`)이 없을 때, GET 200의 모양이 맞지 않을 때(JSON이 아님 등)
@@ -313,7 +319,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 
 ### 레포 메모(repos.notes)
 
-작업자가 프로필 `repos.notes`에 남기는 메모다. 분석 칸은 요약의 레포 줄 아래에 남긴 차례대로 한 줄씩 보인다.
+작업자가 원본 프로필의 `repos.notes`에 남기는 관리자 진단 메모다.
 
 - `포크 레포 {n}개는 뺌` — `discover`(analyze.py) · 본인 소유 레포 중 포크가 있을 때(포크는 분석하지 않는다)
 - `커밋 검색을 하지 못해 남의 레포를 다 찾지 못함` — `NOTE_SEARCH`(analyze.py) · 커밋 검색(`_searched`)이 GitHub 호출 한도나 오류로 멈췄을 때(찾은 만큼으로 계속한다)
@@ -347,7 +353,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 매핑 점검 API(`## 매핑 점검 (웹)`의 숫자 API와 관리자 줄 목록 API)가 `{"error": "<글>"}`로 주는 글이다. 401·404 글은 위 `### 웹 API 오류(error)`의 `signIn`·`switchedOff`다.
 
 - `매핑 점검 숫자를 불러오지 못했어요.` — `GET`(mapping/route.ts `unexpected`) · GET 500: 세션이나 점검 숫자(`lines/report.json`)를 읽다 예상하지 못한 오류(DB, 파일 권한, 그 자리가 폴더 등)가 났을 때
-- `관리자만 접근할 수 있습니다.` — `adminOnly`(mapping/lines/route.ts) · 줄 목록 GET 403: 로그인한 회원이 관리자(`memberRole`이 `ADMIN`)가 아닐 때(조회 조건보다 먼저 본다)
+- `관리자만 접근할 수 있습니다.` — 매핑 점검 숫자·줄 목록 GET 403. 서버가 보고서나 목록을 읽기 전에 관리자 권한을 확인한다
 - `조회 조건을 확인해 주세요.` — `badQuery`(mapping/lines/route.ts) · 줄 목록 GET 400: `status`가 `excluded_none`·`undecided`·`failed`가 아니거나 `offset`이 0~100000 정수가 아닐 때
 - `매핑 줄 목록을 불러오지 못했어요.` — `GET`(mapping/lines/route.ts `unexpected`) · 줄 목록 GET 500: 세션·역할·공고 색인·줄 기록을 읽다 예상하지 못한 오류(DB, 파일 권한, 그 자리가 폴더 등)가 났을 때
 

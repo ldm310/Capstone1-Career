@@ -40,6 +40,7 @@ import {
   registerServerOnlyHook,
 } from "./fixtures/contract-hooks";
 import {
+  expectedMemberProfile,
   key,
   line,
   name,
@@ -52,6 +53,35 @@ import {
 // (fixtures/contract-hooks.ts). 그런 모듈은 시험 안에서 동적 import로 읽는다.
 const deregisterServerOnly = registerServerOnlyHook();
 test.afterAll(deregisterServerOnly);
+
+// memberRole의 실제 세션 주체·namespace 조회에만 응답하는 합성 DB. 포트 연결 없이 ADMIN과 조회 실패를 재현한다.
+async function withRoleStore<T>(admin: string | Error, read: () => Promise<T>) {
+  const shared = globalThis as { careerLevelPool?: unknown };
+  const pool = shared.careerLevelPool;
+  const url = process.env.CAREER_PROFILE_DATABASE_URL;
+  process.env.CAREER_PROFILE_DATABASE_URL = "synthetic-role-fixture";
+  shared.careerLevelPool = {
+    query: async (_sql: string, [namespace, subject]: string[]) => {
+      if (admin instanceof Error) throw admin;
+      return {
+        rows: [
+          {
+            app_role:
+              namespace === "staging" && subject === admin ? "ADMIN" : "MEMBER",
+          },
+        ],
+      };
+    },
+  };
+  try {
+    return await read();
+  } finally {
+    if (pool === undefined) delete shared.careerLevelPool;
+    else shared.careerLevelPool = pool;
+    if (url === undefined) delete process.env.CAREER_PROFILE_DATABASE_URL;
+    else process.env.CAREER_PROFILE_DATABASE_URL = url;
+  }
+}
 
 type OtherCode = Exclude<LvCategoryCode, "L">;
 const names: Record<OtherCode, string> = {
@@ -1564,6 +1594,40 @@ test.describe("profile levels", () => {
     phase2: "done",
   });
 
+  const publicV2Body = (taxonomyVersion = version) => {
+    const { jobId, source, sources } = v2Body();
+    const publicRow = (
+      n: number,
+      codes: string[],
+      score: number,
+      categoryValues: Record<string, number>,
+    ) => ({
+      keywordId: key(n),
+      text: "",
+      categoryCodes: codes,
+      usedCodes: codes,
+      score,
+      referenceKind: null,
+      referenceScore: null,
+      evaluationKind: "CONFIRMED",
+      evaluatedAt: "2026-11-28T01:00:00.000Z",
+      categoryValues,
+    });
+    return {
+      jobId,
+      taxonomyVersion,
+      source,
+      sources,
+      levels: [
+        publicRow(1, ["B"], 48, { B: 48 }),
+        publicRow(2, ["L", "B"], 49, { L: 50, B: 48 }),
+      ],
+      axes: { B: { score: 48, lines: 2 }, L: { score: 50, lines: 1 } },
+      reference: null,
+      mapping: { status: "mapped" },
+    };
+  };
+
   // my-levels route의 로그인 확인(store.ts의 user·isGuest)은 Next 요청 안에서만 쿠키를 읽는다. 그래서 이 시험에서는
   // 그 route가 읽는 store만 아래 시험용 로그인으로 바꾼다. 프로필 파일·줄 기록·★한 회원(SQLite)·RDS 읽기는 진짜다.
   type Login = {
@@ -1822,18 +1886,61 @@ test.describe("profile levels", () => {
     ).rejects.toThrow();
   });
 
+  test("a member receives only scored row categories and numeric values; an admin retains raw diagnostics", async () => {
+    member(subject);
+    await store(v2Profile());
+    await writeLines(dataDir, { "9111": [key(1)] }, [
+      line(1, { categories: ["E", "F"] }),
+    ]);
+    const query = "jobId=be:9111&role=ADMIN&subjectId=synthetic-admin";
+    const publicResponse = await withRoleStore("synthetic-admin", () =>
+      myLevels(query),
+    );
+    expect(publicResponse).toEqual({
+      status: 200,
+      cacheControl: "private, no-store",
+      body: {
+        ...publicV2Body(""),
+        jobId: "be:9111",
+        levels: [
+          {
+            ...publicV2Body().levels[0],
+            categoryCodes: ["E"],
+            usedCodes: ["E"],
+            score: 0,
+            categoryValues: { E: 0 },
+          },
+        ],
+        axes: { E: { score: 0, lines: 1 } },
+      },
+    });
+    const adminResponse = await withRoleStore(subject, () =>
+      myLevels("jobId=be:9111"),
+    );
+    expect(adminResponse.body).toEqual({
+      ...v2Body(""),
+      jobId: "be:9111",
+      levels: [row(1, ["E", "F"], ["E"], ["F"], 0, { E: 0, F: null })],
+      axes: { E: { score: 0, lines: 1, unknownLines: 0 } },
+      unknownAxes: { F: 1 },
+      mapping: { status: "mapped", lines: 1 },
+    });
+  });
+
   test("route reads the profile before saved levels", async () => {
     member(subject);
     await store(v2Profile());
-    // RDS가 켜져 있어도(연결 거부) 결과 파일이 있으면 RDS를 읽지 않는다.
+    // 역할과 저장 LV를 담은 RDS가 연결을 거부해도 결과 파일이 있으면 그 점수를 받는다.
     await savedLevelsDown();
     expect(await myLevels(`jobId=be:9101&version=${version}`)).toEqual({
       status: 200,
       cacheControl: "private, no-store",
-      body: v2Body(),
+      body: publicV2Body(),
     });
-    // 성공하면 서버 기록이 없다. 백엔드(공고 문장)도 부르지 않는다.
-    expect(errors.calls).toEqual([]);
+    // 역할 DB 불통이어도 로컬 점수를 돌려주고, 오류 이름만 기록한다.
+    expect(errors.calls).toEqual([
+      ["LV role lookup failed", { error: "Error" }],
+    ]);
     expect(requests).toEqual([]);
   });
 
@@ -1891,7 +1998,7 @@ test.describe("profile levels", () => {
       count: 3,
       axes: { B: 50 },
     });
-    expect(body.axes).toEqual({ B: { score: 48, lines: 1, unknownLines: 0 } });
+    expect(body.axes).toEqual({ B: { score: 48, lines: 1 } });
     // 다른 회원의 id·계정은 답 어디에도 없다.
     for (const leak of [
       "c1",
@@ -1932,12 +2039,12 @@ test.describe("profile levels", () => {
     // RDS를 읽다 실패하면 502다: 결과 파일 대신 RDS를 읽었다.
     await savedLevelsDown();
     expect(await myLevels(asked)).toEqual(levelsFailure);
-    // 켜면 같은 회원·같은 결과 파일로 계산한다(RDS가 연결 거부여도 읽지 않는다).
+    // 켜면 같은 회원·같은 결과 파일로 계산한다(RDS에서 역할 확인에 실패하면 회원 공개 점수를 준다).
     process.env.CAREER_LV_STAT = "on";
     expect(await myLevels(asked)).toEqual({
       status: 200,
       cacheControl: "private, no-store",
-      body: v2Body(),
+      body: publicV2Body(),
     });
     expect(requests).toEqual([]);
   });
@@ -2035,7 +2142,7 @@ test.describe("profile levels", () => {
     expect(await myLevels(asked)).toEqual({
       status: 200,
       cacheControl: "private, no-store",
-      body: v2Body(),
+      body: publicV2Body(),
     });
     expect(requests).toEqual([]);
   });
@@ -2073,7 +2180,7 @@ test.describe("profile levels", () => {
     expect(await myLevels("jobId=be:9101")).toEqual({
       status: 200,
       cacheControl: "private, no-store",
-      body: v2Body(""),
+      body: publicV2Body(""),
     });
     // 공고 200자·분류 버전 160자까지는 받는다(이 공고는 백엔드 공고 꼴이 아니라 매핑 전이다).
     expect(
@@ -2184,10 +2291,10 @@ test.describe("analysis api", () => {
     cacheControl: "private, no-store",
     body: { error },
   });
-  const found = (job: LvJob | null, profile: LvProfile | null = null) => ({
+  const found = (job: LvJob | null, profile: LvAnyProfile | null = null) => ({
     status: 200,
     cacheControl: "private, no-store",
-    body: { job, profile },
+    body: { job, profile: profile && expectedMemberProfile(profile) },
   });
   // 회원의 POST가 202이고 그 job을 준다.
   async function queued(url = "https://github.com/synthetic-user") {
@@ -2542,6 +2649,32 @@ test.describe("analysis api", () => {
     await writeJson(profilePath("member-a"), result);
     expect(await get()).toEqual(found(job, result));
     expect(errors.calls).toEqual([]);
+  });
+
+  test("GET separates the v2 member summary from admin diagnostics and stays public if role lookup fails", async () => {
+    member("member-a");
+    const raw = v2Profile("member-a", (p) => {
+      p.phase2 = "running";
+      p.repos.notes = ["합성 진단"];
+      p.categories.B.variables = { synthetic: { value: null, unknown: true } };
+    });
+    const stored = {
+      ...raw,
+      categories: { ...raw.categories, EXTRA: { name: "합성 진단", lv: 0 } },
+    };
+    await writeJson(profilePath("member-a"), stored);
+    expect(await withRoleStore("member-b", get)).toEqual(found(null, raw));
+    expect(await withRoleStore("member-a", get)).toEqual({
+      status: 200,
+      cacheControl: "private, no-store",
+      body: { job: null, profile: stored },
+    });
+    expect(await withRoleStore(new Error("합성 비공개 진단"), get)).toEqual(
+      found(null, raw),
+    );
+    expect(errors.calls).toEqual([
+      ["LV role lookup failed", { error: "Error" }],
+    ]);
   });
 
   test("GET reads the job before the profile, so a done job comes back with that job's profile", async () => {

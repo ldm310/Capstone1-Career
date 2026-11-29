@@ -1105,7 +1105,7 @@ test.describe("competitors", () => {
   });
 });
 
-// app/api/lv-stat/mapping/route.ts의 GET(공고 줄 매핑의 점검 숫자)을 직접 부른다. route의 store(@/lib/server/store)만
+// app/api/lv-stat/mapping/route.ts의 GET(공고 줄 매핑의 점검 숫자)을 직접 부른다. route의 store·notices만
 // 시험용으로 바꾼다(fixtures/contract-hooks.ts fakeRouteSession). 로그인 사용자와 손님 id는 시험이 정하고, route가
 // 부른 user·isGuest와 인자는 calls에 차례대로 쌓인다. 점검 숫자 파일(lines/report.json)은 진짜로 읽고, 시험마다 새
 // CAREER_DATA_DIR에 쓴다.
@@ -1119,7 +1119,9 @@ test.describe("mapping api", () => {
   const envKeys = ["CAREER_DATA_DIR", "CAREER_LV_STAT"] as const;
   const savedEnv: Partial<Record<(typeof envKeys)[number], string>> = {};
 
-  const login = fakeRouteSession("/app/api/lv-stat/mapping/route.ts");
+  const login = fakeRouteSession("/app/api/lv-stat/mapping/route.ts", {
+    notices: true,
+  });
   // calls: route가 부른 store 함수와 인자(시험마다 비운다)
   const { calls, as, member, guest } = login;
   const demo = () =>
@@ -1156,6 +1158,7 @@ test.describe("mapping api", () => {
     // 스테이징 웹처럼 스위치를 켠다. 꺼진 경우(운영)는 따로 시험한다.
     process.env.CAREER_LV_STAT = "on";
     login.reset();
+    login.session.admins = ["admin-a"];
     errors = captureErrors();
   });
 
@@ -1173,7 +1176,7 @@ test.describe("mapping api", () => {
     // 읽으면 던지는 점검 숫자 자리(폴더, 켜면 500: 아래 시험)가 있어도 404다. 세션도 파일도 읽지 않는다.
     await mkdir(reportFile(), { recursive: true });
     process.env.CAREER_LV_STAT = "off";
-    member("member-a");
+    member("admin-a");
     expect(await get()).toEqual({
       status: 404,
       cacheControl: "private, no-store",
@@ -1198,8 +1201,8 @@ test.describe("mapping api", () => {
     expect(calls.splice(0)).toEqual([["user"], ["isGuest", "synthetic-guest"]]);
   });
 
-  test("a member gets the counts; without a report it is null", async () => {
-    member("member-a");
+  test("an admin gets the counts; without a report it is null", async () => {
+    member("admin-a");
     expect(await get()).toEqual(found(null));
     // 약속 C2의 칸만 옮긴다. 작업자만 쓰는 칸(mapVersion·unknownTeamNames)과 약속에 없는 칸(note)은 답에 없다.
     await writeReport({
@@ -1219,7 +1222,7 @@ test.describe("mapping api", () => {
   });
 
   test("detail failures, remaining postings, the run and counts by cause come through as written (Review Focus 3)", async () => {
-    member("member-a");
+    member("admin-a");
     const r = mappingReport();
     const partial = {
       ...r,
@@ -1234,7 +1237,7 @@ test.describe("mapping api", () => {
   });
 
   test("the LLM cap, the pending lines and their estimate come through as written (Review Focus 4)", async () => {
-    member("member-a");
+    member("admin-a");
     const r = mappingReport();
     const capped = {
       ...r,
@@ -1252,15 +1255,43 @@ test.describe("mapping api", () => {
     expect((await get()).body).toEqual({ report: capped });
   });
 
-  test("the demo account may read the counts", async () => {
-    // 분석 결과(분석 API는 데모 계정에 null)와 달리 점검 숫자는 글 없는 수뿐이라 데모 계정도 읽는다.
-    await writeReport(mappingReport());
+  test("members and the shared demo account are refused before reading the report", async () => {
+    await mkdir(reportFile(), { recursive: true }); // 권한 검사 전에 읽으면 EISDIR로 500
+    const denied = {
+      status: 403,
+      cacheControl: "private, no-store",
+      body: { error: "관리자만 접근할 수 있습니다." },
+    };
+    member("member-a");
+    expect(await get()).toEqual(denied);
+    expect(calls.splice(0)).toEqual([
+      ["user"],
+      ["isGuest", "member-a"],
+      ["memberRole", "member-a"],
+    ]);
+    // 공유 데모 계정은 역할 데이터가 잘못됐더라도 관리자 진단을 받지 않는다.
+    login.session.admins.push("demo-user");
     demo();
-    expect(await get()).toEqual(found(mappingReport()));
+    expect(await get()).toEqual(denied);
+    expect(errors.calls).toEqual([]);
+  });
+
+  test("a role lookup failure refuses the report and logs only the error name", async () => {
+    await writeReport(mappingReport());
+    member("admin-a");
+    login.session.roleError = new TypeError("합성 비공개 진단");
+    expect(await get()).toEqual({
+      status: 500,
+      cacheControl: "private, no-store",
+      body: { error: "매핑 점검 숫자를 불러오지 못했어요." },
+    });
+    expect(errors.calls).toEqual([
+      ["LV mapping report failed", { error: "TypeError" }],
+    ]);
   });
 
   test("an unreadable report is 500 and the log has the error name only", async () => {
-    member("member-a");
+    member("admin-a");
     await mkdir(reportFile(), { recursive: true }); // 읽으면 던진다(EISDIR)
     expect(await get()).toEqual({
       status: 500,

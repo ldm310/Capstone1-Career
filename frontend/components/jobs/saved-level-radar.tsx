@@ -2,12 +2,9 @@ import {
   visibleSkillCategories as skillCategories,
   hasVisibleSkillCategory,
 } from "@/lib/skill-categories";
+import type { DisplayPostingRow, PublicPostingLevels } from "@/types/lv-public";
 import type { LvCategoryCode } from "@/types/lv-stat";
-import type {
-  LvReference,
-  PostingLevels,
-  SavedPostingLevel,
-} from "@/types/posting-level";
+import type { LvReference } from "@/types/posting-level";
 import { RadarPoint } from "./radar-point";
 
 // 2판 답의 파란 선: 그 공고를 ★한 다른 회원(3명 이상)의 축마다 평균(약속 C5). 3명이 안 되면 답에 없다.
@@ -22,7 +19,7 @@ type Axis = (typeof skillCategories)[number] & {
 
 // 2판 답의 축: 답의 axes에 있는 카테고리만 카테고리 차례로 둔다. 값은 그 축 값과 경쟁자 평균이다(행으로 다시 내지 않는다).
 function answerAxes(
-  lineAxes: NonNullable<PostingLevels["axes"]>,
+  lineAxes: PublicPostingLevels["axes"],
   reference: LvReference | null | undefined,
 ): Axis[] {
   return skillCategories.flatMap((category) => {
@@ -41,11 +38,11 @@ function answerAxes(
 
 // axes가 없는 답(RDS·체험 화면)에서 행이 놓이는 축. usedCodes가 있는 행(LV_STAT)은 점수를 낸 카테고리에만 놓아,
 // LV가 없는(판정 불가) 축이 다른 카테고리의 점수를 받지 않게 한다. RDS 행은 usedCodes가 없어 문장의 카테고리에 놓는다.
-const axisCodes = (row: SavedPostingLevel) =>
+const axisCodes = (row: DisplayPostingRow) =>
   row.usedCodes ?? row.categoryCodes;
 
 // axes가 없는 답의 축: 카테고리마다 그 축에 놓이는 행의 평균. 비교 값은 모든 행에 있을 때만 평균한다.
-function rowAxes(levels: SavedPostingLevel[]): Axis[] {
+function rowAxes(levels: DisplayPostingRow[]): Axis[] {
   return skillCategories.flatMap((category) => {
     const items = levels.filter((row) =>
       axisCodes(row).includes(category.code),
@@ -73,13 +70,12 @@ export function SavedLevelRadar({
   reference,
   hints,
 }: {
-  levels: SavedPostingLevel[];
+  levels: DisplayPostingRow[];
   // LV_STAT 결과 라벨(PostingLevels.labels). axes가 없는 확정 결과에서는 라벨이 있으면 비교선을 숨긴다.
   labels?: string[];
-  // LV_STAT 2판 답의 축 값과 모름 축, 경쟁자 평균(PostingLevels). axes가 있으면 축과 축 값은 axes에서만 낸다(행으로 다시
+  // LV_STAT 2판 답의 공개 축 값과 경쟁자 평균. axes가 있으면 축과 축 값은 axes에서만 낸다(행으로 다시
   // 내지 않는다). 없으면(RDS·체험 화면) 지금처럼 행을 카테고리마다 평균한다.
-  axes?: PostingLevels["axes"];
-  unknownAxes?: PostingLevels["unknownAxes"];
+  axes?: PublicPostingLevels["axes"];
   reference?: LvReference | null;
   // 매핑을 기다리는 공고 등 사용자에게 필요한 안내. 빈 차트에도 보인다.
   hints?: string[];

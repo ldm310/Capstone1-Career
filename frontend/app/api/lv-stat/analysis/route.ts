@@ -1,3 +1,4 @@
+import { canReadOwnDiagnostics, publicProfile } from "@/lib/server/lv-public";
 import { demoAccount } from "@/lib/server/demo-account";
 import {
   refuse,
@@ -46,7 +47,11 @@ export async function GET() {
     // done인 요청을 읽었으면 그 요청의 프로필이 이미 있다. 함께 읽으면 done인 요청과 옛 프로필이 올 수 있다.
     const job = await latestJob(namespace, current.id);
     const profile = await readProfile(namespace, current.id);
-    return reply(200, { job, profile });
+    const result =
+      profile && !(await canReadOwnDiagnostics(current.id))
+        ? publicProfile(profile)
+        : profile;
+    return reply(200, { job, profile: result });
   } catch (error) {
     return unexpected(
       "LV analysis lookup failed",

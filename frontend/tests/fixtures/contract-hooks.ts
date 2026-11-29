@@ -62,6 +62,7 @@ export function fakeRouteSession(route: string, { notices = false } = {}) {
     guest: undefined as string | undefined,
     // memberRole이 ADMIN으로 답할 회원 id
     admins: [] as string[],
+    roleError: undefined as Error | undefined,
     calls: [] as unknown[][],
   };
   const as = (user: FakeAccount | null, guest?: string) => {
@@ -101,7 +102,7 @@ export function fakeRouteSession(route: string, { notices = false } = {}) {
           file,
           [
             ...head,
-            "exports.memberRole = async (id) => { t().calls.push(['memberRole', id]); return t().admins.includes(id) ? 'ADMIN' : 'MEMBER'; };",
+            "exports.memberRole = async (id) => { t().calls.push(['memberRole', id]); if (t().roleError) throw t().roleError; return t().admins.includes(id) ? 'ADMIN' : 'MEMBER'; };",
           ].join("\n"),
         );
         fakes.set("@/lib/server/notices", file);
@@ -120,6 +121,7 @@ export function fakeRouteSession(route: string, { notices = false } = {}) {
     reset() {
       as(null);
       session.admins = [];
+      session.roleError = undefined;
       session.calls.length = 0;
     },
     async teardown() {

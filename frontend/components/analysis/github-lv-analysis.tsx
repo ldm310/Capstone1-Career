@@ -3,12 +3,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { signInUrl } from "@/lib/login-destination";
-import type {
-  LvAnyProfile,
-  LvCategoryCode,
-  LvJob,
-  LvJobStatus,
-} from "@/types/lv-stat";
+import type { PublicProfile } from "@/types/lv-public";
+import type { LvCategoryCode, LvJob, LvJobStatus } from "@/types/lv-stat";
 
 // GitHub 계정 하나를 분석해 달라고 요청하고(POST /api/lv-stat/analysis), 진행과 결과 요약을 보여 준다.
 // 공고마다의 LV는 공고 상세의 레이더 차트가 이 결과로 그린다. 로그인 여부는 GET의 401로 안다.
@@ -44,7 +40,7 @@ interface State {
   off: boolean;
   loginNote: string;
   job: LvJob | null;
-  profile: LvAnyProfile | null;
+  profile: PublicProfile | null;
   // 실패한 읽기의 글: 200·401·404가 아닌 답이면 그 오류 글, 모양이 맞지 않는 200(JSON이 아님 등)과 결과·2단계를 기다리는
   // 중의 연결 끊김이면 offline. 다음 맞는 200이 지운다.
   readError: string;
@@ -83,7 +79,7 @@ function errorText(body: unknown) {
 // LV profile ignored를 남긴다). 프로필은 1판·2판이 모두 온다.
 function isReading(
   body: unknown,
-): body is { job: LvJob | null; profile: LvAnyProfile | null } {
+): body is { job: LvJob | null; profile: PublicProfile | null } {
   const slot = (value: unknown) =>
     value === null || (typeof value === "object" && !Array.isArray(value));
   return (
@@ -347,7 +343,7 @@ export function GithubLvAnalysis() {
       )}
       {profile && !state.stale && (
         <div className="github-lv-summary">
-          {/* 아무 공개 계정이나 넣을 수 있으므로 어느 계정을 언제 분석했는지, 잘렸는지(메모)를 그대로 보인다. */}
+          {/* 아무 공개 계정이나 넣을 수 있으므로 어느 계정을 언제 분석했는지 보인다. */}
           <p className="github-lv-account">
             <strong>{profile.login}</strong> ·{" "}
             {analyzedTime(profile.analyzedAt)} 분석
@@ -356,11 +352,6 @@ export function GithubLvAnalysis() {
             레포 {profile.repos.found}개 찾음 · 분석 {profile.repos.analyzed}개
             · 실패 {profile.repos.failed}개
           </p>
-          {profile.repos.notes.map((note, index) => (
-            <p className="github-lv-note" key={index}>
-              {note}
-            </p>
-          ))}
           <ul>
             {order.map((code) => {
               const category = profile.categories[code];
