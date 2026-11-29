@@ -189,6 +189,14 @@ GEMINI = [(OWN, "gemini chat", {"requirements.txt": "langchain-google-genai==2.0
 ENV = [(OWN, "env files", {".env.example": "MONGO_URL=mongodb://localhost/app\nimport openai\n",
                            ".envrc": "export DATABASE_URL=jdbc:mysql://localhost/app\n",
                            "conf/.env.local": "PG=mongodb+srv://u@h/app\n", "main.py": "N = 1\n"}, "2026-01-09")]
+# ssh·scp로 서버(EC2 등)에 올리는 배포: 대상을 모른다(부록 A 23번). 배포 항목은 ssh 배포 액션 둘(대상 이름 [])이다.
+SCP_WF = ("name: ship\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n"
+          "      - uses: appleboy/scp-action@v0.1.7\n        with:\n          host: h\n          source: build/\n          target: /srv/app\n"
+          "      - uses: appleboy/ssh-action@v1\n        with:\n          host: h\n          script: cd /srv/app && docker compose up -d\n")
+EC2 = [(OWN, "ec2 ship", {".github/workflows/ship.yml": SCP_WF}, "2026-01-10")]
+ECS = [(OWN, "ecs ship", {".github/workflows/deploy.yml": WF}, "2026-01-11")]
+# 남의 줄인 ssh 배포(센 근거가 아님): 워크플로를 남이 썼고 나는 다른 파일만 썼다
+EC2_OTHER = [(OTHER, "ec2 ship", {".github/workflows/ship.yml": SCP_WF}, "2026-01-12"), (OWN, "note", {"note.py": "N = 1\n"}, "2026-01-13")]
 # 프로브: argv[1] = s2 코드 폴더
 PROBE_DEPLOY = ("import json, sys; sys.path.insert(0, sys.argv[1]); import cat_prog_deploy as C, techtags as T; "
                 "names = {n for _, ns in C.PROVIDERS for n in ns} | {n for ns in C.RULE_PROVIDERS.values() for n in ns}; "
@@ -227,6 +235,19 @@ class TechTagsRepoTest(unittest.TestCase):
         self.assertEqual(t["dictVersion"], MINI_VERSION)
         self.assertEqual(t["detectable"], T.static_detectable(defs.load(write_mini_defs(self.tmp))))
         self.assertEqual(t["evidence"]["02-api"]["FastAPI"], [{"path": "main.py", "line": 1, "how": "import"}])
+        self.assertEqual(t["unknownTarget"], {"O": []})                       # 센 배포 근거는 모두 대상을 앎(ECS·Vercel). 칸은 늘 있다
+
+    def test_unknown_deploy_targets_are_listed(self):
+        # 센 배포 근거(cls deploy·내 줄) 중 대상을 모르는 것(규칙 끝 마디가 UNKNOWN_TARGET이거나 providers가 빔)의 단위(부록 A 23번):
+        # scp·ssh 액션으로 EC2에 올린 레포는 unknownTarget.O에 들고, O 이름은 GitHub Actions뿐이다(AWS 없음). 대상을 아는 ECS 레포와
+        # 남이 쓴 ssh 배포 레포(센 근거가 아님)는 들지 않는다. B11이 이 단위의 detectable[O] 클라우드 이름을 모름으로 돌린다.
+        home = build_person(self.tmp, [("ec2", EC2), ("ecs", ECS), ("other", EC2_OTHER)]); run_rules(home)
+        items = out_json(home, "vars-deploy.json")["stats"]["repos"]["01-ec2"]["items"]
+        self.assertEqual([(i["cls"], i["rule"], i["providers"], i["mine"][0]) for i in items if i["cls"] == "deploy"],
+                         [("deploy", "deploy.wf.uses.ssh-deploy-action@spike1", [], True)] * 2)     # 앞 조건: 대상을 모르는 센 근거 둘
+        run_s2(home, "techtags.py", write_mini_defs(self.tmp)); t = out_json(home, "tags.json")
+        self.assertEqual(t["unknownTarget"], {"O": ["01-ec2"]})
+        self.assertEqual(t["used"]["O"], {"AWS": ["02-ecs"], "GitHub Actions": ["01-ec2", "02-ecs"]})
 
     def test_monorepo_tags_by_build_folder(self):           # R20
         MONO = express_api(prefix="mono api", folder="api") + react_web(prefix="mono web", folder="web")

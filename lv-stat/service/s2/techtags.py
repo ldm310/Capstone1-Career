@@ -42,6 +42,13 @@ used[C] (C ≠ L)
 - branches(BRANCH_KEYS 12쌍, branch_repos)와 kinds·languages는 아래 함수 설명. gate.passed는 게이트 통과 레포, gate.pending은
   final-backend_a의 s5_targets 중 var backend.gate인 대상의 레포다. usedTechs = used의 모든 이름 ∪ languages.
 - detectable = static_detectable(D). 이름 목록의 차례는 (casefold, 글), 단위 목록은 글 차례다.
+- unknownTarget = {'O': [단위]}(칸은 늘 있고, 없으면 []): 센 배포 항목(cls deploy·mine[0] 참) 중 대상을 모르는 것(규칙 이름의 끝 마디가
+  cat_prog_deploy.UNKNOWN_TARGET이거나 providers가 빔. ssh·scp·rsync·셀프 호스트·배포 스크립트로 EC2 등에 올림, 부록 A 23번)의
+  단위(항목 경로의 단위). 최종 검토 고침: 2판 B11이 그 사람의 detectable[O]에서 쓰지 않은 클라우드 종류 이름을 빼는 데 쓴다
+  (대상을 모르는 배포가 있는데 'AWS' 줄이 거짓 0이 되지 않게).
+
+tags.json 칸: schema·dictVersion·repos·units·folders·gate{passed, pending}·used·languages·kinds·branches·usedTechs·detectable·
+unmapped·evidence·unknownTarget(위 설명 차례).
 """
 import json
 import os
@@ -381,10 +388,16 @@ def _code_repo(repo, cx, units, det, tags, kind_of):
             tags.code(name, units.of(path), path, line, how)
 
 
-def _deploy_repo(info, cx, units, tags):
-    """레포 하나의 O 이름(배포 항목 stats.repos[r].items)."""
+def _deploy_repo(info, cx, units, tags, unknown_target=frozenset()):
+    """레포 하나의 O 이름(배포 항목 stats.repos[r].items). -> 대상을 모르는 센 배포 항목(cls deploy·mine[0] 참, 규칙 끝 마디가
+    unknown_target(cat_prog_deploy.UNKNOWN_TARGET)이거나 providers가 빔)의 단위 set(머리 설명의 unknownTarget)."""
+    unknown = set()
     for it in info.get('items') or []:
         path, line = it.get('path') or '', it.get('line') or 0
+        if it.get('cls') == 'deploy' and (it.get('mine') or [False])[0]:
+            tail = str(it.get('rule') or '').split('@', 1)[0].rsplit('.', 1)[-1]
+            if tail in unknown_target or not it.get('providers'):
+                unknown.update(units.of(path))
         if it.get('cls') == 'deploy' and not it.get('example') and (it.get('mine') or [False])[0]:
             names = list(it.get('providers') or [])
             if path.startswith('.github/workflows/'):
@@ -395,6 +408,7 @@ def _deploy_repo(info, cx, units, tags):
             continue
         for raw in names:
             tags.derived('O', raw, units.of(path), path, line)
+    return unknown
 
 
 def _gate_repo(rec, repo, cx, units, tags, G):
@@ -445,13 +459,13 @@ def build(pid, defs_path=None):
     deploy = _stats(d, 'deploy').get('repos') or {}
     lang_repos = {vid.split(':', 1)[1]: {r for r, n in (rec.get('by_repo') or {}).items() if _positive(n)}
                   for vid, rec in ((d.get('prog') or {}).get('variables') or {}).items() if vid.startswith('prog.commits:')}
-    units, languages = {}, {}
+    units, languages, unknown_o = {}, {}, set()
     for repo in person.repos:
         u = Units(repo.key, build_roots(repo.files, G.kind_of))
         units[repo.key] = u
         cx = P.RepoCtx(repo)
         _code_repo(repo, cx, u, det, tags, G.kind_of)
-        _deploy_repo(deploy.get(repo.key) or {}, cx, u, tags)
+        unknown_o |= _deploy_repo(deploy.get(repo.key) or {}, cx, u, tags, P.UNKNOWN_TARGET)
         _gate_repo(gate.get(repo.key) or {}, repo, cx, u, tags, G)
         for lg, repos in lang_repos.items():
             if repo.key in repos:
@@ -490,6 +504,7 @@ def build(pid, defs_path=None):
         'detectable': static_detectable(D), 'unmapped': sorted(tags.unmapped),
         'evidence': {u: {n: tags.evidence[u][n] for n in _names_sorted(tags.evidence[u])}
                      for u in sorted(tags.evidence, key=lambda k: rank.get(k, len(rank)))},
+        'unknownTarget': {'O': sorted(unknown_o)},
     }
 
 
