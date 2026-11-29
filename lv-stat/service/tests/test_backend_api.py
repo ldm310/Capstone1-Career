@@ -366,22 +366,36 @@ class BackendApiTest(unittest.TestCase):
         self.assertEqual(backend_api.posting_lines({'postingId': 7, 'analysis': None}), [])
         self.assertEqual(backend_api.posting_lines({'postingId': 7}), [])
 
-    def test_posting_lines_lone_surrogate_gets_backend_key(self):
-        # 사전 판정(Task 6): 짝 없는 surrogate가 든 줄에서 멈추지 않는다. 키는 백엔드 fingerprint와 같고(그 글자를 '?'로),
-        # 글은 받은 그대로다(그 줄을 failed로 쓰는 것은 매핑 A9의 일). '?'가 든 같은 글은 백엔드에서도 같은 키라 처음 것만 남는다.
+    def assert_consistent(self, got):
+        """돌려준 줄 글은 UTF-8로 바뀌고(짝 없는 surrogate 없음), lines.line_key(글)이 돌려준 키와 같다."""
+        for key, text, _ in got:
+            text.encode('utf-8')
+            self.assertEqual(lines.line_key(text), key)
+
+    def test_posting_lines_lone_surrogate_becomes_question_mark(self):
+        # 판정(Task 13 고침 1): 짝 없는 surrogate는 하나마다 '?'로 바꾼 글을 돌려준다. 백엔드 fingerprint가 센 바이트와 같아서
+        # 키·규칙·LLM이 같은 글을 본다. '?'가 든 같은 글은 백엔드에서도 같은 키라 처음 것만 남는다. 거꾸로 놓인 반쪽 둘은 '?' 둘이다.
         self.assertEqual(lines.line_key('합성 줄 ? 끝'), KQ)
         text = '합성 줄 ' + SURROGATE + ' 끝'
-        detail_ = detail(7, [item('필수', text), item('우대', '합성 줄 ? 끝', [R2]), item('우대', '자바 개발 경험')])
-        self.assertEqual(backend_api.posting_lines(detail_), [(KQ, text, []), (K2, '자바 개발 경험', [])])
+        reversed_ = '합성 ' + chr(0xDC00) + chr(0xD800) + ' 줄'
+        detail_ = detail(7, [item('필수', text), item('우대', '합성 줄 ? 끝', [R2]), item('우대', reversed_),
+                             item('우대', '  자바\t개발 경험 ')])
+        got = backend_api.posting_lines(detail_)
+        self.assertEqual(got, [(KQ, '합성 줄 ? 끝', []), (lines.line_key('합성 ?? 줄'), '합성 ?? 줄', []),
+                               (K2, '  자바\t개발 경험 ', [])])   # surrogate 없는 글은 받은 그대로(정리하지 않음)
+        self.assert_consistent(got)
 
-    def test_detail_with_escaped_lone_surrogate_does_not_crash(self):
+    def test_detail_with_escaped_surrogates_does_not_crash(self):
+        # 백엔드(Jackson)처럼 이스케이프로 보낸다. 짝이 맞는 이스케이프는 한 글자로 합쳐져 그대로 남고, 짝 없는 것만 '?'가 된다.
         text = '합성 줄 ' + SURROGATE + ' 끝'
-        status, body = resp(200, detail(7, [item('필수', text, [R1])]))
-        self.assertIn(b'\x5c' + b'ud800', body)   # 백엔드(Jackson)처럼 이스케이프로 보낸다
+        emoji = '합성 줄 ' + chr(0x1F600)
+        status, body = resp(200, detail(7, [item('필수', text, [R1]), item('우대', emoji)]))
+        self.assertIn(b'\x5c' + b'ud800', body)
+        self.assertIn(b'\x5c' + b'ud83d' + b'\x5c' + b'ude00', body)
         self.fake.routes['/api/postings/7'] = [(status, body)]
         got = backend_api.posting_lines(backend_api.posting_detail(7))
-        self.assertEqual(got, [(KQ, text, [R1])])
-        self.assertIn(SURROGATE, got[0][1])
+        self.assertEqual(got, [(KQ, '합성 줄 ? 끝', [R1]), (lines.line_key(emoji), emoji, [])])
+        self.assert_consistent(got)
 
 
 if __name__ == '__main__':

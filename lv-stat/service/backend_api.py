@@ -7,8 +7,9 @@
 - 5xx·연결 오류·시간 초과는 RETRIES번 다시 한다(기다림 1초, 2초). 다른 4xx·깨진 JSON·모양이 다른 답은 바로 실패다.
 - posting_detail은 posting_lines가 도는 칸의 모양까지 본다. 모양이 다른 답은 BackendError라 매핑이 실패로 세고 다음 공고로 간다.
 - 줄 키는 lines.line_key다. 줄 글에 짝 없는 surrogate가 있으면(백엔드 JSON의 이스케이프에서 생김) line_key는
-  UnicodeEncodeError를 내지만, 백엔드 fingerprint(getBytes(UTF_8))는 그 글자를 '?'로 바꿔 센다. posting_lines는 그때 백엔드와
-  같은 키를 내고 글은 받은 그대로 돌려준다(그 줄을 failed로 쓰는 것은 매핑의 일이다).
+  UnicodeEncodeError를 내지만, 백엔드 fingerprint(getBytes(UTF_8))는 그 글자를 하나마다 '?'로 바꿔 센다. posting_lines는 그때
+  백엔드와 같은 키를 내고, 글도 짝 없는 surrogate를 하나마다 '?'로 바꿔 돌려준다(백엔드가 센 바이트와 같은 글). 그래서 키·규칙·
+  LLM이 같은 글을 보고, lines.line_key(돌려준 글)은 돌려준 키와 같다. surrogate가 없는 글은 받은 그대로다.
 - 공고 글은 어디에도 찍지 않는다.
 """
 import hashlib
@@ -173,9 +174,19 @@ def _key(text):
         return hashlib.sha256(normalize(text).encode('utf-8', 'replace')).hexdigest()
 
 
+def _clean(text):
+    """짝 없는 surrogate를 하나마다 '?'로 바꾼 글(백엔드가 fingerprint에 쓴 바이트와 같다). 없으면 받은 그대로(같은 글)."""
+    try:
+        text.encode('utf-8')
+    except UnicodeEncodeError:
+        return text.encode('utf-8', 'replace').decode('utf-8')
+    return text
+
+
 def posting_lines(detail) -> list[tuple[str, str, list]]:
     """posting_detail의 답 → [(lineKey, 줄 글, requirements)]. 모집 단위·항목은 받은 차례로 돌고 필수·우대만 본다. 줄 글이 null이거나
-    키가 None(정리하면 빈 글)인 줄은 빼고, 같은 키는 처음 것 하나만 남긴다(그 요건을 쓴다). analysis가 없거나 null이면 []."""
+    키가 None(정리하면 빈 글)인 줄은 빼고, 같은 키는 처음 것 하나만 남긴다(그 요건을 쓴다). analysis가 없거나 null이면 [].
+    줄 글은 받은 그대로이되 짝 없는 surrogate만 하나마다 '?'로 바꾼다(_clean)."""
     analysis = detail.get('analysis')
     if analysis is None:
         return []
@@ -189,5 +200,5 @@ def posting_lines(detail) -> list[tuple[str, str, list]]:
             if key is None or key in seen:
                 continue
             seen.add(key)
-            out.append((key, text, i['requirements']))
+            out.append((key, _clean(text), i['requirements']))
     return out
