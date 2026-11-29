@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 import linescan
 from defs import BRANCHES, CODES, RELATIONS
 
-RULES_VERSION = '2026-11-28.1'
+RULES_VERSION = '2026-11-28.2'
 RELATION = {'예시': 'example', '택1': 'choose', '모두': 'all', '능력만': 'none'}
 OTHER_CAP = '기타'
 UNKNOWN_NAME = '정의에 없는 이름'      # 정의에 없는 이름의 칸에 쓰는 예약 이름(정의의 이름·별칭이 아니다)

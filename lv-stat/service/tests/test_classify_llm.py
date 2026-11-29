@@ -30,6 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SERVICE = os.path.realpath(os.path.join(HERE, '..'))
 sys.path.insert(0, SERVICE)
 
+import classify  # noqa: E402
 import defs  # noqa: E402
 import lines  # noqa: E402
 import llm  # noqa: E402
@@ -596,7 +597,11 @@ class LlmTest(unittest.TestCase):
         # 머리 글 다음에 네 구역이 이 차례로 온다
         self.assertTrue(s.startswith('너는 채용 공고의 자격요건·우대사항 줄을 우리 카테고리에 잇는다. 줄마다 결과 하나를 JSON으로만 낸다.\n'))
         self.assertIn('\naiTool은 Cursor·Copilot 같은 AI 코딩 도구를 쓰라는 줄이면 true다. results에는 입력의 모든 id를 한 번씩 넣는다.\n', s)
-        titles = ['\n능력 → 카테고리:\n', '\n이름 표:\n', '\n종류 말:\n', '\n갈래:\n']
+        # 고침 1회차(검토 Important 1): 표에 없는 이름도 줄의 철자 그대로 낸다. 그래야 from_llm이 예약 칸(모름)으로 바꾼다
+        self.assertIn('\nnames에는 줄에 적힌 이름을 넣는다. 아래 이름 표에 있으면 표의 철자 그대로, 표에 없는 기술·프레임워크·도구 이름도 '
+                      '줄에 적힌 철자 그대로 넣는다. 모델 이름(GPT-4·Claude·Gemini 등)은 넣지 않는다.\n', s)
+        self.assertNotIn('표에 없는 이름과 모델 이름', s)
+        titles =['\n능력 → 카테고리:\n', '\n이름 표:\n', '\n종류 말:\n', '\n갈래:\n']
         self.assertEqual([s.count(t) for t in titles], [1, 1, 1, 1])
         self.assertEqual([s.index(t) for t in titles], sorted(s.index(t) for t in titles))
         # 줄 꼴
@@ -612,6 +617,27 @@ class LlmTest(unittest.TestCase):
         self.assertNotIn('Git,', s); self.assertNotIn('Jest', s)   # 카테고리가 없는 이름은 표에 없다
         for r in self.d.branch_rows:                                # 갈래
             self.assertIn(f'\n- {r["name"]}/{r["category"]}: {r["evidence"]} — 말: {", ".join(r["words"])}\n', s)
+
+    def test_unknown_name_reaches_reserved_cell(self):   # 고침 1회차(검토 Important 1): 규칙 → LLM → from_llm 전체 길
+        # 정의에 없는 지어낸 프레임워크 이름이 적힌 줄. 규칙은 정하지 못해 LLM에 묻는다
+        name, text = 'Zorblet', '합성 줄: Zorblet 경험'
+        self.assertIsNone(self.d.canonical(name))
+        rule = classify.Rules(self.d).decide(text, [])
+        self.assertEqual((rule.ask, rule.fields['status']), (True, 'undecided'))
+        # LLM은 표에 없는 이름도 줄의 철자 그대로 낸다(지시문의 names 문장). parse_results는 그 이름을 버리지 않는다
+        client, h = self.fresh(None, [reply([result(0, categories=['B'], names=[name])])])
+        out = h.classify([(K1, text)])
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(out[K1], ('ok', result(0, categories=['B'], names=[name])))
+        # from_llm은 그 이름을 예약 칸 '정의에 없는 이름'(other·all)으로 바꾼다. C4 규칙 2에서 그 칸은 「모름」이다
+        f, unk = classify.from_llm(out[K1][1], self.d, rule.fields)
+        cell = {'name': classify.UNKNOWN_NAME, 'kind': 'other', 'category': 'B', 'relation': 'all'}
+        self.assertEqual((f['status'], f['categories'], f['names'], f['source'], unk), ('mapped', ['B'], [cell], 'llm', 1))
+        self.assertEqual(classify.UNKNOWN_NAME, '정의에 없는 이름')
+        self.assertNotIn(name, json.dumps(f, ensure_ascii=False))   # 줄 글(이름 철자)은 칸에 남지 않는다
+        # 견줌: 이름을 빼고 낸 답(옛 지시문)은 이름 칸이 비어 C4 규칙 5(카테고리 LV 전체)로 가 점수가 부푼다
+        f_old, unk_old = classify.from_llm(result(0, categories=['B']), self.d, rule.fields)
+        self.assertEqual((f_old['names'], unk_old), ([], 0))
 
     def test_parse_results_filters(self):   # 모르는 id·칸 빠짐·exclude 'maybe'인 결과는 버림
         ids = {0, 1, 2, 3, 4}

@@ -160,7 +160,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(classify.from_llm({**empty, 'exclude': 'qsh'}, self.d)[0]['reason'], 'qsh')
         self.assertEqual(classify.from_llm({**empty, 'exclude': 'no'}, self.d)[0]['reason'], 'none')
 
-    def test_map_version(self): self.assertEqual(classify.map_version(self.d), self.d.dict_version + '/2026-11-28.1')
+    def test_map_version(self): self.assertEqual(classify.map_version(self.d), self.d.dict_version + '/2026-11-28.2')
 
     # ---- 아래는 계획 A6 Step 1 밖의 시험: 브리프의 차례·판정 중 위 시험이 지키지 못하는 것 ----
 
@@ -400,8 +400,8 @@ class ClassifyTest(unittest.TestCase):
         f, unk = classify.from_llm({**EMPTY_LLM, 'categories': ['D'], 'names': ['XyzDB'], 'exclude': 'no'}, self.d, rule.fields)
         self.assertEqual((f['categories'], f['names'], f['source'], unk), (['D'], [nm(u, 'rdbms', 'D', 'example')], 'llm', 1))
 
-    def test_map_version_order(self):   # 정의 판이 앞, 규칙 판이 뒤(지금은 두 판 글이 같아 test_map_version은 차례를 못 가린다)
-        self.assertEqual(classify.map_version(types.SimpleNamespace(dict_version='2026-11-28.99')), '2026-11-28.99/2026-11-28.1')
+    def test_map_version_order(self):   # 정의 판이 앞, 규칙 판이 뒤(두 판 글이 같아도 차례를 가린다)
+        self.assertEqual(classify.map_version(types.SimpleNamespace(dict_version='2026-11-28.99')), '2026-11-28.99/2026-11-28.2')
 
 
 if __name__ == '__main__':
