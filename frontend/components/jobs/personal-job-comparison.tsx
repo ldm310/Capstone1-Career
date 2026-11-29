@@ -17,7 +17,7 @@ import {
 import type { Workspace } from "@/types/workspace";
 import type { SkillReview } from "@/types/growth";
 import type { PostingLevels } from "@/types/posting-level";
-import { SavedLevelRadar, lvProfileHints } from "./saved-level-radar";
+import { SavedLevelRadar } from "./saved-level-radar";
 import { RadarPoint } from "./radar-point";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
 
@@ -193,18 +193,6 @@ function EvidenceRadar({ rows }: { rows: PersonalKeyword[] }) {
 
 // 공고 줄 색인에 없는 공고(약속 C5 mapping의 not_mapped_yet): 행·축이 없다.
 const notMappedYet = "이 공고의 요건 줄은 아직 매핑 전이에요.";
-
-// 레이더의 라벨 줄 아래 안내: 1판 결과와 기술별 계산이 닫힌 2판 결과(phase2 skipped)는 다시 분석 안내, 기술별 계산 중
-// (running), 시간 상한에 닿은 기술별 계산(cut), 매핑 전 공고. RDS 답에는 이 칸이 없다.
-function levelHints(saved: PostingLevels): string[] {
-  const hints: string[] = [];
-  if (saved.profileVersion === 1 || saved.phase2 === "skipped")
-    hints.push(lvProfileHints.reanalyse);
-  if (saved.phase2 === "running") hints.push(lvProfileHints.computing);
-  if (saved.phase2 === "cut") hints.push(lvProfileHints.cut);
-  if (saved.mapping?.status === "not_mapped_yet") hints.push(notMappedYet);
-  return hints;
-}
 
 export function PersonalJobComparison({ jobId }: { jobId: string }) {
   const pathname = usePathname(),
@@ -391,9 +379,12 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
                   levels={current.saved.levels}
                   labels={current.saved.labels}
                   axes={current.saved.axes}
-                  unknownAxes={current.saved.unknownAxes}
                   reference={current.saved.reference}
-                  hints={levelHints(current.saved)}
+                  hints={
+                    current.saved.mapping?.status === "not_mapped_yet"
+                      ? [notMappedYet]
+                      : undefined
+                  }
                 />
               ) : (
                 !!current.rows.length && <EvidenceRadar rows={current.rows} />
