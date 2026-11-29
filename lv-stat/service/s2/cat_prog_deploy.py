@@ -594,16 +594,21 @@ SECRET_TAIL = re.compile(r'\$\{\{[^}]*\}\}')
 
 
 def mask_sh(t):
-    """셸 주석(맨 앞 # 또는 공백 뒤 #)을 뗀다. 따옴표 안은 그대로."""
+    """따옴표 밖에서 줄 시작 또는 이스케이프하지 않은 공백 뒤의 #부터 뗀다."""
     q = None
-    for i, ch in enumerate(t):
-        if q:
+    boundary = True
+    chars = enumerate(t)
+    for i, ch in chars:
+        if ch == '\\' and q != "'":
+            next(chars, None)
+        elif q:
             if ch == q:
                 q = None
         elif ch in '"\'':
             q = ch
-        elif ch == '#' and (i == 0 or t[i - 1] in ' \t'):
+        elif ch == '#' and boundary:
             return t[:i]
+        boundary = q is None and ch in ' \t'
     return t
 
 
