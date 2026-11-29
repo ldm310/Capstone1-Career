@@ -160,7 +160,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(classify.from_llm({**empty, 'exclude': 'qsh'}, self.d)[0]['reason'], 'qsh')
         self.assertEqual(classify.from_llm({**empty, 'exclude': 'no'}, self.d)[0]['reason'], 'none')
 
-    def test_map_version(self): self.assertEqual(classify.map_version(self.d), self.d.dict_version + '/2026-11-29.3')
+    def test_map_version(self): self.assertEqual(classify.map_version(self.d), self.d.dict_version + '/2026-11-29.4')
 
     # ---- 아래는 계획 A6 Step 1 밖의 시험: 브리프의 차례·판정 중 위 시험이 지키지 못하는 것 ----
 
@@ -319,6 +319,15 @@ class ClassifyTest(unittest.TestCase):
         f, unk = classify.from_llm({**EMPTY_LLM, 'categories': ['B'], 'names': ['Laravel'], 'exclude': 'no'}, self.d, rule.fields)
         self.assertEqual((f['categories'], f['names'], f['source'], unk), (['B'], [nm(u, 'other', 'B', 'choose')], 'llm', 1))
 
+    def test_from_llm_fills_categories_without_a_kept_reserved_cell(self):
+        unknown = '정의에 없는 이름'
+        rule = self.r.decide('XyzAPI 기반 백엔드 개발', [req('기타', '택1', [(None, 'XyzAPI')])])
+        self.assertEqual(rule.fields['names'], [nm(unknown, 'other', 'B', 'choose')])
+        result = {**EMPTY_LLM, 'categories': ['B', 'F'], 'names': ['XyzAPI'], 'exclude': 'no'}
+        f, count = classify.from_llm(result, self.d, rule.fields)
+        self.assertEqual((f['categories'], f['names'], count),
+                         (['B', 'F'], [nm(unknown, 'other', 'B', 'choose'), nm(unknown, 'other', 'F', 'all')], 1))
+
     def test_unknown_team_tech_on_screen_line(self):   # 화면 말 줄: 예약 칸(능력 apply B)에 when 줄의 대체 답 F를 더해 묻는다
         d = self.r.decide('XyzAPI 연동 화면 개발', [req('API 설계', '모두', [(None, 'XyzAPI')])])
         self.assertEqual((d.ask, d.fields['categories'], d.fields['names']),
@@ -473,7 +482,9 @@ class ClassifyTest(unittest.TestCase):
                         '회원 인증 및 개인정보보호 처리 경험')
 
     def test_auth_line_with_general_security_words_asks(self):   # 팀 능력 보안·인증/능력만이든 팀 자료가 없든 묻고, 대체 답은 B(설계 3장: 다른 카테고리가 같이 있으면 그것으로)
-        for text in self.AUTH_AND_GENERAL:
+        forms = ('보안·인증', '인가', '사용자 인증', '본인 인증', '인증 기능', '인증 처리', '인증 로직', '인증 및 인가',
+                 '토큰 인증', '권한 부여', '권한 분리', '사용자 권한')
+        for text in self.AUTH_AND_GENERAL + tuple(f'{form} 및 웹 보안 점검' for form in forms):
             for reqs in ([req('보안·인증', '능력만', [])], []):
                 with self.subTest(text=text, team=bool(reqs)):
                     d = self.r.decide(text, reqs)
@@ -493,8 +504,23 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual((d.ask, d.fields['status'], d.fields['categories'], d.fields['names'], d.unknown),
                          (True, 'mapped', ['B'], [nm('정의에 없는 이름', 'other', 'B', 'all')], 1))
 
+    def test_weak_auth_words_ask_with_excluded_fallback(self):
+        probes = ('ISMS 인증 취득', 'ISMS 인증 취득 경험', 'ISMS-P 인증 대응 경험', 'SSL 인증서 관리 및 웹 보안',
+                  '접근 권한 관리', '정보 보안 인증 대응', '인증서 갱신 관리')
+        for text in probes:
+            for reqs in ([req('보안·인증', '능력만', [])], []):
+                with self.subTest(text=text, team=bool(reqs)):
+                    d = self.r.decide(text, reqs)
+                    self.assertEqual((d.ask, d.fields['status'], d.fields['reason'], d.fields['categories'], d.fields['names']),
+                                     (True, 'excluded', 'qsh', [], []))
+
+    def test_weak_auth_words_do_not_reserve_backend_for_unknown_team_tech(self):
+        d = self.r.decide('XyzCert 인증서 관리 및 AWS 운영', [req('보안·인증', '모두', [(None, 'XyzCert')])])
+        self.assertEqual((d.ask, d.fields['status'], d.fields['categories'], d.fields['names'], d.unknown),
+                         (True, 'mapped', ['O'], [nm('AWS', 'cloud', 'O', 'none')], 1))
+
     def test_map_version_order(self):   # 정의 판이 앞, 규칙 판이 뒤(두 판 글이 같아도 차례를 가린다)
-        self.assertEqual(classify.map_version(types.SimpleNamespace(dict_version='2026-11-28.99')), '2026-11-28.99/2026-11-29.3')
+        self.assertEqual(classify.map_version(types.SimpleNamespace(dict_version='2026-11-28.99')), '2026-11-28.99/2026-11-29.4')
 
 
 if __name__ == '__main__':

@@ -7,8 +7,8 @@
     ai_tool 종류는 칸을 두지 않고 aiTool 참으로 대신한다(줄 규칙 7).
   - 정의에 없는 이름은 그 글 대신 예약 이름 UNKNOWN_NAME의 칸이 된다(줄 글은 남기지 않는다). 팀 기술이면 능력이 줄 글로 정한
     apply ∩ CODES의 카테고리마다 (능력의 종류, 없으면 other; 팀 관계)다. 그 apply는 처음 맞는 when 줄이 ask가 아니면 그 줄의 것
-    (보안 일반 → 칸 없음, 부록 A 8번. 줄에 인증 말도 있으면 능력의 것)이고, 아니면(ask 줄이거나 맞는 줄이 없으면) 능력의
-    것이다. LLM이 낸 이름이면 LLM 자신의 카테고리마다 (other; all)이다(규칙 칸에 예약 칸이 있으면 그 칸이 대신한다). 같은 칸은
+    (보안 일반·약한 인증 말 → 칸 없음, 부록 A 8번. 강한 인증 말이 있으면 능력의 것)이고, 아니면(ask 줄이거나 맞는 줄이 없으면)
+    능력의 것이다. LLM이 낸 이름이면 LLM이 명시한 카테고리마다 (other; all)이다(카테고리마다 남은 규칙 예약 칸이 대신한다). 같은 칸은
     한 번만 둔다. 예약 이름은 정의에서 찾지 않고, 칸의 카테고리만 줄 카테고리에 더한다.
     웹(C4 줄 규칙 2)에서는 byTech·detectable에 없는 이름이라 그 칸의 값이 「모름」이다(example이면 종류 값도 후보다). 그래서 그
     카테고리는 카테고리 LV 전체(줄 규칙 5)로 점수를 내지 않는다.
@@ -24,18 +24,19 @@
      맞으면 그 줄의 몫을 더하고 묻는다(부록 A 5·20·48번. ask가 아닌 when 줄은 보지 않는다). 기술이 없으면 능력의 몫(_apply)을
      쓴다. 모르는 능력과 '기타'는 쓸 수 있는 팀 자료가 아니다(기술 이름만 쓴다).
   2. 줄 글 훑기(linescan): 이름·종류·갈래와 뺄 말 신호를 더한다. 자격증 말(conflict)도 none 신호다.
-  3. 쓸 수 있는 팀 자료가 없는 줄만 줄 글에서 찾은 능력 말마다 능력의 몫을 쓴다. 보안 일반 말과 인증 말이 같이 있으면 능력
-     말이 없어도 보안·인증 능력을 쓴다(아래 ④).
+  3. 쓸 수 있는 팀 자료가 없는 줄만 줄 글에서 찾은 능력 말마다 능력의 몫을 쓴다. ④에 해당하면 능력 말이 없어도 보안·인증
+     능력을 쓴다.
 - 능력의 몫: when에서 처음 맞는 줄이 있으면 그 줄의 apply·qsh를, 없으면 능력의 apply·qsh를 쓴다. apply가 비고 qsh도 아니면
   none 신호다. ask인 when 줄의 몫은 대체 답이다(부록 A 5·20·48번: 화면 말 → F). 다만 보안·인증 능력의 보안 일반 줄(ask 아님,
-  apply 빔, qsh)이 맞았는데 줄에 인증 말(능력 말 + AUTH_WORDS)도 있으면 그 줄 대신 능력의 몫(B)을 대체 답으로 두고 묻는다(④).
+  apply 빔, qsh)이 맞았는데 줄에 강한 인증 말도 있으면 능력의 몫(B)을 대체 답으로 두고 묻는다(④). 약한 인증 말만 있으면 보안
+  일반 줄이 맞는지와 관계없이 qsh를 대체 답으로 두고 묻는다.
 - LLM에 보낼 줄(Decision.ask): ① 아무것도 정하지 못한 줄(undecided) ② 화면 말 때문에 B·F를 고르지 못한 능력(기술이 정한
-  요건도) ③ 자격증 말과 카테고리가 같이 있는 줄 ④ 보안 일반 말과 인증 말이 같이 있는 보안·인증 줄(부록 A 8번은 인증 뜻을 B로,
-  보안 일반을 없음으로 가른다. 설계 3장: 다른 카테고리가 같이 있으면 그것으로 낸다) ⑤ 능력의 예약 칸을 둘 수 없는 정의에 없는
+  요건도) ③ 자격증 말과 카테고리가 같이 있는 줄 ④ 보안 일반 말과 강한 인증 말이 같이 있거나 약한 인증 말만 있는 보안·인증 줄
+  (설계 3장: 다른 카테고리가 같이 있으면 그것으로 낸다) ⑤ 능력의 예약 칸을 둘 수 없는 정의에 없는
   팀 기술이 있는 줄(모르는 능력·'기타'·apply ∩ CODES가 빈 능력. 보안 일반 줄로 뺀 것은 아니다). ②~⑤의 칸은 규칙의 가장 나은
   답(대체 답)이라 LLM을 쓸 수 없으면 그것을 쓴다(A9). 기술이 정한 ②의 대체 답은 기술의 답에 when 줄의 답을 더한 것이다(화면
-  말이면 B + F). ④의 대체 답은 B다. ⑤의 대체 답은 규칙 답의 카테고리마다 예약 칸(능력의 종류, 없으면 other; 팀 관계)을 더한
-  것이다. 그래서 웹은 그 카테고리를 카테고리 LV 전체(C4 규칙 5)가 아니라 「모름」으로 낸다(아는 이름이 같이 있으면 그 값).
+  말이면 B + F). ④의 대체 답은 강한 인증 말이면 B, 약한 인증 말이면 qsh다. ⑤의 대체 답은 규칙 답의 카테고리마다 예약 칸(능력의
+  종류, 없으면 other; 팀 관계)을 더한 것이다. 웹은 그 카테고리의 값을 「모름」으로 낸다(아는 이름이 같이 있으면 그 값).
 - Decision.unknown은 정의에 없는 팀 기술 이름과 팀 능력 이름의 수다.
 - from_llm은 LLM 결과 하나를 같은 칸으로 바꾼다(source llm). exclude가 qsh·none이고 LLM 자신의 카테고리가 없으면 그 뺌이
   이긴다. 아니면 그 몫에 카테고리가 있을 때 규칙이 찾은 이름(확실하다)과 예약 칸 중 그 몫의 카테고리에 닿는 칸만 그 관계와 함께
@@ -49,12 +50,15 @@ from dataclasses import dataclass, field
 import linescan
 from defs import BRANCHES, CODES, RELATIONS
 
-RULES_VERSION = '2026-11-29.3'
+RULES_VERSION = '2026-11-29.4'
 RELATION = {'예시': 'example', '택1': 'choose', '모두': 'all', '능력만': 'none'}
 OTHER_CAP = '기타'
 UNKNOWN_NAME = '정의에 없는 이름'      # 정의에 없는 이름의 칸에 쓰는 예약 이름(정의의 이름·별칭이 아니다)
 AUTH_CAP = '보안·인증'                 # 부록 A 8번: 인증·인가 뜻은 B, 보안 일반(when 줄)은 없음
-AUTH_WORDS = ('인증', '인가', '로그인', '권한')   # 「Claude 임시값」 인증 말(보안·인증 능력 말에 더한다. 최종 검토 고침 1)
+STRONG_AUTH_WORDS = ('로그인', '인가', '회원 인증', '사용자 인증', '본인 인증', '인증 기능', '인증 처리', '인증 로직',
+                     '인증 및 인가', '토큰 인증', '권한 부여', '권한 분리', '사용자 권한')
+WEAK_AUTH_WORDS = ('인증', '권한')
+_WEAK_AUTH_ROW = {'apply': (), 'qsh': True, 'ask': False}
 
 Decision = collections.namedtuple('Decision', 'fields ask unknown')
 
@@ -237,7 +241,7 @@ class Rules:
             caps = list(f.caps)
             auth = self.defs.capabilities.get(AUTH_CAP)
             if auth is not None and AUTH_CAP not in caps and self._line_row(auth, text)[1]:
-                caps.append(AUTH_CAP)                         # 보안 일반 말 + 인증 말: 능력 말이 없어도 보안·인증 줄로 묻는다
+                caps.append(AUTH_CAP)                         # 능력 말이 없어도 인증 뜻이 애매하면 보안·인증 줄로 묻는다
             for name in caps:
                 hit, hit_ask = self._apply(self.defs.capabilities[name], text, kinds=True)
                 (fallback if hit_ask else p).merge_in(hit)
@@ -263,13 +267,15 @@ class Rules:
                     None)
 
     def _line_row(self, cap, text):
-        """능력이 줄 글로 쓰는 when 줄과 인증 몫: (줄, 인증). 처음 맞는 줄(_row)이 보안 일반 줄(_general_security)이고 능력이
-        보안·인증이고 줄에 인증 말(능력 말 + AUTH_WORDS)도 있으면 (None, True)다. 그 줄을 쓰지 않고 능력의 몫(B)을 대체 답으로
-        두고 묻는다(부록 A 8번은 인증 뜻을 B로 가른다. 설계 3장: 다른 카테고리가 같이 있으면 그것으로 낸다). 아니면 (그 줄, False)."""
+        """능력이 줄 글로 쓰는 when 줄과 인증 질의 여부. 보안 일반 줄에 강한 인증 말이 있으면 능력의 몫(B)을 쓰고 묻는다.
+        약한 인증 말만 있으면 qsh를 쓰고 묻는다. 그 밖에는 처음 맞는 when 줄을 쓴다."""
         row = self._row(cap, text)
-        if (cap['name'] == AUTH_CAP and _general_security(row)
-                and self.scanner.any_of((*cap['words'], *AUTH_WORDS), text)):
-            return None, True
+        if cap['name'] == AUTH_CAP:
+            if self.scanner.any_of((*cap['words'], *STRONG_AUTH_WORDS), text):
+                if _general_security(row):
+                    return None, True
+            elif self.scanner.any_of(WEAK_AUTH_WORDS, text):
+                return _WEAK_AUTH_ROW, True
         return row, False
 
     def _share(self, cap, apply, qsh, kinds):
@@ -297,8 +303,8 @@ def from_llm(result, defs, rule_fields=None) -> tuple[dict, int]:
        카테고리와 LLM의 이름·종류·갈래·aiTool이 정한 것)에 닿는 칸만 쓴다. 이름은 칸 하나라도 닿으면 두고, 그 이름의 카테고리는
        finish가 정의대로 다 더한다(Redis → B + D). 그래서 화면 말 줄에 LLM이 F만 내면 규칙의 B 이름(REST API)은 B를 다시 넣지
        않는다.
-    4. 정의에 없는 이름은 LLM 자신의 카테고리마다 예약 칸(other; all)이 된다. 다만 3에서 남은 규칙의 예약 칸이 있으면 그 칸(팀
-       능력의 종류·apply·팀 관계)이 대신하고 새 칸을 두지 않는다.
+    4. 정의에 없는 이름은 LLM이 명시한 카테고리마다 예약 칸(other; all)이 된다. 다만 3에서 남은 규칙의 예약 칸이 그 카테고리에
+       있으면 그 칸(팀 능력의 종류·apply·팀 관계)이 대신한다.
     5. 그 몫에 카테고리가 있으면 3에서 남은 규칙의 이름과 예약 칸을 그 관계와 함께 앞에 둔다."""
     cats = {c for c in result['categories'] if c in CODES}
     share, unknown = Parts(categories=cats), 0
@@ -326,8 +332,10 @@ def from_llm(result, defs, rule_fields=None) -> tuple[dict, int]:
             rule.reserved.add((cell['kind'], cell['category'], cell['relation']))
         else:
             rule.add_names((cell['name'],), cell['relation'])
-    if unknown and not rule.reserved:                            # 4. 규칙 칸이 팀 능력을 주지 않으면 other·all
-        share.reserved = {('other', c, 'all') for c in cats}     # (카테고리는 이미 cats 안이라 llm_cats는 그대로다)
+    if unknown:                                                  # 4. 규칙의 예약 칸이 없는 카테고리마다 other·all
+        covered = {c for _, c, _ in rule.reserved}
+        share.reserved = {('other', c, 'all') for c in cats - covered}
+    if share.reserved:
         fields = finish(share, defs, 'llm')
     if rule_fields and fields['categories']:                     # 5. 규칙이 찾은 이름은 확실하다
         fields = finish(rule.merge(share), defs, 'llm')
