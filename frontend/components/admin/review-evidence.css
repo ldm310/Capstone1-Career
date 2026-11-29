@@ -1,0 +1,104 @@
+.review-reason-explanation,
+.review-evidence,
+.review-evidence-unit {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.review-reason-explanation > details {
+  font-size: 12px;
+}
+.review-reason-explanation summary {
+  cursor: pointer;
+}
+.review-reason-facts,
+.review-decision-guide,
+.review-evidence figure,
+.review-evidence blockquote {
+  margin: 0;
+}
+.review-reason-facts > div,
+.review-decision-guide > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+.review-reason-facts dt,
+.review-decision-guide dt {
+  color: #425a6e;
+}
+.review-reason-facts dd,
+.review-decision-guide dd {
+  margin: 0;
+}
+.review-reason-facts dd {
+  font-weight: 650;
+  color: #243e52;
+}
+.review-decision-guide {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.review-decision-guide dt {
+  font-weight: 700;
+}
+.review-detail-reasons .review-decision-guide {
+  margin-top: 12px;
+}
+.review-evidence {
+  border-top: 1px solid #d1dde6;
+  padding-top: 10px;
+}
+.review-evidence-unit {
+  padding: 8px 0;
+  border-bottom: 1px solid #dce5eb;
+}
+.review-evidence blockquote {
+  padding-left: 10px;
+  border-left: 2px solid #7591a7;
+  color: #243e52;
+}
+.review-evidence figure {
+  display: grid;
+  gap: 3px;
+}
+.review-evidence figcaption {
+  font-size: 12px;
+  font-weight: 650;
+}
+.review-evidence-toggle,
+.review-evidence-link {
+  justify-self: start;
+  max-width: 100%;
+  white-space: normal;
+  font: inherit;
+  color: #315a7b;
+  cursor: pointer;
+}
+.review-evidence-toggle {
+  border: 1px solid #b9cbd9;
+  background: #fff;
+  border-radius: 6px;
+  padding: 5px 9px;
+}
+.review-evidence-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.review-detail-reasons .review-reasons {
+  padding: 0;
+  list-style: none;
+}
+.review-detail-page {
+  overflow-wrap: anywhere;
+}
+@media (min-width: 901px) {
+  .extraction-review .review-row-main {
+    grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr) 180px;
+  }
+}

@@ -8,6 +8,7 @@ export default defineConfig({
     "backend-api-contract.spec.ts",
     "hiring-cohort.spec.ts",
     "extraction-review-storage.spec.ts",
+    "extraction-review-explanation.spec.ts",
     "job-catalog-storage.spec.ts",
     "posting-metadata.spec.ts",
     "lv-stat-contract.spec.ts",

@@ -9,7 +9,7 @@ import {
   reviewSourceDocument,
   safeSourceUrl,
 } from "@/lib/review-source-preview";
-import { ReviewReason } from "./review-reason";
+import { fetchReviewDetail, ReviewReasons } from "./review-evidence";
 
 const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value)
@@ -92,7 +92,7 @@ function LlmResult({ value }: { value: unknown }) {
                           )}
                           {text(item.quote) && (
                             <details>
-                              <summary>근거 원문</summary>
+                              <summary>LLM이 기록한 인용 문구</summary>
                               <blockquote>{text(item.quote)}</blockquote>
                             </details>
                           )}
@@ -237,13 +237,7 @@ export function ExtractionReviewDetailView({
       try {
         setError("");
         setDetail(null);
-        const response = await fetch(
-          `/api/admin/extraction-reviews/${encodeURIComponent(id)}`,
-          { signal: controller.signal, cache: "no-store" },
-        );
-        const data = await response.json();
-        if (!response.ok)
-          throw new Error(data.error || "비교 자료를 불러오지 못했습니다.");
+        const data = await fetchReviewDetail(id, controller.signal);
         if (!controller.signal.aborted) {
           setDetail(data);
           setFeedback(data.review.feedback || "");
@@ -308,13 +302,7 @@ export function ExtractionReviewDetailView({
               aria-label="상세 검토 사유"
             >
               <h3>검토 사유 {item!.reviewReasons.length}개</h3>
-              <ul>
-                {item!.reviewReasons.map((reason, i) => (
-                  <li key={i}>
-                    <ReviewReason reason={reason} />
-                  </li>
-                ))}
-              </ul>
+              <ReviewReasons item={detail.review} detail={detail} busy={busy} />
             </section>
             {!detail.extraction.isCurrent && (
               <p className="review-policy">
@@ -322,7 +310,7 @@ export function ExtractionReviewDetailView({
                 새로고침한 뒤 최신 결과를 검토해 주세요.
               </p>
             )}
-            <div className="review-compare-grid">
+            <div className="review-compare-grid" id="review-source-comparison">
               <SourcePane detail={detail} />
               <section
                 className="review-compare-pane"
@@ -392,7 +380,7 @@ export function ExtractionReviewDetailView({
                                 <p>{item.text}</p>
                                 {item.quote && (
                                   <details>
-                                    <summary>근거 원문</summary>
+                                    <summary>저장된 인용 문구</summary>
                                     <blockquote>{item.quote}</blockquote>
                                   </details>
                                 )}
