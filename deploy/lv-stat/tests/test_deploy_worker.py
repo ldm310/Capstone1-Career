@@ -92,9 +92,9 @@ STUBS = {
     'git': f'[ "$1" = --version ] && {{ echo "git version {FAKE_GIT_VERSION}"; exit 0; }}\n'
            + (f'exec "{GIT}" "$@"\n' if GIT else 'exit 127\n'),
 }
-# python3 껍데기에만 넣는 줄: 표시가 있으면 python3 -m venv 가 ensurepip 이 없는 서버(Ubuntu 에 python3-venv 없음)처럼 실패한다
-PY_NO_ENSUREPIP = ('if [ "$1" = -m ] && [ "$2" = venv ] && [ -f "$STUB_DIR/no-ensurepip" ]; then echo "The virtual environment '
-                   'was not created successfully because ensurepip is not available." >&2; exit 1; fi\n')
+# python3 껍데기에만 넣는 줄: 표시가 있으면 python3 [-I] -m venv 가 ensurepip 이 없는 서버(Ubuntu 에 python3-venv 없음)처럼 실패한다
+PY_NO_ENSUREPIP = ('case " $* " in *" -m venv "*) if [ -f "$STUB_DIR/no-ensurepip" ]; then echo "The virtual environment '
+                   'was not created successfully because ensurepip is not available." >&2; exit 1; fi ;; esac\n')
 
 # 가짜 작업자: 자체 점검이면 진짜처럼 결과(OK·실패 이유)는 stdout에, 로그는 stderr에 쓴다. 로그에 git 판을 넣어
 # 스크립트가 stderr를 CI 로그에 옮기면 test_server_summary_leaves_out_git_version 이 잡게 한다.
@@ -376,6 +376,16 @@ class DeployWorkerTest(unittest.TestCase):
         r = self.run_script(sha(2), shell_env=exported)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.envfile.read_text(), self.env_text(token=TOKEN, key=KEY, rest=other))
+
+    def test_an_inherited_allexport_does_not_export_the_secrets(self):
+        """부르는 쪽이 set -a 를 켜고 SHELLOPTS 를 export 했으면 bash 는 allexport 로 시작한다. 그래도 스크립트가 첫머리에서
+        끄므로(set +a) 비밀을 담는 셸 변수가 자식 환경에 가지 않는다(자식 환경 검사는 run_script 가 한다)."""
+        r = self.run_script(sha(1), token=TOKEN, key=KEY, shell_env={'SHELLOPTS': 'allexport'})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.envfile.read_text(), self.env_text(token=TOKEN, key=KEY))
+        r = self.run_script(sha(2), shell_env={'SHELLOPTS': 'allexport'})   # 서버 파일에서 읽은 옛 값(old_t·old_k)도
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.envfile.read_text(), self.env_text(token=TOKEN, key=KEY))
 
     # --- 작업자 환경 파일(Anthropic 키·LLM 스위치) ----------------------------------------
     def test_anthropic_key_goes_to_the_worker_env_file_only(self):
@@ -769,6 +779,18 @@ class DeployWorkerTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(ready.stat().st_mtime, 1)
         self.assertIn('LLM venv: anthropic 0.0.1', r.stdout.splitlines())
+
+    def test_every_python3_call_of_the_script_is_isolated(self):
+        """스크립트가 PATH 의 python3 를 부르는 곳(서버 요약·venv 만들기·current 바꾸기·venv 없는 자체 점검)은 모두 -I 다:
+        PYTHON* 환경 변수·사용자 site-packages·지금 폴더를 보지 않는다. venv 를 만드는 배포와 venv 없는 배포를 둘 다 본다."""
+        wheels = Path(self.temp.name).resolve() / 'wheels'
+        src = self.make_source(Path(self.temp.name).resolve() / 'llm', lock=lock_line(build_package(wheels)))
+        self.assertEqual(self.run_script(sha(1), src=src, LV_PIP_FIND_LINKS=str(wheels)).returncode, 0)
+        self.assertEqual(self.run_script(sha(2)).returncode, 0)                 # lock 없음: 시스템 python3 로 자체 점검
+        calls = [l for l in self.read_stub('argv.log').splitlines() if l.startswith('python3 ')]
+        self.assertTrue(any(' -m venv ' in l for l in calls), calls)
+        self.assertTrue(any('--self-check' in l for l in calls), calls)
+        self.assertEqual([l for l in calls if not l.startswith('python3 -I ')], [])
 
     def test_without_a_lock_there_is_no_venv(self):
         r = self.run_script(sha(1))

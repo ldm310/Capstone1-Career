@@ -15,6 +15,7 @@
 # 시험용(평소에는 두지 않음): LV_UNIT_DIR(서비스 파일 폴더, 기본 /etc/systemd/system), LV_CHECK_ROUNDS(살아 있는지 2초 간격 확인 횟수),
 #   LV_PIP_FIND_LINKS(pip 이 네트워크 없이 이 폴더의 꾸러미만 봄: --no-index --find-links)
 { set +x; } 2>/dev/null   # bash -x 로 불러도 토큰·키가 찍히지 않게
+set +a                    # 물려받은 allexport(부르는 쪽이 set -a 뒤 SHELLOPTS 를 export)로 비밀을 담는 셸 변수가 자식 환경에 가지 않게
 set -euo pipefail
 
 # 0) 운영처럼 보이면 아무것도 하지 않고 멈춘다
@@ -67,7 +68,7 @@ command -v git >/dev/null || { echo "git 이 없습니다" >&2; exit 1; }
 sudo -n true || { echo "비밀번호 없는 sudo 가 필요합니다(러너 계정)" >&2; exit 1; }
 # 서버 상태를 로그에 남긴다(Python 판, 남은 디스크·메모리) — 상한값을 맞출 때 쓴다.
 #   git 판은 남기지 않는다: CI 로그는 공개되고, git 은 남이 고른 레포를 받으므로 그 판에 맞는 약점을 고르기 쉽다
-echo "서버: $("$py" -c 'import sys; print("Python", sys.version.split()[0])' 2>/dev/null)"
+echo "서버: $("$py" -I -c 'import sys; print("Python", sys.version.split()[0])' 2>/dev/null)"
 df -h "$HOME" 2>/dev/null | tail -1 | awk '{print "디스크(HOME): 전체 " $2 ", 남음 " $4}' || true
 command -v free >/dev/null && free -m | awk '/^Mem:/ {print "메모리(MB): 전체 " $2 ", 사용 가능 " $7}' || true
 
@@ -100,7 +101,7 @@ if [ -f "$venv/.lv-ready" ]; then
   vpy=$venv/bin/python3
 elif [ -f "$lock" ]; then
   rm -rf "$venv"; (umask 077 && : > "$venv_log") && chmod 600 "$venv_log"
-  if with_timeout 120 "$py" -m venv "$venv" >>"$venv_log" 2>&1 &&
+  if with_timeout 120 "$py" -I -m venv "$venv" >>"$venv_log" 2>&1 &&
      with_timeout 300 "$venv/bin/python3" -I -m pip --isolated install --no-input --disable-pip-version-check \
        --require-hashes --only-binary=:all: --no-deps \
        ${LV_PIP_FIND_LINKS:+--no-index --find-links "$LV_PIP_FIND_LINKS"} -r "$lock" >>"$venv_log" 2>&1 &&
