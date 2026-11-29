@@ -12,7 +12,7 @@ import { memberRole } from "@/lib/server/notices";
 import { isGuest, user } from "@/lib/server/store";
 
 // 관리자 전용 매핑 줄 목록(lv-stat/service/CONTRACT.md '매핑 점검 (웹)'): '카테고리 변수에 해당하지 못함'·못 정함·실패한
-// 줄을 공고 링크와, 첫 공고 상세에서 그때 찾은 줄 글과 함께 준다. 줄 글은 저장하지 않는다. 스테이징 스위치가 꺼진
+// 줄을 공고 링크와, 그 줄이 있는 공고 상세에서 그때 찾은 줄 글과 함께 준다. 줄 글은 저장하지 않는다. 스테이징 스위치가 꺼진
 // 서버(운영)에서는 세션을 읽기 전에 404다. 역할을 조회 조건보다 먼저 본다.
 export const runtime = "nodejs";
 

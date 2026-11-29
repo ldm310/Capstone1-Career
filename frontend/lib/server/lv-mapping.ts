@@ -11,8 +11,8 @@ import type {
 } from "@/types/lv-stat";
 
 // 관리자 전용 매핑 줄 목록(lv-stat/service/CONTRACT.md '매핑 점검 (웹)'). 목록은 작업자가 쓴 공고 색인과 줄 기록으로
-// 그때 만들고, 줄 글은 그 쪽의 줄마다 첫 공고 상세를 백엔드에서 그때 받아 찾는다. 줄 글은 저장·캐시하지 않고 서버
-// 기록에도 남기지 않는다.
+// 그때 만들고, 줄 글은 그 쪽의 줄마다 그 줄이 있는 공고 상세를 백엔드에서 그때 받아 찾는다(첫 공고에서 못 찾으면 다음
+// 공고). 줄 글은 저장·캐시하지 않고 서버 기록에도 남기지 않는다.
 
 export const lineListStatuses = [
   "excluded_none",
@@ -97,9 +97,7 @@ export async function mappingLines(
       (a.lineKey < b.lineKey ? -1 : a.lineKey > b.lineKey ? 1 : 0),
   );
   const page = listed.slice(offset, offset + pageSize);
-  const texts = await lineTexts(
-    page.map((line) => [line.lineKey, line.ids[0]]),
-  );
+  const texts = await lineTexts(page);
   return {
     status,
     total: listed.length,
@@ -120,35 +118,42 @@ export async function mappingLines(
   };
 }
 
-// [줄 키, 첫 공고 번호] → 줄 키마다 찾은 글. 공고 상세는 공고마다 한 번, 차례로 받는다. 백엔드 주소가 없으면 받지 않는다.
-// 상세 한 번은 min(detailMs, 전체에서 남은 시간)까지 기다린다. 전체(budgetMs)를 다 쓰면 더 받지 않고, 남은 줄의 글은
-// null로 두고 그 줄 수만 서버 기록에 남긴다.
+// 쪽의 줄(줄 키와 그 줄이 있는 공고 번호, 색인 차례) → 줄 키마다 찾은 글. 백엔드 주소가 없으면 받지 않는다.
+// 쪽의 줄 차례로 돌며, 글을 아직 못 찾은 줄마다 그 줄의 공고 중 아직 받지 않은 첫 공고를 받는다(첫 바퀴는 줄마다 첫 공고).
+// 받은 상세마다 쪽의 모든 줄을 찾으므로, 상세를 받지 못했거나 그 상세에 그 줄이 없을 때만 그 줄의 다음 공고를 받는다.
+// 한 요청에서 공고마다 한 번만 받는다. 상세 한 번은 min(detailMs, 전체에서 남은 시간)까지 기다린다. 전체(budgetMs)를 다
+// 쓰면 더 받지 않고, 글을 못 찾았는데 받지 않은 공고가 남은 줄의 수만 서버 기록에 남긴다.
 async function lineTexts(
-  lines: [string, string][],
+  lines: { lineKey: string; ids: string[] }[],
 ): Promise<Map<string, string>> {
   const found = new Map<string, string>();
   const base = backendUrl();
   if (!base) return found;
-  const wanted = new Map<string, Set<string>>();
-  for (const [key, id] of lines) {
-    const keys = wanted.get(id);
-    if (keys) keys.add(key);
-    else wanted.set(id, new Set([key]));
-  }
+  const wanted = new Set(lines.map((line) => line.lineKey));
+  const fetched = new Set<string>();
+  const nextId = (line: { lineKey: string; ids: string[] }) =>
+    found.has(line.lineKey)
+      ? undefined
+      : line.ids.find((id) => !fetched.has(id));
   const { detailMs, budgetMs } = lineTextTimes;
   const budget = AbortSignal.timeout(budgetMs);
-  let skipped = 0;
-  for (const [id, keys] of wanted) {
-    if (budget.aborted) {
-      skipped += keys.size;
-      continue;
+  let pending = true;
+  while (pending && !budget.aborted) {
+    pending = false;
+    for (const line of lines) {
+      if (budget.aborted) break;
+      const id = nextId(line);
+      if (id === undefined) continue;
+      fetched.add(id);
+      pending = true;
+      const signal = AbortSignal.any([AbortSignal.timeout(detailMs), budget]);
+      const detail = await postingDetail(base, id, signal);
+      if (detail === undefined) continue;
+      for (const [key, text] of itemTexts(detail))
+        if (wanted.has(key) && !found.has(key)) found.set(key, text);
     }
-    const signal = AbortSignal.any([AbortSignal.timeout(detailMs), budget]);
-    const detail = await postingDetail(base, id, signal);
-    if (detail === undefined) continue;
-    for (const [key, text] of itemTexts(detail))
-      if (keys.has(key) && !found.has(key)) found.set(key, text);
   }
+  const skipped = lines.filter((line) => nextId(line) !== undefined).length;
   if (skipped > 0) console.error("LV line text skipped", { count: skipped });
   return found;
 }

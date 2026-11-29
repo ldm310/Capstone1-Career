@@ -1433,6 +1433,8 @@ test.describe("mapping lines api", () => {
       detail(9302, [[["우대", "합성 줄 하나"]], [["필수", "합성 줄 셋"]]]),
     ],
     "/api/postings/9303": [500, "{}"],
+    // 답하지 않는 공고(9304~9307)보다 번호가 뒤인 공고: 그 공고 다음에 받는 공고다.
+    "/api/postings/9308": [200, detail(9308, [[["필수", "합성 줄 셋"]]])],
   };
   const hangs = new Set(
     [9304, 9305, 9306, 9307].map((id) => `/api/postings/${id}`),
@@ -1559,7 +1561,7 @@ test.describe("mapping lines api", () => {
         },
       ],
     });
-    // 쪽의 줄마다 첫 공고를 공고마다 한 번, 차례로 받는다.
+    // 쪽의 줄마다 첫 공고를 공고마다 한 번, 차례로 받는다(첫 공고에서 찾으면 다음 공고는 받지 않는다).
     expect(requests).toEqual(["/api/postings/9301", "/api/postings/9302"]);
     expect(
       (await get("status=undecided")).body.items.map(
@@ -1628,6 +1630,134 @@ test.describe("mapping lines api", () => {
         "LV posting detail failed",
         { postingId: "9304", error: "TimeoutError" },
       ],
+    ]);
+  });
+
+  test("when a line's posting fails or lacks the line, the next linked posting is tried; each posting is fetched once and matched against every line of the page", async () => {
+    // 9298은 없는 공고(404)다. 하나는 공고 3개(9298·9299·9302), 셋은 2개(9298·9302)라 하나가 먼저다.
+    await writeLines(
+      dataDir,
+      {
+        "9298": [k("합성 줄 셋"), k("합성 줄 하나")],
+        "9299": [k("합성 줄 하나")],
+        "9302": [k("합성 줄 하나"), k("합성 줄 셋")],
+      },
+      [
+        record("합성 줄 하나", { ...none, source: "llm" }),
+        record("합성 줄 셋", none),
+      ],
+    );
+    member("admin-a");
+    const texts = async () =>
+      Object.fromEntries(
+        (await get("status=excluded_none")).body.items.map(
+          (i: { lineKey: string; text: string | null }) => [i.lineKey, i.text],
+        ),
+      );
+    expect(await texts()).toEqual({
+      [k("합성 줄 하나")]: "합성 줄 하나",
+      [k("합성 줄 셋")]: "합성 줄 셋",
+    });
+    // 9298(하나의 첫 공고)이 404라 셋의 다음 공고 9302를 받고, 그 상세에서 하나도 찾는다. 9298은 셋의 첫 공고이기도 하지만
+    // 다시 받지 않고, 하나의 둘째 공고 9299는 받을 필요가 없다.
+    expect(requests).toEqual(["/api/postings/9298", "/api/postings/9302"]);
+    expect(errors.calls).toEqual([
+      [
+        "LV posting detail failed",
+        { postingId: "9298", error: "Error: 백엔드 응답 404" },
+      ],
+    ]);
+    // 첫 공고의 상세를 받았는데 그 줄이 없으면(공고가 바뀜) 다음 공고를 받는다.
+    requests = [];
+    await writeLines(
+      dataDir,
+      { "9301": [k("합성 줄 셋")], "9302": [k("합성 줄 셋")] },
+      [],
+    );
+    expect(await texts()).toEqual({ [k("합성 줄 셋")]: "합성 줄 셋" });
+    expect(requests).toEqual(["/api/postings/9301", "/api/postings/9302"]);
+    expect(errors.calls).toHaveLength(1);
+  });
+
+  test("a next posting is fetched within the per-fetch limit and the total budget; lines left with postings not yet fetched are counted as skipped", async () => {
+    // 상세 한 번 200 ms에 9304(답하지 않음)가 끊긴 뒤 같은 줄의 다음 공고 9308을 받는다(공고 번호 순).
+    Object.assign(times, { budgetMs: 3000, detailMs: 200 });
+    await writeLines(
+      dataDir,
+      { "9304": [k("합성 줄 셋")], "9308": [k("합성 줄 셋")] },
+      [record("합성 줄 셋", none)],
+    );
+    member("admin-a");
+    expect(
+      (await get("status=excluded_none")).body.items.map(
+        (i: { text: string | null }) => i.text,
+      ),
+    ).toEqual(["합성 줄 셋"]);
+    expect(requests).toEqual(["/api/postings/9304", "/api/postings/9308"]);
+    expect(errors.calls).toEqual([
+      [
+        "LV posting detail failed",
+        { postingId: "9304", error: "TimeoutError" },
+      ],
+    ]);
+    // 줄의 공고를 다 받아도 글이 없으면 null이다(받지 못한 공고마다 기록, 남은 공고가 없으니 skipped는 없다).
+    requests = [];
+    errors.calls.splice(0);
+    await writeLines(
+      dataDir,
+      {
+        "9305": [k("합성 줄 셋")],
+        "9306": [k("합성 줄 셋")],
+        "9307": [k("합성 줄 셋")],
+      },
+      [],
+    );
+    expect(
+      (await get("status=excluded_none")).body.items.map(
+        (i: { text: string | null }) => i.text,
+      ),
+    ).toEqual([null]);
+    expect(requests).toEqual([
+      "/api/postings/9305",
+      "/api/postings/9306",
+      "/api/postings/9307",
+    ]);
+    expect(errors.calls.map((call) => call[0])).toEqual([
+      "LV posting detail failed",
+      "LV posting detail failed",
+      "LV posting detail failed",
+    ]);
+    // 전체가 다 되면 더 받지 않는다: 받지 않은 공고가 남은 줄만 수로 센다(공고를 다 받은 줄은 세지 않는다).
+    requests = [];
+    errors.calls.splice(0);
+    Object.assign(times, { budgetMs: 300, detailMs: 1000 });
+    await writeLines(
+      dataDir,
+      {
+        "9305": [k("합성 줄 셋")],
+        "9306": [k("합성 줄 셋"), key(11)],
+        "9307": [key(12)],
+      },
+      [line(11, none), line(12, none)],
+    );
+    const listed = await get("status=excluded_none");
+    expect(
+      listed.body.items.map((i: { lineKey: string; text: string | null }) => [
+        i.lineKey,
+        i.text,
+      ]),
+    ).toEqual([
+      [k("합성 줄 셋"), null],
+      [key(11), null],
+      [key(12), null],
+    ]);
+    expect(requests).toEqual(["/api/postings/9305"]);
+    expect(errors.calls).toEqual([
+      [
+        "LV posting detail failed",
+        { postingId: "9305", error: "TimeoutError" },
+      ],
+      ["LV line text skipped", { count: 3 }],
     ]);
   });
 
