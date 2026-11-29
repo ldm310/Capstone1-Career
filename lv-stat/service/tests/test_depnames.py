@@ -80,6 +80,30 @@ class DepNamesTest(unittest.TestCase):
                                                    '    "from sklearn.model_selection import train_test_split"\n   ]\n  }\n ]\n}\n'),
                          [("torch", 6), ("sklearn.model_selection", 7), ("sklearn.model_selection.train_test_split", 7)])
 
+    def test_notebook_reads_code_cell_sources_only(self):
+        # 노트북은 코드 칸의 source만 Python으로 읽는다(최종 검토 고침). 마크다운·raw 칸과 출력(outputs의 text)의 'import …'는 이름이 아니다.
+        # 줄 번호는 노트북 파일의 줄이다. source가 한 글자열이거나 한 줄 배열인 꼴도 읽는다(그 줄 번호).
+        NB = ('{\n "cells": [\n'
+              '  {\n   "cell_type": "markdown",\n   "metadata": {},\n   "source": [\n    "import torch\\n",\n    "from tensorflow import keras"\n   ]\n  },\n'
+              '  {\n   "cell_type": "code",\n   "execution_count": 1,\n   "metadata": {},\n   "outputs": [\n    {\n     "name": "stdout",\n'
+              '     "output_type": "stream",\n     "text": [\n      "import keras\\n"\n     ]\n    }\n   ],\n'
+              '   "source": [\n    "import pandas as pd\\n",\n    "from sklearn import svm"\n   ]\n  },\n'
+              '  {\n   "cell_type": "raw",\n   "metadata": {},\n   "source": ["import jax"]\n  },\n'
+              '  {\n   "cell_type": "code",\n   "metadata": {},\n   "outputs": [],\n   "source": ["import requests"]\n  },\n'
+              '  {\n   "cell_type": "code",\n   "metadata": {},\n   "outputs": [],\n   "source": "import numpy as np\\nimport torch"\n  }\n'
+              ' ]\n}\n')
+        lines = NB.split("\n")
+
+        def no(part):
+            return next(i for i, line in enumerate(lines, 1) if part in line)
+        self.assertEqual(D.import_names("n.ipynb", NB),
+                         [("pandas", no('"import pandas')), ("sklearn", no('"from sklearn')), ("sklearn.svm", no('"from sklearn')),
+                          ("requests", no('"import requests')), ("numpy", no('"import numpy')), ("torch", no('"import numpy'))])
+        # 키 차례가 다른 꼴(source가 cell_type보다 먼저): 칸 종류를 알 수 없어 앞판처럼 source를 읽는다(출력은 여전히 읽지 않음)
+        UNSORTED = ('{\n "cells": [\n  {\n   "source": [\n    "import os"\n   ],\n   "outputs": [\n    {\n     "text": [\n'
+                    '      "import keras"\n     ]\n    }\n   ],\n   "cell_type": "code"\n  }\n ]\n}\n')
+        self.assertEqual(D.import_names("n.ipynb", UNSORTED), [("os", 5)])
+
     def test_import_names_js(self):
         self.assertEqual(D.import_names("a.tsx", "import React from 'react';\nconst axios = require(\"axios\");\nimport('./lazy');\n"
                                                  "export { x } from '@tanstack/react-query';\nimport './a.css';\nimport {\n  useState,\n} from 'preact/hooks';\n"),
@@ -216,7 +240,7 @@ class DepNamesTest(unittest.TestCase):
             # 긴 빈칸·점·이름 줄: 같은 글자를 받는 두 수량자가 붙어 있으면 고치기 전에는 세제곱(앞 셋)·제곱으로 늘었다
             ("pyproject.toml", "[" + " " * 2500, []),                                             # 표 머리 [ 뒤 빈칸
             ("a.py", "from" + " " * 2500 + "x\n", []),                                            # from 뒤 빈칸
-            ("n.ipynb", '"from' + " " * 2500 + 'x",\n', []),                                      # 노트북 줄의 같은 글
+            ("n.ipynb", '{\n "cells": [\n  {\n   "cell_type": "code",\n   "source": [\n    "from' + " " * 2500 + 'x"\n   ]\n  }\n ]\n}\n', []),   # 노트북 코드 칸 줄의 같은 글
             ("pyproject.toml", "[a" + " " * 40000 + "b]\n[tool.poetry.dependencies]\nredis = 1\n", [("redis", 3)]),   # 표 이름 속 빈칸
             ("a.py", "from " + "." * 30000 + "x\n", []),                                          # 상대 import의 긴 점
             ("a.py", "from ." + " " * 80000 + "x\n", []),                                         # 점 뒤 빈칸

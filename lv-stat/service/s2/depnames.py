@@ -22,6 +22,7 @@
   - pubspec.yaml: dependencies·dev_dependencies 바로 아래 키. go.mod: require 경로('// indirect' 줄은 뺀다).
 - 소스 import
   - Python(.py·.ipynb): 'import a.b'는 a.b, 'from a import b'는 a와 a.b다. 괄호·역슬래시로 이은 from 묶음은 이름마다 그 줄이다.
+    .ipynb는 코드 칸의 source만 읽는다(마크다운·raw 칸과 출력은 읽지 않음, _notebook_lines). 줄 번호는 노트북 파일의 줄이다.
     상대 import(from .)는 읽지 않는다. 노트북은 따옴표 글 하나만 있는 줄(_NB_LINE, 끝 쉼표 가능)의 글을 JSON 글로 풀어 Python
     줄로 읽고, 줄 번호는 노트북 파일의 줄이다.
   - Java·Kotlin: import(static 포함)의 이름. 끝의 '.*'와 as 별칭은 뗀다.
@@ -337,6 +338,8 @@ _PY_FROM = re.compile(r'\s*from\b(?:\s*\.+(?!\.)(?:\s*[\w.]+)?|\s+(\w[\w.]*))?\s
 _PY_DOTTED = re.compile(r'\s*(\w+(?:\.\w+)*)(?:\s+as\s+\w+)?\s*')
 _PY_NAME = re.compile(r'\s*(\w+)(?:\s+as\s+\w+)?\s*')
 _NB_LINE = re.compile(r'^\s*"(.*)",?\s*$')
+_NB_TYPE = re.compile(r'^\s*"cell_type"\s*:\s*"([^"\\]*)"')
+_NB_SOURCE = re.compile(r'^\s*"(?:source|input)"\s*:\s*(.*?)\s*$')    # input: nbformat 3 코드 칸의 source 자리
 
 
 def _py_names(text, rx):
@@ -380,18 +383,56 @@ def _python(lines):
     return out
 
 
+def _nb_pieces(no, value):
+    """source 값(글자열 하나나 글자열 목록) → (줄 번호 no, Python 줄)들"""
+    for item in ([value] if isinstance(value, str) else value if isinstance(value, list) else []):
+        if isinstance(item, str):
+            for piece in item.split('\n'):
+                yield no, piece
+
+
 def _notebook_lines(text):
-    """노트북 파일에서 따옴표 글 하나만 있는 줄 → (그 줄 번호, JSON 글로 풀어 낸 Python 줄)."""
-    for no, line in enumerate(text.split('\n'), 1):
-        m = _NB_LINE.match(line)
+    """노트북 파일의 코드 칸 source → (그 줄 번호, JSON 글로 풀어 낸 Python 줄). 마크다운·raw 칸과 출력(outputs)의 글은 Python이 아니라서
+    읽지 않는다(최종 검토 고침: 마크다운의 'import torch'가 PyTorch 꼬리표를 내던 것).
+    nbformat(Jupyter·VS Code·Colab)은 칸의 키를 차례대로 써서 "cell_type"이 "source"보다 먼저 온다. source 배열(줄마다 따옴표 글
+    하나, ']'로 닫음)은 그 앞 cell_type이 code일 때만 읽고, 배열이 끝나면 칸 종류를 지운다. 한 줄 꼴("source": [...] · "...")도 읽는다.
+    nbformat 3 코드 칸의 "input"도 source로 본다. 첫 source가 첫 cell_type보다 먼저인(키 차례가 다른) 파일은 칸 종류를 알 수 없어
+    모든 source를 읽는다(출력은 여전히 읽지 않음)."""
+    lines = text.split('\n')
+    first_type = next((i for i, line in enumerate(lines) if _NB_TYPE.match(line)), None)
+    first_src = next((i for i, line in enumerate(lines) if _NB_SOURCE.match(line)), None)
+    by_type = first_type is not None and (first_src is None or first_type < first_src)
+    ctype, in_src = None, False
+    for no, line in enumerate(lines, 1):
+        if in_src:
+            if line.lstrip().startswith(']'):
+                in_src, ctype = False, None
+                continue
+            m = _NB_LINE.match(line)
+            if m and (ctype == 'code' or not by_type):
+                try:
+                    source = json.loads('"' + m.group(1) + '"')
+                except ValueError:
+                    continue
+                yield from _nb_pieces(no, source)
+            continue
+        m = _NB_TYPE.match(line)
+        if m:
+            ctype = m.group(1)
+            continue
+        m = _NB_SOURCE.match(line)
         if not m:
             continue
-        try:
-            source = json.loads('"' + m.group(1) + '"')
-        except ValueError:                             # "cell_type": "code", 같은 키·값 줄
+        rest = m.group(1)
+        if rest == '[':
+            in_src = True
             continue
-        for piece in source.split('\n'):
-            yield no, piece
+        if ctype == 'code' or not by_type:               # 한 줄 꼴: "source": [] · ["…", …] · "…"
+            try:
+                yield from _nb_pieces(no, json.loads(rest[:-1] if rest.endswith(',') else rest))
+            except ValueError:
+                pass
+        ctype = None
 
 
 _JAVA_IMPORT = re.compile(r'[ \t]*import\s+(?:static\s+)?([\w$]+(?:\.[\w$]+)*)')
