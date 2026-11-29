@@ -590,19 +590,31 @@ class Phase2Test(unittest.TestCase):
         self.assertNotIn(("byKind", "O", "cloud"), fixed)
         box = {"categories": {"O": {"byTech": {"AWS": {"lv": 1.5, "unknown": 0, "repos": 1}}, "byLanguage": {}}}}
         self.assertEqual(phase2.detectable(used_aws, box, D)["O"], ["AWS", "Docker"])
-        # 실행: 꼬리표 파일에 키를 넣어 둔다(이 판의 techtags는 아직 쓰지 않음)
-        c = self.prepare([("api", express_api())], [], sub="unknown-target")
 
-        def inject():
-            path = os.path.join(c.home, "out", "P01", "tags.json")
-            worker.write_json(path, dict(read_json(path), unknownTarget={"O": ["01-api"]}))
+    def test_ssh_deploy_tags_reach_final_profile(self):
+        # S3 SDK는 B에서만 사용. SSH로 배포한 호스트가 어느 클라우드인지는 알 수 없다.
+        workflow = ("name: ship\non: push\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n"
+                    "      - run: ssh ship@target systemctl restart app\n")
+        commits = S3_LIB + [(OWN, "ship", {".github/workflows/ship.yml": workflow}, "2026-02-09")]
+        c = self.prepare([("ship", commits)], [])
 
-        self.after["techtags.py"] = inject
+        def check_tags():
+            tags = out_json(c.home, "tags.json")
+            self.assertEqual(tags["unknownTarget"]["O"], ["01-ship"])
+            self.assertEqual(tags["used"]["O"], {"GitHub Actions": ["01-ship"]})
+            self.assertIn("S3", tags["used"]["B"])
+
+        self.after["techtags.py"] = check_tags
         state, p = self.go(c)
-        self.assertEqual(state, "done")
-        self.assertEqual(p["categories"]["O"]["byKind"]["cloud"], NULL1)
+        self.assertEqual((state, p["phase2"]), ("done", "done"))
+        o = p["categories"]["O"]
+        self.assertEqual(o["byKind"]["cloud"], NULL1)
+        self.assertFalse({"AWS", "S3", "Vercel"} & set(o["byTech"]))
+        self.assertGreater(o["byTech"]["GitHub Actions"]["lv"], 0)
         self.assertFalse({"AWS", "S3"} & set(p["detectable"]["O"]))
-        self.assertIn("Docker", p["detectable"]["O"])
+        self.assertIn("S3", p["usedTechs"])
+        self.assertNotIn("Vercel", p["usedTechs"])
+        self.assertIn("Vercel", p["detectable"]["O"])
 
     def test_plan_l_kind_follows_l_lv(self):   # 판정(B10 검토): 언어가 없으면 L lv null → null(모름), 수일 때만 0.0
         D = defs.load(self.mini)
