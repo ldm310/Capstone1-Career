@@ -3,7 +3,7 @@
 
 usage: python3 -I -B techtags.py P01 [<techs.json>]  → out/<pid>/tags.json (schema lv-stat-tags/1)
 - 정의는 A1 defs.load(<techs.json>)다. 경로가 없으면 defs/techs.json이다. 서비스 폴더를 sys.path 끝에 더해 build 안에서 부른다.
-- 맨 위는 순수하다: json·os·sys·depnames·cat_ai_rules(re만 부름)만 부른다. s2lib·calc·cat_prog_deploy·backend_gate·defs는
+- 맨 위는 순수하다: json·os·re·sys·depnames·cat_ai_rules(re만 부름)만 부른다. s2lib·calc·cat_prog_deploy·backend_gate·defs는
   build·main 안에서만 부른다(같은 프로세스 시험이 s2 작업 폴더를 정하지 않고 순수 함수·상수를 쓰게).
 - 재료는 마무리 파일(out/<pid>/final-*.json, calc.load)과 색인(index/<pid>/)이다. 받은 레포는 git으로 읽기만 한다.
 
@@ -15,7 +15,9 @@ usage: python3 -I -B techtags.py P01 [<techs.json>]  → out/<pid>/tags.json (sc
 
 코드 꼬리표(code_tags, 내 줄만)
 - 읽는 파일: kind(backend_gate.kind_of)가 vendor·generated·doc·test가 아니고 MAX_READ 이하이며, 의존성 파일(depnames.dep_eco)이거나,
-  import 생태계가 있고 kind가 code·notebook이거나, kind가 code·config·notebook이거나, detect.files에 맞는 파일.
+  import 생태계가 있고 kind가 code·notebook이거나, kind가 code·config·notebook이거나, detect.files에 맞는 파일. 경로가 ENV_FILE
+  (이름이나 폴더 이름이 '.env'로 시작, cat_backend_a와 같은 꼴)에 맞는 파일은 읽지 않는다(받은 레포의 .env는 이름·.gitignore 여부·
+  커밋 기록만 본다. 사용자 결정 2026-11-26).
 - 내 줄은 cat_prog_deploy.RepoCtx.own_lines다(색인이 blame하지 않은 파일은 내 커밋이 건드렸으면 다시 blame한다). 없거나 비면 건너뛴다.
 - 근거 넷: dep(의존성 이름의 줄이 내 줄), import(import 줄이 내 줄. code·notebook만), config(내 줄에 configs 글. 의존성 파일·code·
   config·notebook만), file(detect.files glob에 맞으면 그 파일의 첫 내 줄). (이름, 줄, how)마다 한 번, 줄 차례로 낸다.
@@ -27,6 +29,7 @@ used[C] (C ≠ L)
 - 코드 꼬리표: 그 기술의 categories 중 L·O가 아닌 C에 넣는다(L은 languages가, O는 배포 근거가 맡는다. 부록 A 23번). kind ai_tool
   (줄 규칙 7)·language인 기술은 넣지 않는다. 근거(evidence)는 O 이름(Docker 등)도 남긴다.
 - 끌어온 이름(derived): 원어 이름 → canon → 정규 이름. 그 C가 categories에 있고 잴 수 있는 이름만 넣는다. 못 풀면 unmapped에 남긴다.
+  s2 원어 이름이 정의 이름과 다른 것은 canon이 NATIVE_ALIAS로 먼저 바꾼다(cat_ai 'Gemini' → 정의 'Gemini API').
   - O: 배포 항목 중 cls deploy·example 아님·mine[0] 참(제안 A로 센 근거)인 항목의 providers, 그 항목이 .github/workflows/에 있으면
     'GitHub Actions'. cls trace-docker 항목은 그 경로에 내 줄이 있으면 'Docker'. 단위 = 항목 경로의 단위. O의 Firebase 이름은
     'Firebase Hosting'이고 배포 근거로만 생긴다(R30). 'Firebase'(F·D)는 코드 꼬리표로만 붙는다.
@@ -42,6 +45,7 @@ used[C] (C ≠ L)
 """
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -56,6 +60,10 @@ EVIDENCE_MAX = 5                                          # (단위, 이름)마�
 SKIP_KINDS = ('vendor', 'generated', 'doc', 'test')
 NO_TAG_KINDS = ('ai_tool', 'language')
 LOCAL = '(로컬)'                                          # cat_ai 로컬 모델 제공자 끝 표시
+# s2 원어 이름 → 정의의 정규 이름. 정의에 그 별칭이 없는 것만 둔다(정의 파일은 다른 작업이 맡는다). 'Hugging Face API'(추론 API)는
+# Hugging Face Transformers(라이브러리)가 아니라서 두지 않는다(unmapped에 남음).
+NATIVE_ALIAS = {'Gemini': 'Gemini API'}
+ENV_FILE = re.compile(r'(^|/)\.env')                      # 내용을 읽지 않는 .env 파일(cat_backend_a sec6와 같은 꼴)
 BRANCH_KEYS = (('B', 'async'), ('B', 'batch'), ('B', 'realtime'), ('B', 'external'), ('F', 'external'), ('F', 'mobile'),
                ('E', 'dataplatform'), ('A', 'llm'), ('A', 'ml'), ('A', 'finetune_serving'), ('A', 'mlops'), ('A', 'vision'))
 # backend_gate.NODE_BUILD + JVM_BUILD + PY_BUILD + tuple(OTHER_BUILD)(시험이 같은지 본다). *.csproj도 빌드 파일이다.
@@ -136,11 +144,11 @@ def _stats(d, key):
 
 # ---------------- 순수 함수
 def canon(D, raw):
-    """원어 이름 → 정규 이름(D.canonical). 끝의 '(로컬)'은 뗀다. 못 풀면 None."""
+    """원어 이름 → 정규 이름(D.canonical). 끝의 '(로컬)'은 떼고, NATIVE_ALIAS에 있으면 그 이름으로 바꾼 뒤 찾는다. 못 풀면 None."""
     name = raw.strip()
     if name.endswith(LOCAL):
         name = name[:-len(LOCAL)]
-    return D.canonical(name)
+    return D.canonical(NATIVE_ALIAS.get(name, name))
 
 
 def is_build_file(path):
@@ -354,7 +362,7 @@ def _code_repo(repo, cx, units, det, tags, kind_of):
     want = []
     for f in repo.files:
         path, kind = f['path'], kind_of(f)
-        if kind in SKIP_KINDS or (f.get('size') or 0) > MAX_READ:
+        if kind in SKIP_KINDS or (f.get('size') or 0) > MAX_READ or ENV_FILE.search(path):
             continue
         dep = DN.dep_eco(path) is not None
         imp = DN.import_eco(path) is not None and kind in ('code', 'notebook')

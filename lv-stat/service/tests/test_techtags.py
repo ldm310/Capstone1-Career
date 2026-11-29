@@ -8,6 +8,7 @@
 import copy
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -17,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "s2"))
 sys.path.insert(0, os.path.join(HERE, ".."))
 
+import cat_ai_rules as AIR  # noqa: E402  re만 부르는 순수 모듈
 import defs  # noqa: E402
 import techtags as T  # noqa: E402
 from s2fixture import (MINI_DEFS, MINI_VERSION, OTHER, OWN, build_person, express_api, out_json, probe,  # noqa: E402
@@ -25,6 +27,26 @@ from s2fixture import (MINI_DEFS, MINI_VERSION, OTHER, OWN, build_person, expres
 
 def _sorted(names):
     return sorted(names, key=lambda s: (s.casefold(), s))
+
+
+def _ai_providers():
+    """cat_ai 규칙 표(cat_ai_rules)가 내는 AI 제공자 이름 모두(pairs_by_repo의 '/' 앞 자리)."""
+    names = {t[1] for t in AIR.PY_API} | {v[0] for v in AIR.LC_CTOR.values()} | {b for _, b in AIR.AI_HOSTS}
+    names |= set(AIR.JS_PKG.values()) | {b for _, b in AIR.JS_PKG_PREFIX} | {b for _, b in AIR.JVM_PKG} | {b for _, b in AIR.DART_PKG}
+    names |= {c for _, _, c, _ in AIR.PY_SUFFIX}
+    for table in (AIR.JS_CALLS, AIR.JVM_CALLS, AIR.DART_CALLS):
+        for _, need, fixed, _ in table:
+            names |= set(need or ()) | ({fixed} if fixed else set())
+    return names
+
+
+# 진짜 정의에서 풀리지 않는 cat_ai 제공자 이름(검토한 목록, 2026-11-29). 정의에 그 기술이 없다. Hugging Face API(추론 API)는
+# Hugging Face Transformers(라이브러리)가 아니라서 둔다. 새 이름이 풀리지 않으면 이 시험이 실패한다(NATIVE_ALIAS나 정의를 고칠 일).
+AI_UNRESOLVED = ['AWS Bedrock', 'Azure OpenAI', 'Cohere', 'DeepFace(로컬)', 'DeepSeek', 'EasyOCR(로컬)', 'ElevenLabs', 'Google Cloud NL',
+                 'Google Cloud Speech', 'Google Cloud TTS', 'Google Cloud Vision', 'Groq', 'Hugging Face API', 'HyperCLOVA X', 'Instructor(LLM)',
+                 'Kakao Brain', 'LiteLLM', 'ML Kit(로컬)', 'MediaPipe(로컬)', 'Mistral', 'Naver Clova AI', 'ONNX(로컬)', 'OpenRouter', 'Perplexity',
+                 'Replicate', 'Stability', 'TensorFlow Lite(로컬)', 'TensorFlow.js(로컬)', 'Tesseract(로컬)', 'Together', 'Upstage',
+                 'Vercel AI SDK', 'Vertex AI', 'Whisper(로컬)', 'face-api(로컬)', 'pyannote(로컬)', 'xAI']
 
 
 class TechTagsPureTest(unittest.TestCase):
@@ -135,6 +157,13 @@ class TechTagsPureTest(unittest.TestCase):
         self.assertIn("Firebase Hosting", T.O_EVIDENCE_NATIVE); self.assertNotIn("Firebase", T.O_EVIDENCE_NATIVE)       # R30: 배포 근거의 이름은 Hosting
         self.assertEqual((set(R.techs["Firebase"]["categories"]), R.techs["Firebase Hosting"]["categories"]), ({"D", "F"}, ["O"]))
         T.index_detect(R)                                    # 진짜 정의의 detect 글에 모르는 접두어가 없다
+        # cat_ai 제공자 이름: 'Gemini'는 정의의 'Gemini API'다(NATIVE_ALIAS). 풀리는 이름은 A의 잴 수 있는 기술이고, 안 풀리는 이름은 검토한 목록이다.
+        self.assertEqual(T.NATIVE_ALIAS, {"Gemini": "Gemini API"})
+        self.assertEqual(T.canon(R, "Gemini"), "Gemini API")
+        providers = _ai_providers()
+        self.assertEqual(sorted(n for n in providers if T.canon(R, n) is None), AI_UNRESOLVED)
+        self.assertEqual([n for n in providers if T.canon(R, n) and not ("A" in R.techs[T.canon(R, n)]["categories"]
+                                                                       and R.techs[T.canon(R, n)]["detectable"])], [])
 
 
 WF = "name: deploy\non: push\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: aws-actions/amazon-ecs-deploy-task-definition@v1\n        with:\n          cluster: c\n"
@@ -143,6 +172,16 @@ API = [(OTHER, "api deps", {"requirements.txt": "fastapi\nboto3\n"}, "2026-01-02
                           ".github/workflows/deploy.yml": WF}, "2026-01-03")]
 SDK = [(OWN, "sdk code", {"s3.py": "import boto3\nc = boto3.client('s3')\n", "vercel.json": '{"version": 2}\n'}, "2026-01-04")]
 OPS = [(OTHER, "ops docker", {"Dockerfile": "FROM nginx\n"}, "2026-01-05"), (OWN, "ops note", {"note.py": "N = 1\n"}, "2026-01-06")]
+# Python LangChain으로 부른 Gemini: cat_ai는 제공자 'Gemini'(LC_CTOR)로 낸다. 진짜 정의의 import 줄(py:google.genai 등)에는 맞지 않아
+# 코드 꼬리표가 없고, 'Gemini API'는 그 쌍으로만 붙는다.
+GEMINI = [(OWN, "gemini chat", {"requirements.txt": "langchain-google-genai==2.0.0\n",
+                                "bot.py": ("from langchain_google_genai import ChatGoogleGenerativeAI\n\n\n"
+                                           "def answer(q):\n    llm = ChatGoogleGenerativeAI(model='gemini-1.5-flash')\n    return llm.invoke(q)\n")},
+           "2026-01-08")]
+# 받은 레포의 .env 파일은 이름·.gitignore 여부·커밋 기록만 본다(사용자 결정 2026-11-26). 내용(설정 글·import 꼴 줄)은 읽지 않는다.
+ENV = [(OWN, "env files", {".env.example": "MONGO_URL=mongodb://localhost/app\nimport openai\n",
+                           ".envrc": "export DATABASE_URL=jdbc:mysql://localhost/app\n",
+                           "conf/.env.local": "PG=mongodb+srv://u@h/app\n", "main.py": "N = 1\n"}, "2026-01-09")]
 # 프로브: argv[1] = s2 코드 폴더
 PROBE_DEPLOY = ("import json, sys; sys.path.insert(0, sys.argv[1]); import cat_prog_deploy as C, techtags as T; "
                 "names = {n for _, ns in C.PROVIDERS for n in ns} | {n for ns in C.RULE_PROVIDERS.values() for n in ns}; "
@@ -211,6 +250,23 @@ class TechTagsRepoTest(unittest.TestCase):
         self.assertIn("config", {e["how"] for e in t["evidence"]["01-mix"]["MongoDB"]})
         self.assertLessEqual({"Docker", "GitHub Actions", "AWS", "ECS"}, set(t["used"]["O"]))   # glob 'Dockerfile'·'**/Dockerfile'로 죽지 않음
         self.assertIn("file", {e["how"] for e in t["evidence"]["01-mix"]["Docker"]})             # detect.files glob이 진짜로 맞음
+
+    def test_ai_pair_gemini_tags_gemini_api(self):          # 진짜 정의: 제공자 'Gemini' → 'Gemini API'(NATIVE_ALIAS)
+        home = build_person(self.tmp, [("bot", GEMINI)]); run_rules(home)
+        pairs = out_json(home, "final-ai.json")["variables"]["ai.integrations"]["pairs_by_repo"]
+        self.assertEqual(pairs, {"01-bot": ["Gemini/chat"]})                     # 앞 조건: cat_ai가 낸 쌍
+        run_s2(home, "techtags.py"); t = out_json(home, "tags.json")
+        self.assertEqual(t["used"]["A"], {"Gemini API": ["01-bot"]})
+        self.assertEqual(t["evidence"]["01-bot"]["Gemini API"], [{"path": "", "line": 0, "how": "derived"}])   # 코드 꼬리표 없음
+        self.assertNotIn("Gemini", t["unmapped"])
+        self.assertIn("Gemini API", t["usedTechs"])
+
+    def test_env_files_are_not_read(self):                  # .env 파일은 내용을 읽지 않는다: 설정 글·import 꼴 줄이 있어도 꼬리표·근거 없음
+        home = build_person(self.tmp, [("env", ENV)]); run_rules(home)
+        run_s2(home, "techtags.py", write_mini_defs(self.tmp)); t = out_json(home, "tags.json")
+        self.assertEqual((t["used"]["D"], t["used"]["A"]), ({}, {}))
+        self.assertEqual([e for names in t["evidence"].values() for rows in names.values() for e in rows if re.search(r"(^|/)\.env", e["path"])], [])
+        self.assertEqual(t["evidence"], {})
 
     def test_o_evidence_names_cover_deploy_tables(self):    # 하위 프로세스: cat_prog_deploy 두 표의 이름 ∪ {'GitHub Actions','Docker'} == O_EVIDENCE_NATIVE
         names, native = probe(self.tmp, PROBE_DEPLOY)
