@@ -407,16 +407,41 @@ test("검사 3은 동명 직무의 분류를 대조하고 구판·복수 단위�
   await expect(panel).not.toContainText("그 외");
 });
 
-for (const [source, html, expected] of [
+const invalidImages = [
+  "",
+  "/fixture.png",
+  "http://example.invalid/fixture.png",
+];
+for (const [source, html, imageUrls, expected] of [
   [
     "HTML에만 이미지",
     '<p><img src="https://example.invalid/fixture.png" alt="합성 이미지"></p>',
+    [],
     "이미지만 저장",
   ],
-  ["빈 본문", null, "저장된 본문과 이미지가 없어"],
+  ["빈 본문", null, [], "대조할 본문 글자나 표시 가능한 이미지가 없습니다"],
+  [
+    "표시할 수 없는 본문 이미지 주소",
+    invalidImages.map((url) => `<img src="${url}">`).join(""),
+    [],
+    "대조할 본문 글자나 표시 가능한 이미지가 없습니다",
+  ],
+  [
+    "표시할 수 없는 별도 이미지 주소",
+    null,
+    invalidImages,
+    "대조할 본문 글자나 표시 가능한 이미지가 없습니다",
+  ],
+  [
+    "별도 이미지의 HTTPS 주소",
+    null,
+    [...invalidImages, "https://example.invalid/fixture.png"],
+    "이미지만 저장",
+  ],
   [
     "스타일 문구와 이미지",
     '<p style="font-weight:bold">합성 본문</p><img src="https://example.invalid/fixture.png">',
+    [],
     "",
   ],
 ] as const) {
@@ -426,7 +451,11 @@ for (const [source, html, expected] of [
     await screen(page, async (route, review) => {
       const value = detail(review);
       value.posting.bodyHtml = html;
-      value.posting.images = [];
+      value.posting.images = imageUrls.map((url, seq) => ({
+        url,
+        seq,
+        kept: true,
+      }));
       value.extraction.units = [];
       return route.fulfill({ json: value });
     });

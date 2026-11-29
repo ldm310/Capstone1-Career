@@ -5,6 +5,7 @@ import {
   explainReviewReason,
   type ReviewExplanation,
 } from "@/lib/extraction-review-explanation";
+import { safeSourceUrl } from "@/lib/review-source-preview";
 import type {
   ExtractionReviewDetail,
   ReviewItem,
@@ -47,7 +48,9 @@ function inspectCurrentSource(html: string | null) {
     )
     .forEach((node) => node.remove());
   result.hasText = !!source.body.textContent?.trim();
-  result.hasImage = !!source.body.querySelector("img[src]");
+  result.hasImage = Array.from(source.body.querySelectorAll("img[src]")).some(
+    (image) => safeSourceUrl(image.getAttribute("src") || ""),
+  );
   if (hasStyleSheet) return result;
   const walker = source.createTreeWalker(source.body, NodeFilter.SHOW_TEXT);
   const textContainers =
@@ -106,9 +109,10 @@ function ReviewEvidence({
       )}
       {!source.hasText && (
         <p>
-          {source.hasImage || posting.images.length > 0
+          {source.hasImage ||
+          posting.images.some((image) => safeSourceUrl(image.url))
             ? "현재 공고에는 이미지만 저장되어 있어 글자를 직접 대조해야 합니다."
-            : "현재 저장된 본문과 이미지가 없어 인용을 대조할 수 없습니다."}
+            : "대조할 본문 글자나 표시 가능한 이미지가 없습니다."}
         </p>
       )}
       {legacy && (
