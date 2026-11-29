@@ -23,16 +23,19 @@ usage: python3 -I -B subset.py P01 <요청.json> <결과.json>
 - 기록(변수)이 없으면 값은 None(모름)이다. 대기(LLM 보충 끔, calc.read와 같은 뜻): 그 변수의 사람 단위 대기 수(calc.waiting)가 1
   이상이고, 남은 LLM 대상 중 레포가 S에 있는 것이 있으면 S의 대기다(대기 수는 있는데 그 변수의 대상이 목록에 없으면 어느 레포인지
   몰라 모든 S의 대기로 본다). 대기인 0은 None, 대기는 모름 1개다. AI 대상의 var는 'ai.' 없는 이름이다(TARGET_VAR).
+  추출기가 사람마다 LLM 대상 수를 상한에서 끊었으면(cat_fe S5_CAP·stats의 상한 넘은 수, cat_ai CAP_*, cap_bound) 잘린 대상의 레포는
+  목록에 없으므로 그 변수는 모든 S의 대기다(목록에 없는 레포만 든 S가 확인된 0이 되지 않게. 2026-11-29 검토).
+- 기록 상태가 'unknown_'로 시작하면('unknown_mobile' 빼고, 예: LLM 답이 3번 '모름'인 unknown_failed) 모든 S에서 None(모름)이다.
+  calc는 그런 기록의 값이 0이면 0으로 읽는다(cat_de·cat_fe의 unknown_failed는 값 0을 남긴다). 그 경우만 모든 레포 값이 calc와 다르다.
 - 결과의 repos는 L·O·E·D·F·A가 레포 수(len(S)), backend_of가 단위 수다. 모든 레포면 lv·unknown이 calc.calc_person과 같다.
 - 기록만: 같은 프로젝트 사본은 추출기가 처음 레포에만 센 커밋·줄·테이블·DAG·배포 레포가 있고 프로그래밍 날짜도 처음 레포에만 있다.
   그래서 사본만 든 S는 그 값이 0이고, 레포 합은 조금 적을 수 있다.
-- 기록만: 답을 반영한 마무리 파일(LLM 보충을 켠 판)의 값 없는 변수(unknown_failed 등, 대기 아님)는 부분집합에서 레포 재료로 센다.
-  지금 스테이징은 S5 LLM 보충을 꺼 그런 기록이 없다.
 - 변수 값(variables): 칸마다 {value, stage, unknown}. unknown은 calc와 같다(단계가 없거나 대기). 백엔드 성분은 단계가 없고
   (stage None) 값이 없거나 대기이면 unknown이다. 값은 기록의 수 그대로다(4는 4.0이 아니라 4).
 - AI 도구 값(ai_tool): prStage = 검증된 AI PR 수의 단계(PR_STAGES, 값이 없으면 0). trace = ai.tool_trace 값(참·거짓이 확인된
   것만, 미확정(None)·기록 없음은 None, 프로필 2판 aiTool.trace는 boolean | null).
 """
+import collections
 import datetime
 import json
 import os
@@ -42,7 +45,9 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import calc  # noqa: E402
+import cat_ai as AI  # noqa: E402  LLM 대상 상한(CAP_*)만 쓴다
 import cat_ai_rules as R  # noqa: E402
+import cat_fe as FE  # noqa: E402  LLM 대상 상한(S5_CAP)만 쓴다
 import s2lib as L  # noqa: E402
 
 CODES = ('L', 'O', 'E', 'D', 'F', 'A')
@@ -50,6 +55,11 @@ PR_STAGES = [1, 2, 5, 12, 30]      # 「문서」 lv-calc 검증된 AI PR 수 �
 TARGET_VAR = {'ai.integrations': 'integrations', 'ai.techniques': 'techniques', 'ai.features': 'features'}
 TECH_LLM, TECH_ML = frozenset(R.TECH_LLM), frozenset(R.TECH_ML)
 PID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
+# cat_fe의 S5 대상 (3) 규칙 없는 스택·못 읽은 파일의 틀(이벤트·API 대상을 합쳐 S5_CAP['events']개까지 낸다. 상한 넘은 수 기록은 없다)
+FE_SEC3 = ('fe.events_file', 'fe.api_file')
+FE_OVER = {'api_calls': 'api_unresolved_over_cap', 'data_io': 'data_io_partial_over_cap'}   # cat_fe stats: 상한 때문에 못 낸 대상 수
+AI_CAP = {'ai.integrations': AI.CAP_INT, 'ai.features': AI.CAP_FEAT}
+AI_ANY, AI_ANY_CAP = 'ai.technique.any', 4   # cat_ai는 'ML 낱말만, 신호 없음' 대상을 ml_trace[:4]로 4곳까지 낸다(이름 있는 상수 없음)
 
 
 def repos_of(units):
@@ -85,19 +95,60 @@ def _days(r, S):
     return L.duration_days([datetime.date.fromisoformat(x) for k in S for x in by.get(k) or []])
 
 
+def _count(x):
+    return x if isinstance(x, int) and not isinstance(x, bool) else None
+
+
+def cap_bound(d, key, vid):
+    """추출기가 사람마다 낸 LLM 대상 수를 상한에서 끊었으면 참(목록에 없는 레포의 대상이 잘렸을 수 있음).
+    fe: API·송수신은 stats의 상한 넘은 수(> 0)를 보고, 기록이 없으면 그 변수의 대상 수 ≥ S5_CAP. 이벤트(와 규칙 없는 스택의 API 대상)는
+    (3)의 대상 수 ≥ S5_CAP['events']. ai: 연동·기능은 그 변수의 대상 수 ≥ CAP_INT·CAP_FEAT, 기법은 한 기법(group)의 대상 수 ≥ CAP_TECH_PER
+    이거나 'ai.technique.any' 대상 수 ≥ 4. 상한과 같은 수만 남았으면 잘린 것이 없어도 참으로 본다(모름 쪽으로)."""
+    f = d.get(key) or {}
+    ts = [t for t in f.get('s5_targets') or [] if isinstance(t, dict) and t.get('trace') != 'no_trace']
+    mine = [t for t in ts if t.get('var') == TARGET_VAR.get(vid, vid)]
+    if key == 'fe':
+        sec3 = sum(1 for t in ts if t.get('template') in FE_SEC3) >= FE.S5_CAP['events']
+        if vid == 'events':
+            return sec3
+        if vid not in FE_OVER:
+            return False
+        over = _count((f.get('stats') or {}).get(FE_OVER[vid]))
+        hit = over > 0 if over is not None else sum(1 for t in mine if t.get('template') not in FE_SEC3) >= FE.S5_CAP[vid]
+        return hit or (vid == 'api_calls' and sec3)
+    if key == 'ai':
+        if vid in AI_CAP:
+            return len(mine) >= AI_CAP[vid]
+        if vid == 'ai.techniques':
+            groups = collections.Counter(t.get('group') for t in mine if t.get('group'))
+            return (any(n >= AI.CAP_TECH_PER for n in groups.values())
+                    or sum(1 for t in mine if t.get('template') == AI_ANY) >= AI_ANY_CAP)
+    return False
+
+
 def held(d, key, vid, S):
-    """S 안의 대기(머리 설명). calc.waiting이 0이면(대상만 남은 답 반영 파일 포함) 대기가 아니다."""
+    """S 안의 대기(머리 설명). calc.waiting이 0이면(대상만 남은 답 반영 파일 포함) 대기가 아니다.
+    대상 수가 상한에 걸렸으면(cap_bound) 목록만으로 레포를 가리지 못하므로 모든 S의 대기다."""
     if calc.waiting(d, key, vid) <= 0:
         return False
+    if cap_bound(d, key, vid):
+        return True
     var = TARGET_VAR.get(vid, vid)
     ts = [t for t in (d.get(key) or {}).get('s5_targets') or [] if isinstance(t, dict) and t.get('var') == var]
     return not ts or any(t.get('repo') in S for t in ts)
 
 
+def failed(d, key, vid):
+    """기록 상태가 'unknown_'로 시작하면(모바일 모름 'unknown_mobile'은 뺌, S마다 B4 규칙으로 셈) 모든 S에서 모름이다.
+    LLM 답이 '모름'인 변수(unknown_failed)를 레포 재료로 다시 세어 0으로 만들지 않는다."""
+    st = (_rec(d, key, vid) or {}).get('state')
+    return isinstance(st, str) and st.startswith('unknown_') and st != 'unknown_mobile'
+
+
 def staged(d, key, vid, v, S, starts):
     """-> (단계, 모름). v = S에서 다시 센 값(기록이 없으면 None). calc.read와 같이 대기인 0·없음은 None."""
     h = held(d, key, vid, S)
-    v = None if h and not v else v
+    v = None if (h and not v) or failed(d, key, vid) else v
     s = calc.stage(v, starts)
     return s, s is None or h
 
@@ -108,7 +159,8 @@ def _programming(d, S):
     for vid, r in calc.variables(d, 'prog').items():
         base, _, lang = vid.partition(':')
         if lang and base in calc.PROG and isinstance(r, dict):
-            langs.setdefault(lang, {})[base] = _days(r, S) if base == 'prog.period' else _sum(r, S)
+            langs.setdefault(lang, {})[base] = (None if failed(d, 'prog', vid) else
+                                                _days(r, S) if base == 'prog.period' else _sum(r, S))
     best, unknown = None, 0
     for vals in langs.values():
         stages = [calc.stage(vals.get(k), calc.FIXED[k]) for k in calc.PROG]
@@ -146,7 +198,7 @@ def depth_of(d, units):
     if r is not None:
         v = max([x for x in (calc.num(_by(r).get(k)) for k in S) if x is not None], default=0)
     h = held(d, 'db', 'database.depth', S)
-    v = None if h and not v else v
+    v = None if (h and not v) or failed(d, 'db', 'database.depth') else v
     return (None if v is None else int(v)), (v is None or h)
 
 
@@ -180,7 +232,7 @@ def _frontend(d, S):
 def _ai(d, S):
     ints, tech, feat = _rec(d, 'ai', 'ai.integrations'), _rec(d, 'ai', 'ai.techniques'), _rec(d, 'ai', 'ai.features')
     t_part = (None, True)
-    if tech is not None:
+    if tech is not None and not failed(d, 'ai', 'ai.techniques'):
         have = _union(tech, 'techs_by_repo', S)
         llm, ml = len(have & TECH_LLM), len(have & TECH_ML)
         h = held(d, 'ai', 'ai.techniques', S)

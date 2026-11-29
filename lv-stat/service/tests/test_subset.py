@@ -27,7 +27,7 @@ CODES = ("L", "O", "E", "D", "F", "A")
 # argv[1] = 코드 폴더, argv[2] = 부를 것 목록. 차례대로 부르고 결과 목록을 JSON 한 줄로 찍는다.
 #   ["sub", C, pid, 단위]            → subset.recompute(C, calc.load(pid), 단위)
 #   ["backend", 가상 pid, pid, 단위] → subset.backend_of(calc.load(가상 pid), calc.load(pid), 단위)
-#   ["variables", pid] · ["ai_tool", pid] · ["person", pid](calc.calc_person)
+#   ["variables", pid] · ["ai_tool", pid] · ["person", pid](calc.calc_person) · ["caps"](추출기의 LLM 대상 상한)
 PROBE = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -45,14 +45,20 @@ for call in json.loads(sys.argv[2]):
         out.append(subset.ai_tool(calc.load(args[0])))
     elif op == 'person':
         out.append(calc.calc_person(args[0]))
+    elif op == 'caps':
+        import cat_ai, cat_fe
+        out.append({'fe': cat_fe.S5_CAP, 'ai': {k: getattr(cat_ai, k) for k in ('CAP_INT', 'CAP_TECH_PER', 'CAP_FEAT')}})
 print(json.dumps(out, ensure_ascii=False))
 """
 
 
-def tgt(var, repo, n=1):
+def tgt(var, repo, n=1, template="합성", group=None):
     """남은 LLM 대상 한 개(마무리 파일에 남은 흔적 있는 대상)"""
-    return {"target_id": "%s.%s.%s.%d" % (PID, var, repo, n), "var": var, "repo": repo, "template": "합성",
-            "material": {"files": [], "commits": []}, "rule_result": {"rule": "합성"}, "trace": "has_trace", "priority": 1}
+    t = {"target_id": "%s.%s.%s.%d" % (PID, var, repo, n), "var": var, "repo": repo, "template": template,
+         "material": {"files": [], "commits": []}, "rule_result": {"rule": "합성"}, "trace": "has_trace", "priority": 1}
+    if group:
+        t["group"] = group
+    return t
 
 
 def s5(waiting=0):
@@ -159,6 +165,70 @@ FIX_VARS = {
                          "ai.tool_trace": rec(None, None, role="tf", unit="T/F", s5_waiting=1)},
            "s5_targets": [tgt("tool_trace", "r1")], "stats": {}}}
 FIX_TRACE_FALSE = {"ai": {"variables": {"ai.tool_trace": rec(False, "zero_unused", role="tf", unit="T/F", s5_waiting=0)}, "stats": {}}}
+
+# ---- 사람마다 LLM 대상 상한(추출기 상수. test_caps_match_extractors가 추출기 값과 같은지 본다)
+FE_CAP = {"api_calls": 60, "data_io": 40, "events": 25}          # cat_fe.S5_CAP
+AI_CAP_INT, AI_CAP_TECH_PER, AI_CAP_FEAT = 15, 6, 12              # cat_ai.CAP_INT·CAP_TECH_PER·CAP_FEAT
+# 프론트 송수신 상한에 걸림: 흔적 있는 송수신 행은 레포 차례라 r1의 대상 40개만 남고 r2의 것은 잘렸다(stats.data_io_partial_over_cap 3).
+# 송수신 값은 대기인 0이다. r2만 보면 대상이 없지만 잘렸을 뿐이라 0이 아니라 모름이다.
+FIX_FE_CAP = {"fe": {
+    "variables": {
+        "api_calls": rec(2, keys_by_repo={"r1": ["a"], "r2": ["b"]}, external_keys_by_repo={}, mobile_keys_by_repo={},
+                         key_hashes=["a", "b"], s5=s5()),
+        "data_io": rec(0, None, keys_by_repo={}, s5=s5(FE_CAP["data_io"])),
+        "events": rec(3, by_repo={"r1": 2, "r2": 1}, s5=s5())},
+    "s5_targets": [tgt("data_io", "r1", n, template="fe.data_io") for n in range(1, FE_CAP["data_io"] + 1)],
+    "stats": {"mobile": {"api_sites_by_repo": {}}, "api_unresolved_over_cap": 0, "data_io_partial_over_cap": 3}}}
+# 프론트 (3) 규칙 없는 스택·못 읽은 파일 대상: 이벤트와 API 대상을 합쳐 상한 25개까지(cat_fe). r1의 25개(이벤트 13·API 12)만 남고
+# r3의 것은 잘렸다. 이 칸에는 상한 넘은 수 기록이 없다.
+FIX_FE_SEC3 = {"fe": {
+    "variables": {
+        "api_calls": rec(1, keys_by_repo={"r1": ["a"]}, external_keys_by_repo={}, mobile_keys_by_repo={}, key_hashes=["a"], s5=s5(12)),
+        "data_io": rec(1, keys_by_repo={"r1": ["a"]}, s5=s5()),
+        "events": rec(2, by_repo={"r1": 2}, s5=s5(13))},
+    "s5_targets": [tgt("events" if n % 2 else "api_calls", "r1", n, template="fe.events_file" if n % 2 else "fe.api_file")
+                   for n in range(1, FE_CAP["events"] + 1)],
+    "stats": {"mobile": {"api_sites_by_repo": {}}, "api_unresolved_over_cap": 0, "data_io_partial_over_cap": 0}}}
+# AI 상한: 연동 대상 15개(CAP_INT)·RAG 기법 대상 6개(기법마다 CAP_TECH_PER)는 상한에 걸림, 기능 대상 11개는 상한(12) 아래.
+# 모두 r1에 있다.
+FIX_AI_CAP = {"ai": {
+    "variables": {
+        "ai.integrations": rec(None, None, pairs_by_repo={}, parts={"providers": [], "pairs": [], "local_pairs": []}, s5_waiting=AI_CAP_INT),
+        "ai.techniques": rec(None, None, parts={"llm": 0, "ml": 0, "llm_list": [], "ml_list": []}, techs_by_repo={}, s5_waiting=AI_CAP_TECH_PER),
+        "ai.features": rec(None, None, features_by_repo={}, s5_waiting=AI_CAP_FEAT - 1)},
+    "s5_targets": ([tgt("integrations", "r1", n, template="ai.integration") for n in range(1, AI_CAP_INT + 1)]
+                   + [tgt("techniques", "r1", n, template="ai.technique.rag", group="TECH_rag") for n in range(1, AI_CAP_TECH_PER + 1)]
+                   + [tgt("features", "r1", n, template="ai.feature") for n in range(1, AI_CAP_FEAT)]),
+    "stats": {}}}
+# 'ai.technique.any'(ML 낱말만 있고 신호 없음) 대상은 cat_ai가 4곳까지만 낸다(ml_trace[:4], 이름 있는 상수 없음).
+FIX_AI_ANY = {"ai": {
+    "variables": {
+        "ai.integrations": rec(0, "zero_unused", pairs_by_repo={}, parts={"providers": [], "pairs": [], "local_pairs": []}, s5_waiting=0),
+        "ai.techniques": rec(None, None, parts={"llm": 0, "ml": 0, "llm_list": [], "ml_list": []}, techs_by_repo={}, s5_waiting=4),
+        "ai.features": rec(0, "zero_unused", features_by_repo={}, s5_waiting=0)},
+    "s5_targets": [tgt("techniques", "r1", n, template="ai.technique.any") for n in range(1, 5)],
+    "stats": {}}}
+# LLM 답이 '모름'(3번 실패)인 변수(cat_db settle의 unknown_failed: 값 없음, 대기 0). 레포 재료가 없어도 0이 아니라 모름이다.
+FIX_FAILED = {"db": {"variables": {
+    "database.depth": rec(2, by_repo={"r1": 2, "r2": 1}, s5=s5(), rule_value=2),
+    "database.tables": rec(None, "unknown_failed", by_repo={}, s5={"status": "끝남", "waiting": 0, "yes": 0, "no": 0, "unknown": 1}),
+    "database.period": rec(31, by_repo={"r1": 30, "r2": 1}, dates_by_repo={"r1": ["2026-01-01", "2026-01-30"], "r2": ["2026-04-01"]})},
+    "s5_targets": [tgt("database.tables", "r1", template="db.tables.unruled")], "stats": {}}}
+# 같은 규칙을 DB 깊이(최댓값)·AI 기법(LLM·ML 높은 쪽)·프로그래밍 줄 수(합성 기록, prog에는 S5가 없다)에도 쓴다.
+FIX_FAILED2 = {
+    "db": {"variables": {
+        "database.depth": rec(None, "unknown_failed", by_repo={"r1": 0}, s5={"status": "끝남", "waiting": 0, "yes": 0, "no": 0, "unknown": 1}),
+        "database.tables": rec(3, by_repo={"r1": 3}, s5=s5(), rule_value=3),
+        "database.period": rec(1, by_repo={"r1": 1}, dates_by_repo={"r1": ["2026-01-01"]})}, "stats": {}},
+    "ai": {"variables": {
+        "ai.integrations": rec(1, pairs_by_repo={"r1": ["OpenAI/chat"]}, parts={"providers": ["OpenAI"], "pairs": ["OpenAI/chat"], "local_pairs": []},
+                               s5_waiting=0),
+        "ai.techniques": rec(None, "unknown_failed", parts={"llm": 0, "ml": 0, "llm_list": [], "ml_list": []}, techs_by_repo={}, s5_waiting=0),
+        "ai.features": rec(0, "zero_unused", features_by_repo={}, s5_waiting=0)}, "stats": {}},
+    "prog": {"variables": {
+        "prog.commits:Python": rec(10, by_repo={"r1": 10}),
+        "prog.lines:Python": rec(None, "unknown_failed", by_repo={"r1": 500}),
+        "prog.period:Python": rec(3, by_repo=None, dates_by_repo={"r1": ["2026-01-01", "2026-01-03"]})}, "stats": {}}}
 
 
 def repos_in(person):
@@ -270,7 +340,8 @@ class SubsetTest(unittest.TestCase):
     def test_full_set_matches_calc_person(self):
         # 위 합성 사람 전부: 모든 레포로 다시 센 값(lv·unknown)이 calc_person과 같다. 백엔드는 가상 사람 = 그 사람 자신.
         fixtures = {"L": FIX_L, "O": FIX_O, "E": FIX_E, "D": FIX_D, "F": FIX_F, "copy": FIX_COPY, "A": FIX_A, "pending": FIX_PENDING,
-                    "B": dict(FIX_B_P01, **FIX_B_P02), "vars": FIX_VARS}
+                    "B": dict(FIX_B_P01, **FIX_B_P02), "vars": FIX_VARS, "fe_cap": FIX_FE_CAP, "fe_sec3": FIX_FE_SEC3,
+                    "ai_cap": FIX_AI_CAP, "ai_any": FIX_AI_ANY, "failed": FIX_FAILED, "failed2": FIX_FAILED2}
         calls, want = [], []
         for i, (name, person) in enumerate(fixtures.items()):
             pid = "P%02d" % (i + 11)
@@ -304,6 +375,38 @@ class SubsetTest(unittest.TestCase):
         for c in ("L", "D", "F"):            # 비교가 빈 값끼리가 아니다
             self.assertGreater(person[c]["lv"], 0, c)
         self.assertEqual(got[8], {"lv": 1.0, "unknown": 1, "repos": 1})   # 앱만: API 1(모바일 키)→1, 송수신 모름, 이벤트 1→1
+
+    def test_caps_match_extractors(self):
+        # 아래 상한 시험의 대상 수는 추출기 상수에 맞춘 것이다(상수가 바뀌면 이 시험이 먼저 실패한다).
+        (caps,) = self.calls(("caps",))
+        self.assertEqual(caps, {"fe": FE_CAP, "ai": {"CAP_INT": AI_CAP_INT, "CAP_TECH_PER": AI_CAP_TECH_PER, "CAP_FEAT": AI_CAP_FEAT}})
+
+    def test_cap_reached_is_unknown_for_every_subset(self):
+        # 추출기가 사람마다 LLM 대상 수를 끊었으면(상한에 걸림) 목록에 없는 레포도 대기일 수 있다. 그 변수는 모든 S의 대기다.
+        self.write(FIX_FE_CAP)
+        self.write(FIX_FE_SEC3, pid="P02")
+        self.write(FIX_AI_CAP, pid="P03")
+        self.write(FIX_AI_ANY, pid="P04")
+        fe_cut, fe_listed, sec3_cut, ai_cut, any_cut = self.calls(
+            ("sub", "F", PID, ["r2"]), ("sub", "F", PID, ["r1"]), ("sub", "F", "P02", ["r3"]), ("sub", "A", "P03", ["r2"]),
+            ("sub", "A", "P04", ["r2"]))
+        self.assertEqual(fe_cut, {"lv": 1.0, "unknown": 1, "repos": 1})      # 잘린 r2만: API 1→1, 송수신 모름(대기 수 상한 넘음), 이벤트 1→1
+        self.assertEqual(fe_listed, {"lv": 1.0, "unknown": 1, "repos": 1})   # 대상이 있는 r1: API 1→1, 송수신 모름, 이벤트 2→1
+        self.assertEqual(sec3_cut, {"lv": 0.0, "unknown": 2, "repos": 1})    # (3) 대상 25개(이벤트 13·API 12): API·이벤트 모름, 송수신 0
+        self.assertEqual(ai_cut, {"lv": 0.0, "unknown": 2, "repos": 1})      # 연동·기법(RAG 6개) 모름, 기능은 상한 아래라 r2는 확인된 0
+        self.assertEqual(any_cut, {"lv": 0.0, "unknown": 1, "repos": 1})     # 'ai.technique.any' 4곳: 기법 모름
+
+    def test_unknown_failed_record_is_unknown_for_every_subset(self):
+        self.write(FIX_FAILED)
+        r1, r2, both = self.sub("D", ["r1"], ["r2"], ["r1", "r2"])
+        self.assertEqual(r1, {"lv": 2.5, "unknown": 1, "repos": 1})      # 깊이 2, 테이블 모름, 30일→3
+        self.assertEqual(r2, {"lv": 1.0, "unknown": 1, "repos": 1})      # 깊이 1, 테이블 모름, 1일→1
+        self.assertEqual(both, {"lv": 2.5, "unknown": 1, "repos": 2})
+        self.write(FIX_FAILED2, pid="P02")
+        d, a, lang = self.calls(("sub", "D", "P02", ["r1"]), ("sub", "A", "P02", ["r1"]), ("sub", "L", "P02", ["r1"]))
+        self.assertEqual(d, {"lv": 1.5, "unknown": 1, "repos": 1})       # 깊이 모름(by_repo 0이어도), 테이블 3→2, 1일→1
+        self.assertEqual(a, {"lv": 0.5, "unknown": 1, "repos": 1})       # 연동 1→1, 기법 모름, 기능 0
+        self.assertEqual(lang, {"lv": 1.5, "unknown": 1, "repos": 1})    # 커밋 10→2, 줄 모름(by_repo 500이어도), 3일→1
 
     def test_backend_of_uses_subset_depth_and_deploy(self):
         self.write(FIX_B_P01)
