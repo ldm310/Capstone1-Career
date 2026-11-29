@@ -201,17 +201,17 @@ function nameValue(
 }
 
 // 이름의 칸: L은 languages, L 밖의 언어는 byLanguage, 그 밖은 byTech. 칸이 있으면 그 lv(null이면 모름)다.
-// 칸이 없으면 L의 언어는 0(안 쓴 언어). 그 밖은 내가 쓴 이름이면 모름(W1), 작업자가 잴 수 있으면 0,
-// 잴 수 없으면 모름이다(거짓 0 금지).
+// 칸이 없으면 L의 언어는 L LV가 숫자일 때만 0(안 쓴 언어)이고, L LV가 null이면(작업자가 L을 재지 못해 languages가
+// 빔) 모름이다. 그 밖은 내가 쓴 이름이면 모름(W1), 작업자가 잴 수 있으면 0, 잴 수 없으면 모름이다(거짓 0 금지).
 function nameEntryValue(
   profile: LvProfileV2,
   code: LvCategoryCode,
   name: LvLineName,
 ): LvLineValue {
   if (code === "L") {
-    const { languages } = profile.categories.L;
+    const { languages, lv } = profile.categories.L;
     if (Object.hasOwn(languages, name.name)) return languages[name.name];
-    if (name.kind === "language") return 0;
+    if (name.kind === "language") return lv === null ? "unknown" : 0;
   } else {
     const category = profile.categories[code];
     const found = entry(

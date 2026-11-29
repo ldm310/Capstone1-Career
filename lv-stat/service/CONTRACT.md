@@ -141,7 +141,7 @@
   1. 줄의 `aiTool`이 참이고 c가 A: `aiTool.prStage`가 1 이상이면 그 단계, 아니면 `aiTool.trace`가 참이면 0.5, `null`(작업자가 흔적을 확인하지 못함)이면 모름, 거짓이면 0(2026-11-29 고침, 약속 C4 1번: `trace` `null`은 0이 아니라 모름).
   2. `names`에 category가 c인 이름이 있으면 그 이름들로만 낸다. 이름마다 그 이름의 칸이 후보다: c가 L이면 `languages[이름]`, L 밖에서 kind가 `language`인 이름은 `byLanguage[이름]`, 그 밖은 `byTech[이름]`. relation이 `example`이면 같은 종류 `byKind[kind]`도 후보다(W4). 값은 모름이 아닌 후보의 최댓값이고, 모두 모름이면 모름이다.
      - 칸이 있으면 그 `lv`이고, null이면 모름이다.
-     - 칸이 없으면: L의 언어는 0(안 쓴 언어). 그 밖은 그 이름이 `usedTechs`에 있으면 모름(W1), `detectable[c]`에 있으면 0, 둘 다 아니면 모름(작업자가 잴 수 없는 이름. 거짓 0을 내지 않는다).
+     - 칸이 없으면: L의 언어는 `categories.L.lv`가 숫자일 때만 0(안 쓴 언어)이고, null이면 모름이다(작업자가 L을 재지 못해 `languages`가 빈 맵. 2026-11-29 고침, 약속 C4 2번). 그 밖은 그 이름이 `usedTechs`에 있으면 모름(W1), `detectable[c]`에 있으면 0, 둘 다 아니면 모름(작업자가 잴 수 없는 이름. 거짓 0을 내지 않는다).
   3. `branches`에 category가 c인 갈래가 있으면 그 갈래들의 `byBranch[갈래]`로만 낸다. 칸이 있으면 그 `lv`이고 null이면 모름(W6), 칸이 없으면 모름(W2). 둘 다 `phase2`와 관계없다. 여럿이면 2번처럼 최댓값이다.
   4. `kinds`에 category가 c인 종류가 있으면 3번과 같게 `byKind[종류]`로만 낸다.
   5. 그 밖: `categories[c].lv`와 c의 `byTech`·`byKind`·`byBranch`·`byLanguage` 값(L은 `languages` 값도) 중 가장 높은 것. `lv`가 null인 칸은 빼고, `categories[c].lv`가 null이면 모름(W3).
@@ -151,7 +151,7 @@
 
 웹 보충(약속 C4에서 '없음'의 뜻):
 
-- W1: 이름 칸이 없는데 그 이름이 `usedTechs`에 있으면 모름이다. L의 언어는 C4대로 0이다.
+- W1: 이름 칸이 없는데 그 이름이 `usedTechs`에 있으면 모름이다. L의 언어는 C4대로 0이다. 다만 `categories.L.lv`가 null이면 L의 언어도 모름이다(0은 L LV가 확인된 숫자일 때만, 2026-11-29 고침).
 - W2: 없는 `byKind`·`byBranch` 칸은 `phase2`와 관계없이 모름이다. 0은 칸이 있고 `lv`가 0일 때만 나온다. 작업자는 `done`·`cut` 프로필에 정의의 종류·갈래 칸을 모두 쓰고(쓰지 않은 것은 `lv` 0 칸 `{lv: 0, unknown: 0, repos: 0}`), 1단계·`skipped` 프로필에는 `lv` null 칸으로 쓴다(L의 `byKind.language`는 뺌, 프로필 절). 그래서 칸이 없는 것은 그 프로필을 잰 정의 판에 그 종류·갈래가 없을 때(옛 정의 판)뿐이다(2026-11-29 고침: 전에는 `done`이면 없는 칸이 0이었다).
 - W3: 5번에서 `categories[c].lv`가 null이면 그 줄의 c는 모름이다.
 - W4: `example` 이름의 종류 `byKind[kind]`는 `lv`가 숫자일 때만 후보다. 칸이 없거나 `lv`가 null이면 후보가 아니다(0이 되지 않는다). 그래서 잴 수 없는 이름의 '예시' 줄은 그 종류 값이 있을 때만 값이 나고, 아니면 모름이다.

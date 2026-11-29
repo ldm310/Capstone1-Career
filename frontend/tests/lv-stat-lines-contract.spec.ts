@@ -420,6 +420,30 @@ test.describe("line score", () => {
     expect(lineValues(R.python, P)).toEqual({ L: 3.5 });
     expect(lineValues(R.go, P)).toEqual({ L: 0 });
   });
+  test("rule 2 under L: a language without a languages cell is 0 only when the L LV is a number; a null L LV makes it unknown", () => {
+    // 작업자가 L을 재지 못하면(final-prog 없음·깨짐) L.lv가 null이고 languages는 빈 맵이다(B10). 그때 안 쓴 언어는 0이 아니라 모름이다.
+    const noL = v2Profile(undefined, (x) => {
+      x.categories.L.lv = null;
+      x.categories.L.languages = {};
+      x.categories.L.best = null;
+    });
+    expect(lineValues(R.go, noL)).toEqual({ L: "unknown" });
+    expect(lineValues(R.python, noL)).toEqual({ L: "unknown" });
+    expect(lineValues(R.javaSpring, noL)).toEqual({ L: "unknown", B: 2.4 }); // B는 제 이름(Spring 2.4)으로
+    expect(lineRow(R.go, noL)).toBeNull();
+    expect(postingAxes([R.go, R.python, R.plainLWithQ], noL)).toEqual({
+      axes: {},
+      unknownAxes: { L: 3 },
+    });
+    // L.lv가 확인된 숫자(0 포함)이면 칸이 없는 언어는 안 쓴 언어라 0이다.
+    const zeroL = v2Profile(undefined, (x) => {
+      x.categories.L.lv = 0;
+      x.categories.L.languages = {};
+      x.categories.L.best = null;
+    });
+    expect(lineValues(R.go, zeroL)).toEqual({ L: 0 });
+    expect(lineValues(R.go, P)).toEqual({ L: 0 });
+  });
   test("rule 4 example: the same kind also counts", () =>
     expect(lineValues(R.mysqlExample, P)).toEqual({ D: 3.0 }));
   test("rule 4 example: the kind is a candidate only when its byKind lv is a number (W4)", () => {
