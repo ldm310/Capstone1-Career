@@ -21,7 +21,8 @@ BLOCK_PATH = re.compile(
     r"\.env|(?:^|[._ -])(?:secrets?|credentials?|passwords?|passwd|tokens?|keys?|certificates?|"
     r"keystore|service[-_]?accounts?|private[-_]?keys?|api[-_]?keys?|id_(?:rsa|dsa|ed25519|ecdsa))"
     r"(?:[._ -]|$)|(?:secret|token|privatekey|apikey|credential)"
-    r"|(?:gh[pousr]_|github_pat_|sk-(?:ant-|proj-)?|AKIA[0-9A-Z])|google[-_]services\.json", re.I)
+    r"|(?:gh[pousr]_|github_pat_|AKIA[0-9A-Z])|(?<![a-z0-9])sk-(?:ant-|proj-)?[a-z0-9_-]{12,}"
+    r"|google[-_]services\.json", re.I)
 BLOCK_CONTENT = re.compile(
     rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|sk-(?:ant-|proj-)?)[A-Za-z0-9_-]{12,}"
     rb"|AKIA[0-9A-Z]{16}|(?:postgres(?:ql)?|mongodb(?:\+srv)?|redis|mysql)://"
@@ -626,5 +627,5 @@ def bind_subset(subset_items, full_items, active_decisions):
             except (ReviewError, ValueError, TypeError, KeyError):
                 continue
         if len(choices) == 1:
-            accepted[target] = choices[0]
+            accepted[target] = dict(choices[0], fullItemId=original["itemId"])
     return accepted
