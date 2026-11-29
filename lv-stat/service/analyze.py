@@ -26,7 +26,6 @@ analyze(job, work_root, deadline, progress)가 CONTRACT.md의 profile 2판(1단�
   남긴다(2단계가 그 폴더의 마무리 파일·색인을 읽는다).
 """
 import ast
-import datetime
 import json
 import logging
 import math
@@ -45,6 +44,7 @@ import ghapi as G  # noqa: E402
 import techtags  # noqa: E402  BRANCH_KEYS만 쓴다(맨 위가 순수: s2lib를 부르지 않는다)
 import defs  # noqa: E402  서비스 폴더의 defs.py(defs/ 폴더에는 __init__.py가 없어 이 모듈을 집는다)
 import lines  # noqa: E402  write_json(같은 폴더 임시 파일 → fsync → os.replace)만 쓴다
+from lines import now_iso  # noqa: E402  지금 시각 글은 lines의 것 하나다(worker도 이 이름을 쓴다)
 
 METHOD = 'lv-stat-s2-20261128'     # 2판(고침 5로 F 값이 바뀜)
 SCHEMA = 'lv-stat-profile/2'
@@ -114,11 +114,6 @@ class DiskLow(Exception):
 
 class CloneTimedOut(Exception):
     """받는 중에 받기 몫(clone의 timeout)을 넘겨 받기를 멈춤(clone이 올리고 _clone_all이 받기를 그만둔다. 받기 실패로 세지 않는다)."""
-
-
-def now_iso():
-    """지금(UTC)을 ISO 8601로. 예: '2026-11-28T01:02:03Z'"""
-    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
 
 
 def _s2lib():

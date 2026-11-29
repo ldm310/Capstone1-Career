@@ -1369,5 +1369,14 @@ class AnalyzeTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.home(job)))
 
 
+class NowIsoTest(unittest.TestCase):
+    def test_one_copy_from_lines(self):   # 최종 검토 고침 7: 지금 시각 글은 lines.now_iso 하나다. analyze·worker는 그 이름을 불러 쓴다
+        import lines
+        import worker
+        self.assertIs(analyze.now_iso, lines.now_iso)
+        self.assertIs(worker.now_iso, lines.now_iso)
+        self.assertRegex(analyze.now_iso(), r"\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -53,9 +53,9 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import analyze as A  # noqa: E402
 import defs  # noqa: E402
-from analyze import UserError, now_iso  # noqa: E402,F401  (UserError는 시험·호출하는 쪽도 쓴다)
+from analyze import UserError  # noqa: E402,F401  (UserError는 시험·호출하는 쪽도 쓴다)
 # 쓰기·읽기는 lines의 것 하나를 쓴다(한 데이터 폴더에 원자 쓰기 하나). worker.write_json·worker.read_json 이름은 그대로 둔다
-from lines import _read_json as read_json, write_json  # noqa: E402
+from lines import _read_json as read_json, now_iso, write_json  # noqa: E402
 
 RateLimited = A.G.RateLimited
 
