@@ -25,8 +25,10 @@ python3 -I -u worker.py --data-dir <CAREER_DATA_DIR>/lv-stat --map-postings [--r
      때 아직 돌면 SIGTERM을 보낸다(systemd에서는 유닛의 cgroup도 함께 끝낸다). 자식의 환경에는 GitHub 토큰(GITHUB_SECRETS)이
      없다(매핑은 GitHub를 부르지 않는다). --once·--self-check·LV_MAP_POSTINGS=off(대소문자 무시)이면 띄우지 않는다.
   ② 서버에서 손으로 `--map-postings [--retry-failed]`: 이 프로세스에서 매핑 한 번을 돌리고 끝낸다. .worker.lock은 잡지 않고
-     recover도 하지 않는다(매핑 잠금은 mapping의 .mapping.lock). 0 = 끝까지 돎, 1 = 다른 매핑이 돌고 있음(Busy)·오류(로그에는
-     예외 종류만. 예외 글에 경로·줄 글이 들 수 있다). --retry-failed는 시도 3번을 다 쓴 failed 줄도 다시 보낸다.
+     recover도 하지 않는다(매핑 잠금은 mapping의 .mapping.lock). 0 = 매핑 실행이 끝나 보고서를 냄(다 했는지는 로그의 '끝까지
+     yes|no'와 report.json의 run.complete), 1 = 다른 매핑이 돌고 있음(Busy)·오류(로그에는 예외 종류 이름만. 예외 글에 경로·
+     줄 글이 들 수 있다). --retry-failed는 시도 3번을 다 쓴 failed 줄도 다시 보낸다. 이 모드의 SIGTERM은 첫 번째만 받는다
+     (_stop_once: systemctl stop의 cgroup SIGTERM과 작업자의 terminate()가 겹쳐도 정리가 끊기지 않게).
 """
 import argparse
 import datetime
@@ -351,15 +353,16 @@ def _mapper_stop(proc):
 
 
 def _map(args):
-    """--map-postings: 이 프로세스에서 매핑 한 번(머리 설명 ②). -> 끝까지 돌면 0, Busy·오류면 1."""
+    """--map-postings: 이 프로세스에서 매핑 한 번(머리 설명 ②). -> 매핑 실행이 끝나 보고서를 내면 0(다 했는지는 로그의 '끝까지
+    yes|no'와 report.json의 run.complete), Busy·오류면 1."""
     import mapping   # 분석만 하는 작업자와 자체 점검은 매핑 모듈(classify·llm·backend_api)을 불러오지 않는다
     try:
         rep = mapping.run(os.path.abspath(args.data_dir), retry_failed=args.retry_failed)
     except mapping.Busy:
         log.warning('다른 줄 매핑이 돌고 있어 멈춤')
         return 1
-    except Exception as e:   # 예외 글에 경로·줄 글이 들 수 있어 종류만 남긴다(SystemExit는 그대로 나간다)
-        log.error('줄 매핑 실패: %s', _reason(e))
+    except Exception as e:   # 예외 글·strerror에 경로·줄 글이 들 수 있어 종류 이름만 남긴다(SystemExit는 그대로 나간다)
+        log.error('줄 매핑 실패: %s', type(e).__name__)
         return 1
     run = rep.get('run') if isinstance(rep.get('run'), dict) else {}
     log.info('줄 매핑 보고서: 공고 %s/목록 %s, 줄 %s, 공고 실패 %s, 남은 공고 %s, 끝까지 %s%s', rep.get('postings'),
@@ -408,6 +411,14 @@ def _stop(signum, frame):
     raise SystemExit(143)
 
 
+def _stop_once(signum, frame):
+    """--map-postings의 SIGTERM 처리: 첫 SIGTERM만 SystemExit(143)으로 끝내고, 뒤의 SIGTERM은 무시한다. systemctl stop은 cgroup의
+    모든 프로세스(매핑 자식 포함)에 SIGTERM을 보내고 작업자의 _mapper_stop도 terminate()로 또 보내므로, 두 번째가 mapping.run의
+    정리(색인·보고서 쓰기)를 끊지 않게 한다."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise SystemExit(143)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='lv-stat 스테이징 분석 작업자(CONTRACT.md)')
     ap.add_argument('--data-dir', required=True, help='<CAREER_DATA_DIR>/lv-stat')
@@ -426,7 +437,7 @@ def main(argv=None):
         ap.error('--map-postings는 --once·--self-check와 같이 쓰지 않습니다')
     _setup_logging()
     # 같은 프로세스에서 main을 부른 쪽(시험)에는 끝날 때 원래 SIGTERM 처리를 돌려준다
-    previous = signal.signal(signal.SIGTERM, _stop)
+    previous = signal.signal(signal.SIGTERM, _stop_once if args.map_postings else _stop)
     try:
         return _run(args)
     finally:

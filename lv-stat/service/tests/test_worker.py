@@ -13,6 +13,7 @@
 import argparse
 import contextlib
 import fcntl
+import inspect
 import io
 import json
 import logging
@@ -739,6 +740,10 @@ class MappingTest(Base):
                 worker.start_mapping(self.root, spawn=Rec())
             self.assertIn("LLM 켜짐 no, LLM 키 no", "\n".join(logs.output))   # 'on'일 때만 켜짐, 공백뿐인 키는 없음
 
+    def test_start_mapping_default_spawn_is_popen(self):   # Review Focus 3
+        """기본 spawn이 기다리지 않는 subprocess.Popen이어야 시작 매핑이 대기열을 막지 않는다(subprocess.run 등으로 바뀌면 실패)."""
+        self.assertIs(inspect.signature(worker.start_mapping).parameters["spawn"].default, subprocess.Popen)
+
     def test_start_mapping_spawn_error_logged(self):
         def boom(argv, **kwargs):
             raise FileNotFoundError(2, "No such file or directory", argv[0])
@@ -778,13 +783,37 @@ class MappingTest(Base):
         self.assertTrue(any(line.startswith("WARNING:") and "매핑" in line for line in logs), logs)
 
     def test_map_postings_error_logs_type_only(self):
-        """매핑의 다른 예외는 종류만 남기고 1이다(예외 글에 경로·줄 글이 들 수 있다)."""
-        with mock.patch("mapping.run", side_effect=ValueError(LINE)):
-            rc, logs = self.map_main("--map-postings")
-        self.assertEqual(rc, 1)
-        errors = [line for line in logs if line.startswith("ERROR:")]
-        self.assertTrue(errors and "ValueError" in errors[0], logs)
-        self.assertNotIn(LINE, "\n".join(logs))
+        """매핑의 다른 예외는 종류 이름만 남기고 1이다(예외 글·strerror에 경로·줄 글이 들 수 있다)."""
+        for error, name in ((ValueError(LINE), "ValueError"), (OSError(5, LINE, "/" + LINE), "OSError")):
+            with self.subTest(error=name), mock.patch("mapping.run", side_effect=error):
+                rc, logs = self.map_main("--map-postings")
+                self.assertEqual(rc, 1)
+                self.assertEqual([line for line in logs if line.startswith("ERROR:")],
+                                 ["ERROR:worker:줄 매핑 실패: " + name])
+                self.assertNotIn(LINE, "\n".join(logs))
+
+    def test_map_postings_second_sigterm_does_not_abort_cleanup(self):
+        """systemctl stop은 cgroup의 모든 프로세스에 SIGTERM을 보내고, 작업자의 _mapper_stop도 terminate()로 또 보낸다.
+        --map-postings 프로세스는 첫 SIGTERM에서만 끝나기 시작하고, 뒤의 SIGTERM이 정리(색인·보고서 쓰기)를 끊지 않는다."""
+        marks = []
+
+        def run(data_dir, retry_failed=False):
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)   # 첫 SIGTERM(systemd의 cgroup)
+                time.sleep(5)
+                marks.append("첫 SIGTERM이 끝내지 않음")
+            finally:
+                os.kill(os.getpid(), signal.SIGTERM)   # 두 번째(작업자의 terminate()). 정리 도중
+                marks.append("정리 끝")
+
+        before = signal.getsignal(signal.SIGTERM)
+        with mock.patch("mapping.run", side_effect=run), mock.patch.object(worker, "_setup_logging"), \
+                mock.patch.object(worker, "start_mapping", side_effect=AssertionError("띄우면 안 됨")):
+            with self.assertRaises(SystemExit) as cm:
+                worker.main(["--data-dir", self.root, "--map-postings"])
+        self.assertEqual(cm.exception.code, 143)
+        self.assertEqual(marks, ["정리 끝"])
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)       # 같은 프로세스의 부른 쪽에는 원래 처리를 돌려줌
 
     def test_map_postings_rejects_bad_combos(self):
         for argv in (["--retry-failed"], ["--once", "--retry-failed"], ["--map-postings", "--once"],
