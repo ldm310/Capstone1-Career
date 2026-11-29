@@ -2,6 +2,15 @@
   display: grid;
   gap: 24px;
 }
+.admin-review-shortcut {
+  display: flex;
+  margin: 0 0 24px;
+}
+.admin-extraction > .extraction-review > h2 {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.4;
+}
 .review-posting h2 a.review-detail-trigger {
   padding: 0;
   border: 0;

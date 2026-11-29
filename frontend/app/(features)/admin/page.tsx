@@ -40,15 +40,15 @@ export default async function Admin({
   ) : tab === "lv-mapping" ? (
     <LvMappingBoard />
   ) : (
-    <>
+    <div className="admin-extraction">
       {showReview && (
-        <p className="mb-4">
+        <p className="admin-review-shortcut">
           <a className="review-compare-button" href="?tab=lv-review">
             회원별 미확인 근거
           </a>
         </p>
       )}
       <ExtractionReviewBoard />
-    </>
+    </div>
   );
 }
