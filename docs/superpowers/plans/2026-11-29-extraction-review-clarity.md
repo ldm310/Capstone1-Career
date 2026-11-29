@@ -26,8 +26,8 @@
 
 ### Task 1: 추출 검토 제목과 바로가기 간격
 
-**Files:** Modify `frontend/app/(features)/admin/page.tsx`, `frontend/app/admin-review.css`; Create `frontend/tests/extraction-review-layout.spec.ts`.
-**Interfaces:** 기존 ExtractionReviewBoard의 `.extraction-review > h2`와 관리자 ‘회원별 미확인 근거’ 바로가기만 대상으로 명시적 CSS 사용. Task 2는 이 두 파일을 수정하지 않는다.
+**Files:** Modify `frontend/app/(features)/admin/page.tsx`, `frontend/app/admin-review.css`; Create `frontend/tests/extraction-review-layout.spec.ts`, `frontend/tests/helpers/extraction-review-harness.ts`.
+**Interfaces:** 공용 합성 브라우저 harness는 Task 1이 소유하고 Task 2가 재사용한다. Task 2는 안정된 helper를 복사해 시험만 하며 커밋하지 않는다. 루트는 Task 1부터 통합한다. 기존 ExtractionReviewBoard의 `.extraction-review > h2`와 관리자 ‘회원별 미확인 근거’ 바로가기만 대상으로 명시적 CSS 사용. Task 2는 이 두 파일을 수정하지 않는다.
 
 - [ ] 합성 인증/HTTP 경계로 실제 관리자 페이지·보드를 그리는 오프라인 Chrome 시험을 준비한다. 기존 lv-review-admin.spec.ts의 실제 컴포넌트 번들 방식 참고. root frontend node_modules만 symlink, no install.
 - [ ] 1440/390/320에서 바로가기와 제목의 경계가 최소 16px 떨어지고 제목이 20px 이상/적절한 행간이며 첫 요약 카드와 겹치지 않는 요구를 검사한다. 오래된 화면에서 실패를 확인한다.
