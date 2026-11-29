@@ -33,6 +33,9 @@ CASES = [("deploy.wf.uses.cloud-deploy-action@spike1", "      - uses: aws-action
          ("deploy.wf.cmd.iac-apply@spike1", "        run: terraform apply -auto-approve", ["Terraform"]),
          ("deploy.wf.cmd.ssh-scp-rsync@spike1", "        run: rsync -avz dist/ u@h:/srv", [])]
 PROBE = "import json, sys; sys.path.insert(0, sys.argv[1]); import cat_prog_deploy as C; print(json.dumps([C.deploy_providers(r, t) for r, t in json.loads(sys.argv[2])]))"
+# argv[2] = [[규칙, 줄 번호, 파일 글], ...] → 배포 항목(cls deploy)마다 cat_prog_deploy.item_providers
+PROBE_LINES = ("import json, sys; sys.path.insert(0, sys.argv[1]); import cat_prog_deploy as C; "
+               "print(json.dumps([C.item_providers({'cls': 'deploy', 'rule': r, 'line': n}, t) for r, n, t in json.loads(sys.argv[2])]))")
 # 근거 줄의 주석에 적힌 다른 대상 이름은 내지 않는다: ssh 액션 줄 끝 주석, run 블록 안 rsync 줄의 셸 주석, S3 정적 배포 줄 끝 주석.
 # 따옴표 안의 #는 주석이 아니라서, 분류기가 본 그 뒤의 배포 명령(netlify deploy)의 이름은 그대로 낸다.
 COMMENT_CASES = [("deploy.wf.uses.ssh-deploy-action@spike1", "      - uses: appleboy/ssh-action@v1  # moved off heroku", []),
@@ -243,13 +246,25 @@ class DeployProvidersTest(unittest.TestCase):
                          [(".github/workflows/ship.yml", 7, "disabled", ["Azure"]), (".github/workflows/ship.yml", 9, "registry", []),
                           (".gitlab-ci.yml", 4, "other-ci", ["Kubernetes", "Terraform"]), ("README.md", 3, "readme", [])])
 
-    def test_item_line_not_in_text_has_no_names(self):
-        # YAML 읽개는 CR도 줄바꿈으로 보고 줄 번호를 매긴다. 이름을 찾는 글은 LF로 나눈 줄이라 CR로만 나눈 파일에는 그 근거 줄(7번)이 없다.
-        # 그 배포 항목의 이름은 []이고, 추출은 멈추지 않는다.
-        home = build_person(self.tmp, [("ops", [(OWN, "ops cr", {".github/workflows/deploy.yml": CR_WF}, "2026-01-06")])])
+    def test_cr_line_breaks_in_workflow_match_the_yaml_reader(self):
+        # YAML 읽개는 CR(홀로 쓴 CR 포함)도 줄바꿈으로 보고 줄 번호를 매긴다. 이름을 찾는 글도 워크플로 근거는 같은 방식(CRLF·CR → LF)으로
+        # 나눈다: CR로만 나눈 파일에서도 근거 줄(7번, ECS 배포 액션)을 찾아 이름을 받는다(최종 검토 고침. 앞판은 그 줄이 없어 []).
+        # CRLF와 CR이 섞인 파일도 같다. 근거 분류·센 값은 이 고침과 관계없다(이름만 단다).
+        mixed = CR_WF.replace("\rjobs:\r", "\r\njobs:\r\n", 1)
+        home = build_person(self.tmp, [("ops", [(OWN, "ops cr", {".github/workflows/deploy.yml": CR_WF}, "2026-01-06")]),
+                                       ("mix", [(OWN, "mix cr", {".github/workflows/deploy.yml": mixed}, "2026-01-06")])])
         run_s2(home, "cat_prog_deploy.py")
-        items = out_json(home, "vars-deploy.json")["stats"]["repos"]["01-ops"]["items"]
-        self.assertEqual([(i["cls"], i["line"], i["providers"]) for i in items], [("deploy", 7, [])])
+        dep = out_json(home, "vars-deploy.json")
+        for key in ("01-ops", "02-mix"):
+            items = dep["stats"]["repos"][key]["items"]
+            self.assertEqual([(i["cls"], i["line"], i["providers"]) for i in items], [("deploy", 7, ["AWS", "ECS"])], key)
+
+    def test_item_line_not_in_text_has_no_names(self):
+        # 근거 줄 번호가 글의 줄 수 밖이면 그 항목의 이름은 []이고 추출은 멈추지 않는다(지킴 줄). 줄 번호를 매기는 쪽과 이름을 찾는 쪽이
+        # 같은 방식으로 줄을 나누므로(위 시험) 보통은 생기지 않는다. 탐침으로 scan_deploy_repo의 이름 달기만 본다.
+        self.assertEqual(probe(self.home, PROBE_LINES, json.dumps([["deploy.wf.uses.cloud-deploy-action@spike1", 9, "a\nb\n"],
+                                                                   ["deploy.wf.uses.cloud-deploy-action@spike1", 0, "a\n"]])),
+                         [[], []])
 
 
 if __name__ == "__main__":

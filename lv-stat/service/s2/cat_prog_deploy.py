@@ -786,6 +786,21 @@ def deploy_providers(rule, line):
     return sorted({n for rx, names in PROVIDERS if re.search(rx, t, re.I) for n in names})
 
 
+PROVIDER_CLS = ('deploy', 'disabled', 'other-ci', 'pages')     # 대상 이름을 다는 근거(내보내는 근거)
+
+
+def item_providers(it, t):
+    """배포 항목 하나(cls·rule·line)와 그 파일 글 t -> providers. cls가 PROVIDER_CLS가 아니거나 글이 없거나 줄 번호가 글 밖이면 [].
+    워크플로 근거(규칙 'deploy.wf.…')의 줄 번호는 YAML 읽개가 CRLF·CR을 줄바꿈으로 보고 매긴 것이라, 글도 같은 방식(CRLF·CR → LF)으로
+    나눠 그 줄을 찾는다(홀로 쓴 CR이 있어도 줄이 밀리지 않게). 그 밖의 근거는 줄 번호를 LF로 나눈 줄로 매겼으므로 LF로만 나눈다."""
+    if t is None or it['cls'] not in PROVIDER_CLS:
+        return []
+    if it['rule'].startswith('deploy.wf.'):
+        t = t.replace('\r\n', '\n').replace('\r', '\n')
+    ls = t.split('\n')
+    return deploy_providers(it['rule'], ls[it['line'] - 1]) if 0 < it['line'] <= len(ls) else []
+
+
 OTHER_CI = re.compile(r'(^|/)(Jenkinsfile|\.gitlab-ci\.yml|\.travis\.yml|bitbucket-pipelines\.yml|azure-pipelines\.ya?ml|cloudbuild\.ya?ml|buildspec\.ya?ml)$|^\.circleci/config\.ya?ml$')
 DEPLOY_SCRIPT_NAME = re.compile(r'(^|/)deploy[^/]*\.(sh|bash|ps1)$', re.I)
 SCRIPT_EXT = re.compile(r'\.(sh|bash|ps1)$|(^|/)Makefile$', re.I)
@@ -934,9 +949,7 @@ def scan_deploy_repo(repo, cx):
             add('readme', 'readme', 'trace.readme-deploy-mention', p, ln[0], note=f'줄 {len(ln)}개')
     dirs = sorted({m.group(0) for p in files for m in [DEPLOY_DIR.search(p)] if m})
     for it in items:   # 2판 고침 1: 내보내는 근거(배포·꺼진 배포·다른 CI·Pages)만 근거 줄 글로 대상 이름을 단다. 그 밖과 줄 글이 없으면 []
-        t = texts.get(it['path']) if it['cls'] in ('deploy', 'disabled', 'other-ci', 'pages') else None
-        ls = [] if t is None else t.split('\n')
-        it['providers'] = deploy_providers(it['rule'], ls[it['line'] - 1]) if 0 < it['line'] <= len(ls) else []
+        it['providers'] = item_providers(it, texts.get(it['path']))
     return dict(items=items, wf=wfs, errors=errors, wf_paths=wf_paths, deploy_dirs=dirs[:10], files=files)
 
 
