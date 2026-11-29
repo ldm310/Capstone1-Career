@@ -130,7 +130,7 @@ class Phase2Test(unittest.TestCase):
         self.assertEqual(code_tree(), self.tree, "s2 코드 폴더에 파일이 생기면 안 된다")
 
     # ---------------- 준비
-    def prepare(self, people, line_fields, sub="case", drop=()):
+    def prepare(self, people, line_fields, sub="case", drop=(), invalid_prog=False):
         """머리 설명의 준비. line_fields가 None이면 줄 기록 폴더를 만들지 않는다. drop의 마무리 키(backend_a 등)는 그 추출기가 돌지
         않은 것처럼(1단계 시간 상한 등) 1단계 계산 전에 규칙 결과(vars-*)와 마무리 파일(final-*)을 지운다. -> Case"""
         root = os.path.join(self.tmp, sub)
@@ -140,6 +140,11 @@ class Phase2Test(unittest.TestCase):
         for key in drop:
             for name in ("vars-%s.json" % key, "final-%s.json" % key):
                 os.remove(os.path.join(home, "out", "P01", name))
+        if invalid_prog:
+            path = os.path.join(home, "out", "P01", "vars-prog.json")
+            record = read_json(path)
+            del record["category"]  # 변수는 보존하고 실제 s2_final의 마무리 오류를 일으킨다.
+            worker.write_json(path, record)
         job = TA.new_job()
         cats, variables, ai_tool = analyze._finish(home, time.time() + 600, [])
         n = len(people)
@@ -357,6 +362,36 @@ class Phase2Test(unittest.TestCase):
         self.assertNotIn("SQL", p["categories"]["D"]["byLanguage"])
         self.assertIn("SQL", p["detectable"]["D"])
         self.assertNotIn("SQL", p["usedTechs"])
+
+    def test_language_scores_need_valid_programming_source(self):
+        sql_defs = write_sql_defs(self.tmp)
+        people = [("api", express_api()), ("sql", SQL_LIB)]
+        for source in ("missing", "failed", "lost_after_tags"):
+            with self.subTest(source=source):
+                c = self.prepare(people, LINES, sub=source, drop=("prog",) if source == "missing" else (),
+                                 invalid_prog=source == "failed")
+                if source == "failed":
+                    record = out_json(c.home, "final-prog.json")
+                    self.assertTrue(record["finalize_error"])
+                    self.assertIn("prog.commits:SQL", record["variables"])
+                if source == "lost_after_tags":
+                    def remove_source():
+                        self.assertIn("SQL", out_json(c.home, "tags.json")["languages"])
+                        os.remove(os.path.join(c.home, "out", "P01", "final-prog.json"))
+
+                    self.after["techtags.py"] = remove_source
+                state, p = self.go(c, defs_path=sql_defs)
+                self.assertEqual(state, "done")
+                if source != "lost_after_tags":
+                    with self.subTest(phase="1단계"):
+                        self.assertIsNone(c.p1["categories"]["L"]["lv"])
+                        self.assertIsNone(p["categories"]["L"]["byKind"]["language"]["lv"])
+                for code in ("D", "B", "O", "E", "F", "A"):
+                    self.assertEqual(p["categories"][code]["byLanguage"], {}, code)
+                    self.assertFalse({"SQL", "JavaScript"} & set(p["detectable"][code]), code)
+                self.assertFalse({"SQL", "JavaScript"} & set(p["usedTechs"]))
+                self.assertIn("Express", p["usedTechs"])
+                self.assertGreater(p["categories"]["D"]["byTech"]["MongoDB"]["lv"], 0)
 
     def test_line_targets_reads_only_line_records(self):   # R13
         data = os.path.join(self.tmp, "data")

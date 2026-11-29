@@ -75,20 +75,30 @@ def _state_path(home):
     return os.path.join(home, A.PHASE2_STATE)
 
 
-def _tags(home):
-    """꼬리표(out/P01/tags.json). 없거나 모양이 다르면 None."""
-    tags = A._load_json(os.path.join(home, 'out', A.PID, 'tags.json'))
-    return tags if isinstance(tags, dict) and tags.get('schema') == techtags.SCHEMA else None
-
-
-def _finals(home):
+def _finals(home, keys=FINAL_KEYS):
     """out/P01/의 마무리 파일 중 객체이고 finalize_error가 없는 것의 키(FINAL_KEYS 안)."""
     out = set()
-    for key in FINAL_KEYS:
+    for key in keys:
         rec = A._load_json(os.path.join(home, 'out', A.PID, 'final-%s.json' % key))
         if isinstance(rec, dict) and not rec.get('finalize_error'):
             out.add(key)
     return out
+
+
+def _tags(home):
+    """저장된 꼬리표를 읽는다. 언어 단위와 언어의 측정 가능 여부는 유효한 prog 근거가 있어야 한다."""
+    tags = A._load_json(os.path.join(home, 'out', A.PID, 'tags.json'))
+    if not isinstance(tags, dict) or tags.get('schema') != techtags.SCHEMA:
+        return None
+    if not _finals(home, ('prog',)):
+        # detectable.L은 이 정의 판의 모든 언어다. 이미 만든 꼬리표에서도 실패한 원천에만 의존하는 이름을 뺀다.
+        detectable = tags.get('detectable') or {}
+        languages = set(detectable.get('L') or []) | set(tags.get('languages') or {})
+        tags['languages'] = {}
+        (tags.get('kinds') or {}).get('L', {}).pop('language', None)
+        tags['usedTechs'] = [n for n in tags.get('usedTechs') or [] if n not in languages]
+        tags['detectable'] = {c: [n for n in names if n not in languages] for c, names in detectable.items()}
+    return tags
 
 
 def _profile_of(profile_path, job_id):
