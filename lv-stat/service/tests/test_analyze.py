@@ -1280,6 +1280,7 @@ class AnalyzeTest(unittest.TestCase):
                 cats = p["categories"]
                 self.assertEqual({c for c, v in cats.items() if v["lv"] is None}, {"L"})
                 self.assertEqual((cats["L"]["languages"], cats["L"]["best"]), ({}, None))
+                self.assertIsNone(cats["L"]["byKind"]["language"]["lv"])   # L lv가 null이면 종류 칸도 모름(거짓 0이 아님)
                 self.assertFalse(os.path.exists(self.home(job)))
         self.assertEqual(analyze.VARS_OF, s2_module_of())   # vars 키 → 추출기 이름은 마무리(s2_final)와 같은 표
 

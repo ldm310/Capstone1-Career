@@ -126,9 +126,9 @@
   - `unknown`: 그 변수를 카테고리의 '모름'으로 셌는지(단계가 없거나 LLM 확인을 기다림).
 - 묶음(`byTech`·`byKind`·`byBranch`·`byLanguage`의 값)은 `{lv, unknown, repos}`다.
   - `lv`: 그 기술·종류·갈래·언어의 근거만으로 다시 센 그 카테고리의 LV(0.0~5.0)다. `null`은 '모름'이지 0이 아니다.
-  - `unknown`: 그 계산의 모름 수다. `repos`: 그 값을 낸 범위의 크기다(B는 단위 수, 그 밖은 레포 수). 1단계 칸은 둘 다 0이다.
+  - `unknown`: 그 계산의 모름 수다. `repos`: 그 값을 낸 범위의 크기다(B는 단위 수, 그 밖은 레포 수). 1단계 칸은 둘 다 0이다(1단계에는 꼬리표가 없어 단위를 모르므로, 아래 L `byKind.language`도 `repos`는 0이다).
 - `byTech`: 기술의 정규 이름 → 묶음. kind `ai_tool`·`language`인 이름은 없다. 1단계와 `skipped`에서는 `{}`이다.
-- `byKind`: 정의 파일의 종류 중 categories에 그 카테고리가 있고 `ai_tool`이 아닌 것마다 칸이 있다(`ai_tool`은 줄 규칙 1번이 `aiTool`로 낸다). 1단계와 `skipped`에서는 `lv` null 칸이다. 다만 L의 `byKind.language`는 1단계에도 값이다: 구성 언어의 L LV 중 최고(`languages`의 최댓값, 언어가 없으면 0.0)이고 2단계도 같은 값을 쓴다.
+- `byKind`: 정의 파일의 종류 중 categories에 그 카테고리가 있고 `ai_tool`이 아닌 것마다 칸이 있다(`ai_tool`은 줄 규칙 1번이 `aiTool`로 낸다). 1단계와 `skipped`에서는 `lv` null 칸이다. 다만 L의 `byKind.language`는 1단계에도 `lv`가 있다: 구성 언어의 L LV 중 최고(`languages`의 최댓값)이고 2단계도 같은 `lv`를 쓴다. 언어가 없으면 L `lv`가 null일 때(프로그래밍 결과가 없거나 깨짐) null(모름)이고, L `lv`가 확인된 수(0.0)일 때만 0.0이다.
 - `byBranch`: 작업자가 근거를 찾는 갈래 12쌍(B `async`·`batch`·`realtime`·`external`, F `external`·`mobile`, E `dataplatform`, A `llm`·`ml`·`finetune_serving`·`mlops`·`vision`) 중 그 카테고리의 것마다 칸이 있다. L·O는 `{}`이다. 1단계와 `skipped`에서는 `lv` null 칸이다.
 - `byLanguage`: L이 아닌 카테고리에만 있다. 언어 → 그 언어로 한 그 카테고리 근거만으로 센 묶음이다. L은 1판의 `languages`를 쓴다. 1단계와 `skipped`에서는 `{}`이다.
 
@@ -152,11 +152,11 @@
 웹 보충(약속 C4에서 '없음'의 뜻):
 
 - W1: 이름 칸이 없는데 그 이름이 `usedTechs`에 있으면 모름이다. L의 언어는 C4대로 0이다.
-- W2: 없는 `byKind`·`byBranch` 칸은 `phase2`와 관계없이 모름이다. 0은 칸이 있고 `lv`가 0일 때만 나온다. 작업자는 `done`·`cut` 프로필에 정의의 종류·갈래 칸을 모두 쓰고(쓰지 않은 것은 `lv` 0 칸 `{lv: 0, unknown: 0, repos: 0}`), 1단계·`skipped` 프로필에는 `lv` null 칸으로 쓴다. 그래서 칸이 없는 것은 그 프로필을 잰 정의 판에 그 종류·갈래가 없을 때(옛 정의 판)뿐이다(2026-11-29 고침: 전에는 `done`이면 없는 칸이 0이었다).
+- W2: 없는 `byKind`·`byBranch` 칸은 `phase2`와 관계없이 모름이다. 0은 칸이 있고 `lv`가 0일 때만 나온다. 작업자는 `done`·`cut` 프로필에 정의의 종류·갈래 칸을 모두 쓰고(쓰지 않은 것은 `lv` 0 칸 `{lv: 0, unknown: 0, repos: 0}`), 1단계·`skipped` 프로필에는 `lv` null 칸으로 쓴다(L의 `byKind.language`는 뺌, 프로필 절). 그래서 칸이 없는 것은 그 프로필을 잰 정의 판에 그 종류·갈래가 없을 때(옛 정의 판)뿐이다(2026-11-29 고침: 전에는 `done`이면 없는 칸이 0이었다).
 - W3: 5번에서 `categories[c].lv`가 null이면 그 줄의 c는 모름이다.
 - W4: `example` 이름의 종류 `byKind[kind]`는 `lv`가 숫자일 때만 후보다. 칸이 없거나 `lv`가 null이면 후보가 아니다(0이 되지 않는다). 그래서 잴 수 없는 이름의 '예시' 줄은 그 종류 값이 있을 때만 값이 나고, 아니면 모름이다.
 - W5: 계산은 0.1 단위 정수로 한다. `t = round(값 × 10)`, `categoryValues[c] = t × 2`, 행 `score` = `round(Σt × 2 ÷ 값이 있는 카테고리 수)`, 축 `score` = `round(Σt × 2 ÷ 아는 줄 수)`. 정확한 .5는 올림한다. 같은 줄 키는 한 번 센다. Q·S·H 등 모르는 코드는 무시한다.
-- W6: `byKind`·`byBranch` 칸이 있는데 `lv`가 null이면(1단계가 null로 씀, 2단계 cut·실패 묶음) 그 후보는 `phase2`와 관계없이 모름이다. 0은 칸이 있고 `lv`가 0일 때만 나온다(3·4번, W2). 후보가 여럿이면 모름이 아닌 후보의 최댓값이고, 모두 모름이면 모름이다.
+- W6: `byKind`·`byBranch` 칸이 있는데 `lv`가 null이면(1단계가 null로 씀(L의 `byKind.language`는 뺌, 프로필 절), 2단계 cut·실패 묶음) 그 후보는 `phase2`와 관계없이 모름이다. 0은 칸이 있고 `lv`가 0일 때만 나온다(3·4번, W2). 후보가 여럿이면 모름이 아닌 후보의 최댓값이고, 모두 모름이면 모름이다.
 
 1판 문장 점수(팀 문장, `lib/lv-stat/score.ts`)는 2판 공고 화면에서 쓰지 않는다. 그 파일은 정의 파일 재료(설계 5.1)라 지우지 않는다.
 

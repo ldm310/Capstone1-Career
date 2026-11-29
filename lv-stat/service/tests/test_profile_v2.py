@@ -81,16 +81,21 @@ class ProfileV2Test(unittest.TestCase):
         json.dumps(p, allow_nan=False)
         self.assertFalse(os.path.exists(self.home(job)))                # phase2가 거짓이면 작업 폴더를 지운다
 
-    def test_l_kind_is_zero_without_languages(self):
-        # 언어가 하나도 없으면 L byKind.language는 0.0이다(2단계와 같은 값). 카테고리 lv가 null이어도 같다.
+    def test_l_kind_without_languages_follows_l_lv(self):
+        # 언어가 하나도 없으면 L byKind.language는 L lv를 따른다(판정 Task 25 고침 1): L lv가 null(final-prog가 없거나 깨짐)이면
+        # null(모름), 확인된 0.0이면 0.0이다. 거짓 0을 내지 않는다(줄 규칙 4번이 그 줄을 0으로 읽지 않게).
         D = analyze._defs(write_mini_defs(self.tmp))
         cats = {c: {"name": TA.NAMES[c], "lv": None, "unknown": 0} for c in analyze.CODES}
         cats["L"].update(languages={}, best=None)
         cats["B"]["note"] = "백엔드 게이트를 판정하지 못함"
         p = analyze.profile_v2(TA.new_job(), "tester", {"found": 1, "analyzed": 1, "failed": 0, "notes": []}, cats,
                                {c: {} for c in analyze.CODES}, {"prStage": 0, "trace": None}, D, "skipped")
-        self.assertEqual(p["categories"]["L"]["byKind"], {"language": {"lv": 0.0, "unknown": 0, "repos": 0}})
+        self.assertEqual(p["categories"]["L"]["byKind"], {"language": {"lv": None, "unknown": 0, "repos": 0}})
         self.assertEqual(p["aiTool"], {"prStage": 0, "trace": None})    # 확인하지 못한 흔적은 null 그대로
+        cats["L"]["lv"] = 0.0                                             # prog 파일은 있는데 언어가 하나도 없음(calc 0.0)
+        p = analyze.profile_v2(TA.new_job(), "tester", {"found": 1, "analyzed": 1, "failed": 0, "notes": []}, cats,
+                               {c: {} for c in analyze.CODES}, {"prStage": 0, "trace": None}, D, "skipped")
+        self.assertEqual(p["categories"]["L"]["byKind"], {"language": {"lv": 0.0, "unknown": 0, "repos": 0}})
         cats["L"].update(languages={"Go": 2.0, "Java": 3.3}, best="Java", lv=3.3)
         p = analyze.profile_v2(TA.new_job(), "tester", {"found": 1, "analyzed": 1, "failed": 0, "notes": []}, cats,
                                {c: {} for c in analyze.CODES}, {"prStage": 0, "trace": None}, D, "running")
@@ -107,8 +112,21 @@ class ProfileV2Test(unittest.TestCase):
         self.assertEqual(set(st), {"schema", "jobId", "namespace", "subjectId", "queuedAt", "usedS", "step", "queue", "next"})
         self.assertEqual((st["namespace"], st["subjectId"]), (job["namespace"], job["subjectId"]))
         self.assertRegex(st["queuedAt"], ISO_Z)
+        self.assertEqual(os.stat(os.path.join(self.home(job), analyze.PHASE2_STATE)).st_mode & 0o777, 0o600)
         self.assertTrue(os.path.isfile(os.path.join(self.home(job), "out", "P01", "final-prog.json")))   # 2단계 재료가 남음
         self.assertEqual([n for n in os.listdir(self.home(job)) if "phase2" in n], ["phase2.json"])   # 임시 파일이 남지 않음
+
+    def test_phase2_state_uses_the_atomic_writer(self):
+        # phase2.json은 lines.write_json(같은 폴더 mkstemp 임시 파일 → fsync → os.replace, 실패하면 임시 파일을 지움)으로 쓴다.
+        home = os.path.join(self.tmp, "home")
+        os.makedirs(home)
+        job = TA.new_job()
+        with mock.patch.object(analyze.lines, "write_json", wraps=analyze.lines.write_json) as w:
+            analyze._write_phase2(home, job)
+        self.assertEqual(w.call_count, 1)
+        self.assertEqual(w.call_args.args[0], os.path.join(home, analyze.PHASE2_STATE))
+        self.assertEqual(TA.read_json(os.path.join(home, analyze.PHASE2_STATE))["jobId"], job["id"])
+        self.assertEqual(os.listdir(home), [analyze.PHASE2_STATE])        # 임시 파일이 남지 않음
 
     def test_phase2_failure_still_removes_folder(self):
         self.user()
@@ -189,6 +207,11 @@ class ProfileV2Test(unittest.TestCase):
             self.assertIn(name, section, name)
         for state in ("running", "done", "cut", "skipped"):
             self.assertIn("`%s`" % state, section, state)
+        # 1단계 byKind 칸이 lv null이라고 적은 웹 보충 W2·W6도 L byKind.language 예외를 적는다(Task 25 고침 1)
+        for rule in ("W2", "W6"):
+            line = re.search(r"^- %s: .*$" % rule, text, re.M)
+            self.assertIsNotNone(line, rule)
+            self.assertIn("`byKind.language`", line.group(0), rule)
 
 
 if __name__ == "__main__":

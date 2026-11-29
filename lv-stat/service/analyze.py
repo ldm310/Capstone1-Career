@@ -3,7 +3,8 @@
 analyze(job, work_root, deadline, progress)가 CONTRACT.md의 profile 2판(1단계)을 돌려준다. 작업자(worker.py)가 부른다.
 - 2판 1단계(2026-11-29, B10): 카테고리 LV에 변수 값(variables)·AI 도구 값(aiTool)과 기술별 자리(byTech·byKind·byBranch·
   byLanguage)를 더한다. 기술별 값은 2단계(phase2.py)가 채운다. 1단계의 byKind·byBranch는 lv null 칸(NULL_ENTRY)이고, L의
-  byKind.language만 구성 언어의 L LV 중 최고(언어가 없으면 0.0)다(2단계를 기다리지 않아도 되는 값, 판정 Task 30 F2).
+  byKind.language만 구성 언어의 L LV 중 최고다(언어가 없으면 L lv가 null이면 null, 확인된 수면 0.0. 2단계를 기다리지 않아도
+  되는 값, 판정 Task 30 F2를 Task 25 고침 1이 바꿈).
 - 정의 파일(defs/techs.json, A1 defs.load)은 처음 쓸 때 경로마다 한 번 읽는다(_defs). 읽지 못하면 분석 오류(DefsError)다.
 - 2단계 규칙 코드(s2/)는 고치지 않고 감싼다. s2 모듈은 불러올 때 작업 폴더(LV_S2_HOME)를 정하므로, 단계마다 새 프로세스
   (python3 -I -B, LV_S2_HOME = 요청 작업 폴더의 절대 경로)로 돌린다. 계산(calc)도 자식 프로세스에서 한다(요청끼리 섞이지 않게).
@@ -43,6 +44,7 @@ sys.path.insert(0, S2DIR)
 import ghapi as G  # noqa: E402
 import techtags  # noqa: E402  BRANCH_KEYS만 쓴다(맨 위가 순수: s2lib를 부르지 않는다)
 import defs  # noqa: E402  서비스 폴더의 defs.py(defs/ 폴더에는 __init__.py가 없어 이 모듈을 집는다)
+import lines  # noqa: E402  write_json(같은 폴더 임시 파일 → fsync → os.replace)만 쓴다
 
 METHOD = 'lv-stat-s2-20261128'     # 2판(고침 5로 F 값이 바뀜)
 SCHEMA = 'lv-stat-profile/2'
@@ -595,8 +597,9 @@ def profile_v2(job, login, repos, categories, variables, ai_tool, D, phase2):
     - dictVersion = D.dict_version, phase2 = 그 상태, aiTool = ai_tool. usedTechs·detectable은 비운다(2단계 꼬리표가 채운다).
     - 카테고리마다 variables = variables[C], byTech = {}, byKind = 정의 종류 중 categories에 C가 있고 ai_tool이 아닌 것(정의 파일
       차례)마다 NULL_ENTRY, byBranch = techtags.BRANCH_KEYS의 C 갈래마다 NULL_ENTRY, C ≠ L이면 byLanguage = {}.
-    - L byKind.language만 값이다: 구성 언어(categories.L.languages)의 L LV 중 최고, 언어가 없으면 0.0(2단계가 쓰는 값과 같다).
-      unknown·repos는 NULL_ENTRY의 0이다(언어 단위는 2단계 꼬리표가 정한다)."""
+    - L byKind.language만 값이다: 구성 언어(categories.L.languages)의 L LV 중 최고(2단계가 쓰는 lv와 같다). 언어가 없으면
+      L lv가 null일 때(final-prog가 없거나 깨짐) null(모름), 확인된 수(0.0)일 때 0.0이다(거짓 0을 내지 않게).
+      unknown·repos는 NULL_ENTRY의 0이다(1단계에는 꼬리표(tags.json)가 없어 언어 단위를 모른다)."""
     cats = {}
     for code in CODES:
         kinds = {k: dict(NULL_ENTRY) for k, row in D.kinds.items() if code in row['categories'] and k != 'ai_tool'}
@@ -605,7 +608,8 @@ def profile_v2(job, login, repos, categories, variables, ai_tool, D, phase2):
         if code == 'L':
             langs = categories['L']['languages']
             if 'language' in kinds:
-                kinds['language']['lv'] = max(langs.values()) if langs else 0.0
+                kinds['language']['lv'] = (max(langs.values()) if langs else
+                                           None if categories['L']['lv'] is None else 0.0)
         else:
             box['byLanguage'] = {}
         cats[code] = box
@@ -615,11 +619,11 @@ def profile_v2(job, login, repos, categories, variables, ai_tool, D, phase2):
 
 
 def _write_phase2(home, job):
-    """2단계 상태 파일(<home>/PHASE2_STATE)을 같은 폴더의 임시 파일에 다 쓴 뒤 바꿔 넣는다(반쯤 쓴 파일을 2단계가 읽지 않게)."""
-    tmp = os.path.join(home, '.' + PHASE2_STATE + '.tmp')
-    _write_json(tmp, dict(schema=PHASE2_SCHEMA, jobId=str(job['id']), namespace=job['namespace'], subjectId=job['subjectId'],
+    """2단계 상태 파일(<home>/PHASE2_STATE)을 lines.write_json으로 쓴다: 같은 폴더의 mkstemp 임시 파일(0600)에 다 쓰고 fsync한 뒤
+    os.replace로 바꾸고, 실패하면 임시 파일을 지운다(반쯤 쓴 파일을 2단계가 읽지 않게)."""
+    lines.write_json(os.path.join(home, PHASE2_STATE),
+                     dict(schema=PHASE2_SCHEMA, jobId=str(job['id']), namespace=job['namespace'], subjectId=job['subjectId'],
                           queuedAt=now_iso(), usedS=0, step='start', queue=[], next=0))
-    os.replace(tmp, os.path.join(home, PHASE2_STATE))
 
 
 # ---------------- 계정 하나
