@@ -99,15 +99,31 @@ def _observation(folder, member, job_id):
     return None
 
 
-def _published(dirs, job, member):
+def _profile(dirs, member):
     folder = queue.directory(dirs.root, "profiles")
     profile = queue.read(folder / (member + ".json")) if folder else None
     if (isinstance(profile, dict) and profile.get("schema") in ("lv-stat-profile/1", "lv-stat-profile/2")
-            and profile.get("jobId") == job["id"] and profile.get("namespace") == job["namespace"]
-            and profile.get("subjectId") == job["subjectId"] and isinstance(profile.get("login"), str)
-            and profile["login"].lower() == job["login"].lower()):
+            and _id(UUID4, profile.get("jobId"))):
         return profile
     return None
+
+
+def _matches_job(profile, job):
+    return (profile is not None and profile["jobId"] == job["id"] and profile.get("namespace") == job["namespace"]
+            and profile.get("subjectId") == job["subjectId"] and isinstance(profile.get("login"), str)
+            and profile["login"].lower() == job["login"].lower())
+
+
+def _published(dirs, job, member):
+    profile = _profile(dirs, member)
+    return profile if _matches_job(profile, job) else None
+
+
+def _same_publication(profile, ob):
+    return (ob is not None and profile is not None and type(profile.get("ruleRevision")) is int
+            and profile["ruleRevision"] == ob["ruleRevision"] and ob["ruleRevision"] >= 0
+            and queue.timestamp(profile.get("analyzedAt")) is not None
+            and profile["analyzedAt"] == ob.get("analyzedAt"))
 
 
 def published_before_crash(dirs, job):
@@ -190,7 +206,7 @@ def _application(ob, decision, source=None):
                  and app.get("effect") in ("applied", "needsEvidence")), None)
 
 
-def _decide(folder, cmd, record, ledger, group, source):
+def _decide(folder, cmd, record, ledger, group, source, ob):
     member = cmd["memberId"]
     action = cmd["action"]
     if action == "reanalyse":
@@ -202,8 +218,6 @@ def _decide(folder, cmd, record, ledger, group, source):
         _check(previous and _authorized_revoke(previous, member, group, folder), "decision_inactive")
         decision = dict(previous, active=False, supersedes=previous["decisionId"])
     else:
-        ob = _observation(folder, member, cmd["jobId"])
-        _check(ob, "stale_observation")
         _check(ob.get("catalogRevision") == cmd["catalogRevision"] == CATALOG()["catalogRevision"], "stale_catalog")
         items = [i for i in ob["items"] if isinstance(i, dict) and i.get("itemId") == cmd["itemId"]]
         _check(len(items) == 1, "stale_observation")
@@ -237,16 +251,24 @@ def _receive(dirs, folder, key, record, ledger, jobs):
         _command_shape(cmd)
         group = [j for j in jobs if queue.owned(j, key, member)]
         source = next((j for j in group if j["id"] == cmd["jobId"]), None)
-        _check(source and source["status"] == "done" and source.get("profileKey") == member
-               and _published(dirs, source, member), "job_changed")
+        _check(source and source["status"] == "done" and source.get("profileKey") == member, "job_changed")
+        profile = _published(dirs, source, member)
+        _check(profile, "job_changed")
         _check(queue.LOGIN.fullmatch(source["login"]), "invalid_command")
         _check(max(group, key=queue.job_order)["login"].lower() == source["login"].lower(), "account_changed")
-        decision = _decide(folder, cmd, record, ledger, group, source)
+        ob = None
+        if cmd["action"] == "link":
+            ob = _observation(folder, member, cmd["jobId"])
+            _check(_same_publication(profile, ob), "stale_observation")
+        decision = _decide(folder, cmd, record, ledger, group, source, ob)
         # 근거 판독 중 회원이 새 계정을 선택하면 해당 공통 규칙 자체도 발행하지 않는다.
         # 잠금 안에서는 최신 요청 재확인과 준비된 판의 저장만 한다.
         with queue.admission(dirs.root):
             current = [j for j in queue.inventory(dirs) if queue.owned(j, key, member)]
-            _check(current and _published(dirs, source, member), "job_changed")
+            profile = _published(dirs, source, member)
+            _check(current and profile, "job_changed")
+            if ob is not None:
+                _check(_same_publication(profile, ob), "stale_observation")
             _check(max(current, key=queue.job_order)["login"].lower() == source["login"].lower(), "account_changed")
             if decision:
                 ledger["decisions"].append(decision)
@@ -264,12 +286,10 @@ def _receive(dirs, folder, key, record, ledger, jobs):
     _write(folder / "ledger.json", ledger)
 
 
-def _result(folder, receipt, job, profile, ledger):
-    ob = _observation(folder, receipt["memberId"], job["id"])
+def _result(receipt, job, profile, ob, ledger):
     observed = dict(observedJobId=job["id"])
     revision = receipt["revision"] or 0
-    if (not ob or ob["ruleRevision"] < revision or profile.get("ruleRevision") != ob["ruleRevision"]
-            or ob.get("analyzedAt") != profile.get("analyzedAt")):
+    if not _same_publication(profile, ob) or ob["ruleRevision"] < revision:
         return dict(observed, state="needsReanalysis", code="stale_observation")
     if profile.get("phase2") == "running":
         return dict(state="queued", code=None)
@@ -305,22 +325,25 @@ def _advance(dirs, folder, key, ledger, receipt, jobs):
             return dict(state="failed", code="job_failed", observedJobId=target["id"])
         if target["status"] != "done":
             return dict(state="queued", code=None)
-        profile = _published(dirs, target, member)
-        if profile is None or target.get("profileKey") != member:
+        if target.get("profileKey") != member:
             return dict(state="conflict", code="job_changed")
-        return _result(folder, receipt, target, profile, ledger)
-    if receipt["state"] == "queued":
+    elif receipt["state"] == "queued":
         return dict(state="failed", code="job_failed")
-    # 원장에 의도만 남긴 사이 같은 회원의 일반 요청이 최신 판을 게시한 경우도 같은 결과를 쓴다.
-    completed = [j for j in group if j["status"] == "done" and j.get("profileKey") == member
-                 and j["id"] != source["id"] and queue.job_order(j) > queue.job_order(source)]
-    if completed:
-        recent = max(completed, key=queue.job_order)
-        profile = _published(dirs, recent, member)
-        if profile and profile.get("ruleRevision") == ledger["revision"]:
-            ob = _observation(folder, member, recent["id"])
-            if ob and ob["ruleRevision"] == ledger["revision"]:
-                return dict(_result(folder, receipt, recent, profile, ledger), targetJobId=recent["id"])
+
+    # 실제 게시 파일이 가리키는 실행만 채택한다. 최신 요청과 현재 게시 계정은 서로 다를 수 있다.
+    profile = _profile(dirs, member)
+    published = by_id.get(profile["jobId"]) if profile else None
+    if (published and published["status"] == "done" and published.get("profileKey") == member
+            and published["login"].lower() == source["login"].lower() and _matches_job(profile, published)):
+        ob = _observation(folder, member, published["id"])
+        if published["id"] == receipt["targetJobId"]:
+            return _result(receipt, published, profile, ob, ledger)
+        minimum = receipt["revision"] if receipt["revision"] is not None else ledger["revision"]
+        if (queue.job_order(published) > queue.job_order(target or source) and _same_publication(profile, ob)
+                and minimum <= ob["ruleRevision"] <= ledger["revision"]):
+            return dict(_result(receipt, published, profile, ob, ledger), targetJobId=published["id"])
+    if target:
+        return dict(state="conflict", code="job_changed")
     return queue.admit(dirs, key, receipt, source, ledger["revision"])
 
 

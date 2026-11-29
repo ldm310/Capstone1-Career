@@ -262,6 +262,67 @@ class ReviewWorkerTest(unittest.TestCase):
         self.assertEqual((recovered["state"], recovered["observedJobId"]), ("applied", completed["id"]))
         self.assertEqual(len(self.jobs()), 2)
 
+    def test_replaced_target_adopts_matching_new_profile_and_waits_for_phase2(self):
+        self.send()
+        first = self.receipt()
+        self.publish(first, phase="running")
+        self.assertEqual(self.receipt()["state"], "queued")
+        newer = self.job(status="done", profileKey=self.member, createdAt="2090-01-01T00:00:00Z")
+        replacement = dict(first, targetJobId=newer["id"])
+        self.publish(replacement, phase="running")
+        waiting = self.receipt()
+        self.assertEqual((waiting["state"], waiting["targetJobId"], waiting["observedJobId"]),
+                         ("queued", newer["id"], None))
+        self.publish(replacement, effect="applied")
+        applied = self.receipt()
+        self.assertEqual((applied["state"], applied["targetJobId"], applied["observedJobId"]),
+                         ("applied", newer["id"], newer["id"]))
+        self.assertEqual(len(self.jobs()), 3)
+
+    def test_saved_reanalysis_cannot_complete_with_different_published_account(self):
+        rid = self.send(dict(action="reanalyse", requestId=uuid4(), memberId=self.member, jobId=self.original["id"]))
+        with mock.patch.object(review_queue, "admit", return_value={"state": "saved", "code": None}):
+            saved = self.receipt(rid)
+        other = self.job(login="other-account", status="done", profileKey=self.member,
+                         createdAt="2025-02-01T00:00:00Z")
+        self.publish(dict(saved, targetJobId=other["id"]), revision=0)
+        mine = self.job(createdAt="2025-03-01T00:00:00Z")
+        waiting = self.receipt(rid)
+        self.assertEqual((waiting["state"], waiting["targetJobId"], waiting["observedJobId"]),
+                         ("queued", mine["id"], None))
+        self.publish(waiting, revision=0)
+        self.assertEqual(self.receipt(rid)["observedJobId"], mine["id"])
+        self.assertEqual(len(self.jobs()), 3)
+
+    def test_link_rejects_observation_with_different_published_revision_or_time(self):
+        for drift in ({"ruleRevision": 1}, {"analyzedAt": "2025-09-19T00:00:00Z"}):
+            with self.subTest(drift=drift):
+                ob_file = self.store / "members" / self.member / (self.original["id"] + ".json")
+                save(ob_file, dict(self.ob, **drift))
+                rid = self.send(dict(self.req, requestId=uuid4()))
+                ledger = self.drain()
+                receipt = ledger["receipts"][rid]
+                self.assertEqual((receipt["state"], receipt["code"], receipt["targetJobId"]),
+                                 ("conflict", "stale_observation", None))
+                self.assertEqual((ledger["revision"], ledger["decisions"]), (0, []))
+                self.assertEqual(len(self.jobs()), 1)
+
+        # 최초 관측을 확인한 뒤 프로필 판이 달라져도 저장 직전에 한 번 더 대조한다.
+        save(ob_file, self.ob)
+        profile_file = self.root / "profiles" / (self.member + ".json")
+        validate = review_store.validate_link
+
+        def replace_profile(*args):
+            semantic = validate(*args)
+            save(profile_file, dict(read(profile_file), ruleRevision=1))
+            return semantic
+
+        rid = self.send(dict(self.req, requestId=uuid4()))
+        with mock.patch.object(review_store, "validate_link", replace_profile):
+            ledger = self.drain()
+        self.assertEqual(ledger["receipts"][rid]["code"], "stale_observation")
+        self.assertEqual((ledger["revision"], ledger["decisions"], len(self.jobs())), (0, [], 1))
+
     def test_late_older_result_keeps_newer_published_profile(self):
         newer = self.job(createdAt="2025-03-01T01:00:00Z", status="done", profileKey=self.member)
         original_profile = self.profile(newer, dict(self.ob, jobId=newer["id"]))
