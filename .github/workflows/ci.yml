@@ -1,7 +1,8 @@
 # CI: develop·main 으로 오는 PR(과 합쳐진 뒤)마다, 바뀐 폴더의 시험만 돌린다.
 #   job-skill/ -> pytest (GitHub 가 잠깐 띄운 PostgreSQL 에 임시 DB 를 만들어 씀, RDS·노트북 DB 는 안 건드림)
 #   backend/·외부 합격자료 -> 격리 PostgreSQL 전체 검증, frontend/ -> 프로덕션 빌드.
-#   lv-stat/·deploy/lv-stat/·deploy/web/deploy.sh -> 분석 작업자 시험 + 내 줄 뽑기 자체 시험 + 작업자 배포·웹 LV 스위치 시험(Python 3.10, 표준 라이브러리만).
+#   lv-stat/·deploy/lv-stat/·deploy/web/deploy.sh·.github/workflows/(ci|cd).yml -> 분석 작업자 시험 + 내 줄 뽑기 자체 시험 + 작업자 배포·웹 LV 스위치·워크플로 배선 시험(Python 3.10, 표준 라이브러리만)
+#     + LLM 모듈 시험(해시 고정 lock 으로 만든 venv, LV_REQUIRE_LLM=1. 하나도 안 돌거나 건너뛰면 실패).
 # 바뀌지 않은 폴더의 잡은 '건너뜀'으로 끝나고, 건너뜀은 필수 검사에서 통과로 친다.
 name: CI
 
@@ -56,8 +57,8 @@ jobs:
           dag_files='^(job-skill/airflow/|job-skill/(pipeline_tasks|notify|db_queries)\.py|job-skill/tests/test_dags\.py|\.github/workflows/ci\.yml)'
           if echo "$files" | grep -qE "$dag_files"; then v=true; else v=false; fi
           echo "dags=$v" >> "$GITHUB_OUTPUT"
-          # LV·STAT 파트(동민): 코드와 그 배포 스크립트, 웹 배포의 LV 스위치(deploy/web/deploy.sh 의 CAREER_LV_STAT)
-          if echo "$files" | grep -qE '^(lv-stat/|deploy/lv-stat/|deploy/web/deploy\.sh|\.github/workflows/ci\.yml)'; then v=true; else v=false; fi
+          # LV·STAT 파트(동민): 코드와 그 배포 스크립트, 웹 배포의 LV 스위치(deploy/web/deploy.sh 의 CAREER_LV_STAT), CD 의 작업자 배포 배선(cd.yml 을 deploy/lv-stat/tests/test_workflow_wiring.py 가 글로 읽음)
+          if echo "$files" | grep -qE '^(lv-stat/|deploy/lv-stat/|deploy/web/deploy\.sh|\.github/workflows/(ci|cd)\.yml)'; then v=true; else v=false; fi
           echo "lv_stat=$v" >> "$GITHUB_OUTPUT"
 
   job-skill:
@@ -184,7 +185,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.lv_stat == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONIOENCODING: utf-8
@@ -193,9 +194,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'          # 작업자 최저 판(스테이징 EC2 의 python3 도 3.10 이상이어야 함)
-      - name: 분석 작업자 시험(lv-stat/service)
+      - name: 분석 작업자 시험(lv-stat/service, 표준 라이브러리만 — LLM 시험은 건너뜀)
         run: python -m unittest discover -s lv-stat/service/tests -v
+      - name: LLM venv(anthropic, 해시 고정 — 배포와 같은 방식)
+        # 잡의 Python 3.10 으로 만든다(pip 은 도는 판으로 표식을 풀어 3.11 미만 전용 exceptiongroup 까지 깐다).
+        # lock 에는 sdist 해시도 있으므로 wheel 만 받는 것은 --only-binary=:all: 에 달렸다. 플래그는 deploy_worker.sh '1b) LLM venv' 와 같게 둔다.
+        run: |
+          python -m venv "$RUNNER_TEMP/lv-llm"
+          "$RUNNER_TEMP/lv-llm/bin/python" -I -m pip --isolated install --no-input --disable-pip-version-check \
+            --require-hashes --only-binary=:all: --no-deps -r lv-stat/service/requirements-llm.lock
+      - name: LLM 모듈 시험(venv — 하나도 안 돌거나 건너뛰면 실패)
+        env:
+          LV_REQUIRE_LLM: '1'
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/lv-llm/bin/python" -m unittest discover -s lv-stat/service/tests -p 'test_llm_*.py' -v 2>&1 | tee "$RUNNER_TEMP/llm-tests.log"
+          grep -Eq '^Ran [1-9][0-9]* tests? in ' "$RUNNER_TEMP/llm-tests.log" || { echo '::error::LLM 시험(test_llm_*.py)이 하나도 돌지 않았습니다'; exit 1; }
+          if grep -Eq '^(OK|FAILED) \(.*skipped=' "$RUNNER_TEMP/llm-tests.log"; then echo '::error::LLM 시험이 건너뛰어졌습니다(LV_REQUIRE_LLM=1)'; exit 1; fi
       - name: 내 줄 뽑기 자체 시험(합성 레포만, 네트워크 없음)
         run: python lv-stat/pipeline/selftest.py
-      - name: 작업자 배포 스크립트·웹 LV 스위치 시험(가짜 HOME·systemctl)
+      - name: 작업자 배포 스크립트·웹 LV 스위치·워크플로 배선 시험(가짜 HOME·systemctl, CD·CI 글)
         run: bash -n deploy/lv-stat/deploy_worker.sh && python -m unittest discover -s deploy/lv-stat/tests -v

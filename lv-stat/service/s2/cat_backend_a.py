@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """lv-stat 2단계 백엔드 추출기 A: 게이트 + 로그인·보안(SEC1~7, 상한 C1~C3) + WAS(WAS1~5, 상한 WAS-C1).
 버림용 스파이크(2026-11-26, 제품 코드 아님). 규칙만 쓴다(LLM·네트워크 없음). S5 대상만 표시한다.
+2판 고침 1: WAS4 백그라운드 작업을 정해진 시간 실행(schedule)·비동기(async) 갈래로 남긴다(2026-11-28, 부록 A 49번 '나눠야 함'). 점수·만점·상태는 그대로.
 
 usage: python3 -I cat_backend_a.py P01 P02 ...  → out/<pid>/vars-backend_a.json
 - 「문서」 백엔드 v5 §1·§2·규칙 1~17, 부록 A-2.1~A-2.5·A-2.9, 「사용자 결정」 lv-stat/CLAUDE.md.
@@ -1148,13 +1149,47 @@ BG = {
     'django': (re.compile(r'@shared_task|@app\.task|@celery_app\.task|@\w+\.task\s*\(|\.delay\s*\(|\.apply_async\s*\(|BackgroundScheduler|BlockingScheduler|add_job\s*\(|@periodic_task|CELERY_BEAT_SCHEDULE|beat_schedule'), re.compile(r'Celery\s*\(|CELERY_|beat_schedule|scheduler\s*\.\s*start\s*\(|\.delay\s*\(|\.apply_async\s*\(')),
     'fastapi': (re.compile(r'BackgroundTasks|\.add_task\s*\(|@shared_task|@\w+\.task\s*\(|\.delay\s*\(|AsyncIOScheduler|BackgroundScheduler|add_job\s*\(|@repeat_every'), re.compile(r'\.add_task\s*\(|Celery\s*\(|scheduler\s*\.\s*start\s*\(|\.delay\s*\(|@repeat_every|BackgroundTasks')),
 }
+# 2판 고침 1(부록 A 49번): 작업 등록 글(BG 등록 정규식에 맞은 글)이 이것에 맞으면 정해진 시간 실행('schedule'), 아니면 비동기('async')
+BG_SCHEDULE = re.compile(r'@Scheduled|TaskScheduler|@Cron|@Interval|@Timeout|cron\s*\.\s*schedule|CronJob|scheduleJob|agenda\s*\.\s*(define|every)|setInterval|BackgroundScheduler|BlockingScheduler|AsyncIOScheduler|add_job|@periodic_task|CELERY_BEAT_SCHEDULE|beat_schedule|@repeat_every')
 FAIL_HANDLE = re.compile(r'(?i)\bcatch\s*\(|\bexcept\b|\.catch\s*\(|@Retryable|autoretry_for|max_retries|retry_backoff|self\.retry\s*\(|attempts\s*:|backoff\s*:|retry\s*=|onFailure|on_failure|\.on\s*\(\s*[\'"]failed')
+# 2판 고침 1(컨트롤러 판정 2026-11-29): Django·Celery 설정 파일(settings.py·celery.py·settings 패키지)과 그 안의 Celery beat 일정.
+# settings.py는 설정 파일이라 b.files(코드)에 없어 작업 등록으로 세지 않는다. 갈래에만 쓴다(b.cfg_paths에 글과 내 줄이 있다)
+CELERY_CFG = re.compile(r'(?i)(^|/)(?:[^/]*settings[^/]*\.py|[^/]*celery[^/]*\.py|settings/[^/]+\.py)$')
+BEAT = re.compile(r'CELERY_BEAT_SCHEDULE|beat_schedule')
+
+
+def was4_branches(b, regs, found):
+    """WAS4 점수가 1일 때의 갈래(2판 고침 1, 정렬한 목록). 점수·good·작업 수·instances와 따로 정한다(컨트롤러 판정 2026-11-29).
+    regs = 내 줄의 작업 등록, found = 등록 정규식에 맞은 모든 줄(내 줄이 아닌 것 포함).
+    - 'schedule': 정해진 시간 실행 등록(등록 글이 BG_SCHEDULE에 맞음)은 자기 창에 실패 처리가 없어도 넣는다. 실패 처리는 그 일정이
+      돌리는 작업(예: Celery beat가 부르는 @shared_task)에 있을 수 있어서다. Django·Celery 설정 파일(CELERY_CFG)의 내 줄 beat 일정
+      (BEAT)도 같다.
+    - 'async': 그 밖의 등록은 자기 창에 내 실패 처리가 있을 때만 넣는다. 창은 등록 줄부터 ln+40줄까지이되, 같은 파일의 다음 등록 줄
+      앞에서 끝난다(이웃 작업의 실패 처리를 빌리지 않게)."""
+    starts = {}
+    for p, ln, m, mo in found:
+        starts.setdefault(p, set()).add(ln)
+    out = set()
+    for p, ln, m, mo in regs:
+        if BG_SCHEDULE.search(mo.group(0)):
+            out.add('schedule')
+            continue
+        end = min([ln + 40] + [x - 1 for x in starts[p] if x > ln])
+        lines = (b.clean(p) or '').split('\n')
+        own = b.own(p) or set()
+        if any(FAIL_HANDLE.search(x) and (ln + k) in own for k, x in enumerate(lines[ln - 1:end])):
+            out.add('async')
+    cfg = [p for p in dict.fromkeys(b.files + b.cfg_paths) if CELERY_CFG.search(p)]
+    if any(m for p, ln, m, mo in b.scan(BEAT, cfg)):
+        out.add('schedule')
+    return sorted(out)
 
 
 def was4(b):
     reg_rx, act_rx = BG[b.fw]
     allp = b.files + b.cfg_paths
-    regs = [x for x in b.scan(reg_rx) if x[2]]
+    found = b.scan(reg_rx)
+    regs = [x for x in found if x[2]]
     acts = b.scan(act_rx, allp)
     res = dict(item='WAS4', unit='mine', bonus=True, jobs=len(regs), activation=len(acts))
     good = []
@@ -1170,6 +1205,10 @@ def was4(b):
     if regs and acts and good:
         res.update(score=1, state='value_rule', ev=[b.ev(good[0][0], good[0][1], f'backend.was.WAS4.{b.fw}.job@1'), b.ev(acts[0][0], acts[0][1], f'backend.was.WAS4.{b.fw}.enable@1'),
                                                    b.ev(good[0][0], good[0][2], f'backend.was.WAS4.{b.fw}.failure-handling@1')])
+        # 2판 고침 1: 갈래(정렬, was4_branches). 점수 0이거나 갈래가 없으면 칸이 없다
+        branches = was4_branches(b, regs, found)
+        if branches:
+            res['branches'] = branches
     else:
         res.update(score=0, state='value_rule' if regs else 'zero_unused', ev=[],
                    note=('작업은 있으나 ' + ('활성화 없음' if not acts else '실패 처리가 내 코드에 없음')) if regs else None)
@@ -1696,7 +1735,7 @@ def build(person, raw, info, gate_targets, answers):
         extra = {}
         for rk, x in per.items():
             for k in ('alt', 'parts', 'flags', 'found_tree', 'found_hist', 'env_commits', 'dev_defaults', 'env_ignored', 'env_read', 'purposes', 'components', 'candidates', 'jobs', 'activation', 'envs',
-                      'note', 'num', 'den', 'tests', 'cand_other', 'run_files', 'cmds', 'prod_mode', 'single_profile', 'trace'):
+                      'note', 'num', 'den', 'tests', 'cand_other', 'run_files', 'cmds', 'prod_mode', 'single_profile', 'trace', 'branches'):
                 if k in x and x[k] not in (None, [], {}):
                     extra.setdefault(rk, {})[k] = x[k]
         if extra:

@@ -34,7 +34,7 @@ jobs:
         run: |
           # 손으로 돌렸거나 비교할 커밋이 없으면 모두 배포(어차피 멱등)
           if [ "${{ github.event_name }}" != push ] || ! files=$(git diff --name-only "$BASE" "$GITHUB_SHA" 2>/dev/null); then
-            files=$(printf 'job-skill/\nbackend/\nfrontend/\nlv-stat/\n')
+            files=$(printf 'job-skill/\nbackend/\nfrontend/\nlv-stat/service/\n')
           fi
           echo "$files"
           if echo "$files" | grep -qE '^(job-skill/|\.github/workflows/cd\.yml)'; then v=true; else v=false; fi
@@ -45,7 +45,7 @@ jobs:
           if [ "$GITHUB_REF_NAME" = develop ] && echo "$files" | grep -qE '^(backend/|deploy/backend/|deploy/web/|\.github/workflows/cd\.yml)'; then v=true; else v=false; fi
           echo "staging_backend=$v" >> "$GITHUB_OUTPUT"
           # LV 분석 작업자(lv-stat/service)는 스테이징(develop)에만 — main 에서는 늘 false
-          if [ "$GITHUB_REF_NAME" = develop ] && echo "$files" | grep -qE '^(lv-stat/|deploy/lv-stat/|\.github/workflows/cd\.yml)'; then v=true; else v=false; fi
+          if [ "$GITHUB_REF_NAME" = develop ] && echo "$files" | grep -qE '^(lv-stat/service/|deploy/lv-stat/|\.github/workflows/cd\.yml)'; then v=true; else v=false; fi
           echo "lv_worker=$v" >> "$GITHUB_OUTPUT"
 
   staging-backend-build:
@@ -131,12 +131,14 @@ jobs:
     needs: changes
     if: github.ref_name == 'develop' && needs.changes.outputs.lv_worker == 'true'   # main·운영에서는 돌지 않음(스크립트도 거부)
     runs-on: [self-hosted, career-ec2]
-    timeout-minutes: 10
+    timeout-minutes: 15                # 판마다 LLM venv 를 만든다(venv 2분·pip 5분 상한, deploy_worker.sh)
     steps:
       - uses: actions/checkout@v4      # 이 커밋의 lv-stat/service 를 판 폴더로 복사함
       - name: Deploy staging LV analysis worker (systemd career-lv-worker-staging)
         env:
-          LV_GITHUB_TOKEN: ${{ secrets.STAGING_LV_GITHUB_TOKEN }}   # 비어 있으면 서버의 기존 토큰 파일을 그대로 둠
+          LV_GITHUB_TOKEN: ${{ secrets.STAGING_LV_GITHUB_TOKEN }}             # 비어 있으면 서버의 기존 토큰을 그대로 둠
+          LV_ANTHROPIC_API_KEY: ${{ secrets.STAGING_LV_ANTHROPIC_API_KEY }}   # 비어 있으면 서버의 기존 키를 그대로 둠
+          LV_LLM_ENABLED: ${{ vars.STAGING_LV_LLM }}                          # 줄 분류 LLM 스위치(on|off, 비우면 off). 예상 비용 승인 뒤에만 on
         run: bash deploy/lv-stat/deploy_worker.sh "$GITHUB_SHA" "$GITHUB_WORKSPACE/lv-stat/service"
 
   rds-migrate:

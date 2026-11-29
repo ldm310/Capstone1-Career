@@ -91,7 +91,11 @@ def load(pid):
         p = os.path.join(L.OUT, pid, f'final-{key}.json')
         if os.path.exists(p):
             with open(p, encoding='utf-8') as f:
-                out[key] = json.load(f)
+                record = json.load(f)
+            # s2_final은 오류 때 원래 언어 변수도 남긴다. 언어 단위와 LV에는 마무리된 근거만 쓴다.
+            if key == 'prog' and (not isinstance(record, dict) or record.get('finalize_error')):
+                continue
+            out[key] = record
     return out
 
 

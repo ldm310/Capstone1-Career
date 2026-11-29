@@ -17,7 +17,7 @@ import {
 import type { Workspace } from "@/types/workspace";
 import type { SkillReview } from "@/types/growth";
 import type { PostingLevels } from "@/types/posting-level";
-import { SavedLevelRadar } from "./saved-level-radar";
+import { SavedLevelRadar, lvProfileHints } from "./saved-level-radar";
 import { RadarPoint } from "./radar-point";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
 
@@ -191,6 +191,21 @@ function EvidenceRadar({ rows }: { rows: PersonalKeyword[] }) {
   );
 }
 
+// 공고 줄 색인에 없는 공고(약속 C5 mapping의 not_mapped_yet): 행·축이 없다.
+const notMappedYet = "이 공고의 요건 줄은 아직 매핑 전이에요.";
+
+// 레이더의 라벨 줄 아래 안내: 1판 결과와 기술별 계산이 닫힌 2판 결과(phase2 skipped)는 다시 분석 안내, 기술별 계산 중
+// (running), 시간 상한에 닿은 기술별 계산(cut), 매핑 전 공고. RDS 답에는 이 칸이 없다.
+function levelHints(saved: PostingLevels): string[] {
+  const hints: string[] = [];
+  if (saved.profileVersion === 1 || saved.phase2 === "skipped")
+    hints.push(lvProfileHints.reanalyse);
+  if (saved.phase2 === "running") hints.push(lvProfileHints.computing);
+  if (saved.phase2 === "cut") hints.push(lvProfileHints.cut);
+  if (saved.mapping?.status === "not_mapped_yet") hints.push(notMappedYet);
+  return hints;
+}
+
 export function PersonalJobComparison({ jobId }: { jobId: string }) {
   const pathname = usePathname(),
     params = useSearchParams();
@@ -254,15 +269,18 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
         return;
       }
       current.viewer = "member";
-      // 스테이징 LV 서비스의 분석 결과를 자료로 셀 때 쓴다(분류 버전이 없는 공고).
-      let analysisSources = 0;
-      if (keywordData?.data.version) {
-        try {
-          const saved = await read(
-            `/api/jobs/my-levels?jobId=${encodeURIComponent(jobId)}&version=${encodeURIComponent(keywordData.data.version)}`,
-          );
-          if (saved.response.ok) {
-            const data = saved.data as PostingLevels;
+      // 회원이면 늘 공고별 LV를 묻는다. 분류 버전은 공고 문장 답에 있을 때만 붙인다(저장된 LV(RDS) 길에서만 쓴다).
+      const version = keywordData?.data.version;
+      try {
+        const saved = await read(
+          `/api/jobs/my-levels?jobId=${encodeURIComponent(jobId)}${version ? `&version=${encodeURIComponent(version)}` : ""}`,
+        );
+        if (saved.response.ok) {
+          const data = saved.data as PostingLevels;
+          // 분석 결과(LV_STAT)는 우리 줄 기록으로 계산한 답이라 문장과 맞추지 않고 그대로 둔다. 점수를 낸 줄이 없어도
+          // 분석한 회원이라 '미등록'이 아니라 빈 차트와 라벨을 본다. 저장된 LV(RDS)는 지금처럼 문장과 맞는 행만 둔다.
+          if (data.source === "LV_STAT") current.saved = data;
+          else {
             const matching = data.levels.filter((row) =>
               keywords.some(
                 (keyword) =>
@@ -272,22 +290,17 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
                     [...row.categoryCodes].sort().join(),
               ),
             );
-            // 분석 결과(LV_STAT)는 점수를 낸 문장이 없어도 둔다: 분석한 회원이라 '미등록'이 아니라 빈 차트와 라벨을 본다.
-            if (matching.length || data.source === "LV_STAT")
-              current.saved = { ...data, levels: matching };
-          } else if (saved.response.status !== 503)
+            if (matching.length) current.saved = { ...data, levels: matching };
+          }
+        } else {
+          // 503은 저장된 LV 저장소가 연결되지 않은 서버다. 버전 없이 물은 400은 분석 결과가 없는 회원(또는 스테이징
+          // 스위치가 꺼진 서버)이라 RDS 길로 갔는데 그 길은 버전이 있어야 한다는 뜻이다. 둘 다 자료 없음이다.
+          const { status } = saved.response;
+          if (status !== 503 && !(status === 400 && !version))
             current.levelError = "저장된 LV를 불러오지 못했습니다.";
-        } catch {
-          current.levelError = "저장된 LV를 불러오지 못했습니다.";
         }
-      } else {
-        // 분류 버전이 없는 공고는 공고별 LV를 묻지 않는다. 분석 결과(프로필)가 있으면 자료 하나로 센다.
-        // 스테이징 스위치가 꺼진 서버(404)나 결과가 없는 회원은 자료가 아니다.
-        try {
-          const analysis = await read("/api/lv-stat/analysis");
-          if (analysis.response.ok && analysis.data?.profile)
-            analysisSources = 1;
-        } catch {}
+      } catch {
+        current.levelError = "저장된 LV를 불러오지 못했습니다.";
       }
       if (controller.signal.aborted) return;
       const [career, growth] = await Promise.allSettled([
@@ -309,8 +322,7 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
           ? (growth.value.data.growth?.reviews ?? [])
           : [];
       current.sourceCount =
-        current.saved?.sources.length ||
-        workspace.runs.length + analysisSources;
+        current.saved?.sources.length || workspace.runs.length;
       current.rows = connectJobEvidence(
         keywords,
         currentFindings(workspace),
@@ -339,6 +351,9 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
     return () => controller.abort();
   }, [jobId, attempt]);
   const current = result?.jobId === jobId ? result : null;
+  // 분석 결과로 계산한 답(LV_STAT)은 공고 문장과 관계없이 우리 줄 기록에서 나온다. 그래서 공고 문장 키워드를 읽지 못했거나
+  // 분류된 문장이 없다는 줄은 보이지 않는다.
+  const fromAnalysis = current?.saved?.source === "LV_STAT";
   const retry = () => setAttempt((value) => value + 1);
   return (
     <section
@@ -375,6 +390,10 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
                 <SavedLevelRadar
                   levels={current.saved.levels}
                   labels={current.saved.labels}
+                  axes={current.saved.axes}
+                  unknownAxes={current.saved.unknownAxes}
+                  reference={current.saved.reference}
+                  hints={levelHints(current.saved)}
                 />
               ) : (
                 !!current.rows.length && <EvidenceRadar rows={current.rows} />
@@ -384,7 +403,7 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
               </div>
             </>
           )}
-          {current.keywordError && (
+          {current.keywordError && !fromAnalysis && (
             <p className="personal-comparison-note" role="status">
               {current.keywordError} <button onClick={retry}>다시 확인</button>
             </p>
@@ -395,6 +414,7 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
             </p>
           )}
           {!current.keywordError &&
+            !fromAnalysis &&
             current.viewer === "member" &&
             current.sourceCount > 0 &&
             !current.keywords.length && (

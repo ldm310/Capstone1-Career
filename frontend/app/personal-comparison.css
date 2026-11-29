@@ -163,6 +163,12 @@
   font-size: 13px;
   color: #43566d;
 }
+.saved-level-hint,
+.saved-level-unknown {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #43566d;
+}
 .personal-comparison-footer {
   display: flex;
   align-items: center;

@@ -1,5 +1,11 @@
 #!/usr/bin/env python3
 """lv-stat 2단계 스파이크: 프론트엔드 앱(부록 A5) 변수 추출. 버림용(제품 코드 아님, 2026-11-26).
+2판 고침 5(2026-11-28): 모바일 앱 코드 포함(2026-11-26 결정. 앞판은 B-10대로 stats.mobile에만 셈). Expo·React Native 앱 코드와
+Flutter·Android·iOS(mobile_scan)의 API 연동·이벤트를 값에 넣는다: API = 웹 키 ∪ 모바일 키(레포별 목록 mobile_keys_by_repo),
+이벤트 = 웹 + 모바일(by_repo 포함), stats.mobile.repos·api_sites_by_repo(레포별 내 줄의 모바일 API 호출 곳 수). 모바일 데이터 송수신은
+재지 않아 모름(웹 송수신 값 0·모바일 앱 코드(stats.mobile.repos)가 있으면 data_io 값 없음, unknown_mobile). 키가 0개이고 모바일 앱 코드가
+있으면 api_calls도 값 없음(unknown_mobile. 최종 검토 고침: 모바일 API 호출 곳이 0곳이어도. 흔한 Android·Flutter 배치는 API 파일에 android·
+flutter import가 없어 그 파일을 모바일 코드로 읽지 못한다). Flutter·Android·iOS 파일은 // 줄 주석·/* */ 구역 주석을 뺀 사본(_native_code)에서 찾는다.
 
 usage: python3 -I cat_fe.py P01 [P02 ...]  → out/<pid>/vars-fe.json
 - extract(person): 규칙만(LLM·네트워크 없음). finalize(person, data, answers): S5 답 반영.
@@ -410,7 +416,7 @@ class FFile:
         self.lx = X.Lexed(text, X.regions_for(self.path, text) if not self.path.lower().endswith(TEMPLATE_EXT) else X.regions_for('x.html', text))
         _mask_commented(self.lx)       # (2026-11-26 고침 2) 주석 처리된 코드는 코드로 보지 않는다
         self.m = self.lx.masked
-        self.mobile = False            # (2026-11-26 고침 2) Expo·React Native 앱 코드(B-10: 값에서 빼고 stats.mobile에 따로 셈)
+        self.mobile = False            # (2026-11-26 고침 2) Expo·React Native 앱 코드(stats.mobile에 따로 셈). (2판 고침 5) API 연동·이벤트 값에도 넣고 송수신은 재지 않음
         self._rend = {}                # rendered() 결과 캐시
         self.funcs = []
         for s, e in self.lx.code_spans():
@@ -1793,7 +1799,7 @@ def hook_follow(ctx, files, f3, o3, depth=0, keys=None, herr_in=None):
                 break
     for f4, o4 in _callers_of(ctx, files, f3, H):
         if f4.mobile:
-            continue                       # (고침 2) 모바일 앱 화면은 웹 값에 넣지 않는다(B-10)
+            continue                       # (고침 2) 모바일 앱 화면은 송수신 값에 넣지 않는다(2판 고침 5: 모바일 송수신은 재지 않아 모름)
         if f4.comp:
             hc = _hook_caller_check(ctx, f4, o4, keys=keys)
             load, err, err_ff = hc['load'], hc['err'], f4
@@ -2077,17 +2083,123 @@ def classify_template_val(ff, val):
     return 'inline', None
 
 
-# ---------------------------------------------------------------- 모바일(가벼운 정규식, B-10 재기)
+# ---------------------------------------------------------------- 모바일(가벼운 정규식, 2판 고침 5부터 API 연동·이벤트 값에 넣음)
 DART_EV = re.compile(r'\b(onPressed|onTap|onLongPress|onChanged|onSubmitted|onDoubleTap|onEditingComplete|onSaved|onFieldSubmitted|onSelected|onRefresh)\s*:\s*')
 DART_API = re.compile(r'\b(?:http|dio|_dio|client|_client|api|Dio\(\))\s*\.\s*(get|post|put|patch|delete)\s*(?:<[^>]*>)?\s*\(')
 KT_EV = re.compile(r'\bsetOn\w*Listener\s*[({]|\baddTextChangedListener\s*\(|\bonClick\s*=\s*\{|\bonValueChange\s*=\s*\{|\bclickable\s*\{')
 KT_API = re.compile(r'@(GET|POST|PUT|PATCH|DELETE)\s*\(\s*"([^"]*)"')
 SW_EV = re.compile(r'@IBAction\s+func\s+(\w+)|\bButton\s*\(\s*action\s*:|\bButton\s*\([^()\n]*\)\s*\{|\.onTapGesture\s*(\([^)]*\))?\s*\{|\baddTarget\s*\(')
 SW_API = re.compile(r'\bURLSession\s*\.\s*shared\s*\.\s*(dataTask|data|upload\w*)\s*\(|\bAF\s*\.\s*request\s*\(')
+# (2판 고침 5) _native_code가 코드에서 찾는 글자(주석 시작 /, 글자 시작, 글자 안 식의 괄호)와 글자 안에서 찾는 글자
+_NC_CODE = {'java': re.compile(r'[/"\']'), 'kt': re.compile(r'[/"\'`{}]'),
+            'dart': re.compile(r'[/"\'{}]|(?<![\w$])r(?=["\'])'), 'swift': re.compile(r'[/"`()]|#+(?=")')}
+_NC_STR = re.compile(r'[\n\\$"\']')
+
+
+def _native_code(text, path):
+    """(2판 고침 5) Kotlin·Java·Dart·Swift 원문에서 // 줄 주석과 /* */ 구역 주석만 빈칸으로 바꾼 사본(길이·줄바꿈·위치가 원문과 같음).
+    - 글자(문자열)·문자 상수·역따옴표 이름(Kotlin·Swift) 안의 //·/*는 주석이 아니고, 글자는 그대로 둔다.
+    - 글자 안의 식(Kotlin·Dart의 달러+중괄호, Swift의 백슬래시+괄호)은 코드로 읽는다.
+    - raw 글자(Kotlin의 따옴표 셋 글자, Dart의 r 글자, Swift의 # 글자)에는 백슬래시 풀이가 없다.
+    - 한 줄 글자가 그 줄에서 안 닫히면 줄 끝에서 끝낸다.
+    - 구역 주석은 Kotlin·Dart·Swift에서 겹칠 수 있고(Java는 안 겹침), 닫히지 않으면 글 끝까지 주석이다."""
+    low = path.lower()
+    lang = 'java' if low.endswith('.java') else 'dart' if low.endswith('.dart') else 'swift' if low.endswith('.swift') else 'kt'
+    code_re = _NC_CODE[lang]
+    n, out = len(text), None
+    # 쌓기: ['code', 닫는 괄호(글자 안 식이면 '}'·')', 맨 밖이면 None), 괄호 깊이]
+    #     | ['str', 끝 표시, 백슬래시 풀이 앞말(raw면 None), 달러+중괄호 식 여부, 여러 줄 여부]
+    stack = [['code', None, 0]]
+    i = 0
+    while i < n:
+        top = stack[-1]
+        if top[0] == 'str':
+            _, term, esc, interp, multi = top
+            mm = _NC_STR.search(text, i)
+            if not mm:
+                break
+            k = mm.start()
+            if text[k] == '\n' and not multi:
+                stack.pop()                  # 그 줄에서 안 닫힌 한 줄 글자
+                i = k
+            elif text.startswith(term, k):
+                stack.pop()
+                i = k + len(term)
+            elif esc and text.startswith(esc, k):
+                j = k + len(esc)
+                if lang == 'swift' and text.startswith('(', j):
+                    stack.append(['code', ')', 0])
+                i = j + 1
+            elif interp and text.startswith('${', k):
+                stack.append(['code', '}', 0])
+                i = k + 2
+            else:
+                i = k + 1
+            continue
+        mm = code_re.search(text, i)
+        if not mm:
+            break
+        i = mm.start()
+        c = text[i]
+        if c == '/':
+            if text.startswith('//', i):
+                j = text.find('\n', i)
+                j = n if j < 0 else j
+            elif text.startswith('/*', i):
+                j, depth = i + 2, 1
+                while depth and j < n:
+                    if text.startswith('*/', j):
+                        depth, j = depth - 1, j + 2
+                    elif lang != 'java' and text.startswith('/*', j):
+                        depth, j = depth + 1, j + 2
+                    else:
+                        j += 1
+            else:
+                i += 1
+                continue
+            if out is None:
+                out = list(text)
+            for k in range(i, j):
+                if out[k] != '\n':
+                    out[k] = ' '
+            i = j
+            continue
+        if c in '{}()':
+            closer = top[1]
+            if closer is not None:
+                if c == closer:
+                    if top[2]:
+                        top[2] -= 1
+                    else:
+                        stack.pop()          # 글자 안 식의 끝: 그 글자로 돌아간다
+                elif c == ('{' if closer == '}' else '('):
+                    top[2] += 1
+            i += 1
+            continue
+        if c == '`':
+            j, nl = text.find('`', i + 1), text.find('\n', i + 1)
+            i = j + 1 if j >= 0 and (nl < 0 or j < nl) else i + 1
+            continue
+        j, hashes, raw = i, 0, c == 'r'      # 글자 시작: Dart r'…'·Swift #"…"#·따옴표
+        if raw:
+            j += 1
+        elif c == '#':
+            while text[j] == '#':
+                j += 1
+            hashes = j - i
+        q = text[j]
+        multi = text.startswith(q * 3, j) and (q == '"' or lang == 'dart')
+        esc = None if raw or (lang == 'kt' and multi) else '\\' + '#' * hashes
+        stack.append(['str', (q * 3 if multi else q) + '#' * hashes, esc, (lang == 'kt' and q == '"') or (lang == 'dart' and not raw), multi])
+        i = j + (3 if multi else 1)
+    return text if out is None else ''.join(out)
 
 
 def mobile_scan(ff, stack):
-    m = ff.m
+    """Flutter·Android·iOS 파일의 처리 함수·API 호출(가벼운 정규식). -> (api [{off, method, path((host, 경로 틀) | None)}], ev [처리 함수])
+    (2판 고침 5) 정규식은 // 줄 주석·/* */ 구역 주석을 빈칸으로 바꾼 사본(_native_code, 위치가 원문과 같음)에서 찾는다: 주석 처리된 코드는
+    세지 않는다. 글자가 필요한 곳(KT_API의 주소)은 같은 위치의 원문에서 읽는다."""
+    m = _native_code(ff.text, ff.path)
     api, ev = [], []
     if stack == 'flutter':
         for mm in DART_EV.finditer(m):
@@ -2111,9 +2223,8 @@ def mobile_scan(ff, stack):
     elif stack == 'android':
         for mm in KT_EV.finditer(m):
             ev.append(dict(kind='inline', name=None, ev='click', off=mm.start(), target='dom', how='android'))
-        for mm in KT_API.finditer(ff.text):
-            ln = ff.line(mm.start())
-            api.append(dict(off=mm.start(), method=mm.group(1), path=norm_path(mm.group(2))))
+        for mm in KT_API.finditer(m):
+            api.append(dict(off=mm.start(), method=mm.group(1), path=norm_path(ff.text[mm.start(2):mm.end(2)])))
     elif stack == 'ios':
         for mm in SW_EV.finditer(m):
             name = mm.group(1)
@@ -2771,11 +2882,27 @@ def extract(person):
     ui_ev = collections.defaultdict(list)
     stats = dict(parser=PARSER, repos_with_fe=0, fe_files=0, fe_files_mine=0, my_fe_lines=0, excluded=collections.Counter(), mobile=collections.Counter(),
                  practice_repos=[], projects={}, screen_gate={}, server_excluded_files=0, wrappers=collections.Counter(), wrapper_defs=[])
-    mob = dict(my_files=0, my_lines=0, api_sites=0, api_unresolved=0, baas_sites=0)     # (고침 2) Expo·RN 앱(B-10): 값에서 빼고 따로 셈
-    mobile_keys = set()        # 모바일 앱이 부르는 API 키(웹과 같은 꼴)
+    mob = dict(my_files=0, my_lines=0, api_sites=0, api_unresolved=0, baas_sites=0)     # (고침 2) Expo·RN 앱 몫을 따로 셈(stats.mobile). (2판 고침 5) 값에도 넣음
+    mobile_keys = set()        # 모바일 앱이 부르는 API 키(웹과 같은 꼴). (2판 고침 5) API 값 = 웹 키 ∪ 모바일 키
+    mobile_repo = collections.defaultdict(set)   # (2판 고침 5) 레포 키 -> 그 레포에서 내 줄로 부르는 모바일 API 키의 해시
+    mobile_repos = set()       # (2판 고침 5) 내 줄이 있는 모바일 앱 코드 파일(ff.mobile 또는 ff.kind == 'mobile')이 있는 레포
+    # (2판 고침 5) 레포 키 -> 내 줄의 모바일 API 호출 곳 수(RN HTTP·RN BaaS SDK·mobile_scan, 주소를 풀었든 못 풀었든. 정적 파일 요청은 API 호출이
+    # 아니라 뺌). 키가 0개인데 곳이 있으면 API·송수신은 모름
+    mobile_sites = collections.Counter()
+
+    def add_mobile_key(rk, key):
+        """(2판 고침 5) 모바일 API 키를 값의 재료(mobile_keys)와 레포 rk의 목록(mobile_repo)에 함께 넣는다. -> 키 해시"""
+        h = sha8('|'.join(map(str, key)))
+        mobile_keys.add(key)
+        mobile_repo[rk].add(h)
+        return h
     s5 = []
     no_trace_pool = []
     by_repo = {v: {} for v in ('api_calls', 'data_io', 'events', 'ui_tech')}
+    keys_repo, ext_repo = {}, {}             # (2판 고침 3) 레포 키 -> 그 레포에 내 호출이 있는 웹 API 키(BaaS 포함)의 해시 / 그중 외부 주소 키
+    # (2판 고침 3) 레포 키 -> 그 레포의 송수신 줄이 ok인 키의 해시. 같은 프로젝트 사본의 ok 줄도 그 레포에 든다. 합집합 크기는 서로 다른
+    # ok 키 수이고, 값(dv = ok 줄 수)과는 사본이 같은 ok 키를 되풀이하지 않을 때 같다(되풀이하면 값은 1판대로 두 번 센다).
+    dio_repo = collections.defaultdict(set)
     dio_rows = []
     ev_rows = []
     mobile_rows = dict(api=[], ev=[])
@@ -2808,6 +2935,8 @@ def extract(person):
         mine_files = [ff for ff in mine_all if not ff.mobile]          # (고침 2) 웹 화면 코드만(Expo·RN 앱은 stats.mobile)
         mob['my_files'] += len(mine_all) - len(mine_files)
         mob['my_lines'] += sum(_count_code_lines(ff) for ff in mine_all if ff.mobile)
+        if any(ff.mobile or ff.kind == 'mobile' for ff in mine_all):
+            mobile_repos.add(repo.key)
         stats['mobile'].update(ctx.mobile_stack)
         if mine_files:
             stats['repos_with_fe'] += 1
@@ -2845,16 +2974,23 @@ def extract(person):
             mine = ff.mine(c['line'], True) or ff.mine(c['url_line'], True)
             inst = dict(repo=repo.key, path=ff.path, line=c['line'], what=f"{c['kind']}", status=None)
             if ff.mobile:
-                # (고침 2) Expo·RN 앱 코드: 값에 안 넣고 stats.mobile에 따로 셈(웹과 같은 API면 웹 쪽 키는 그대로)
+                # (고침 2) Expo·RN 앱 코드는 stats.mobile에 따로 셈. (2판 고침 5) 웹과 같은 꼴의 키로 값에도 넣는다(같은 프로젝트의 웹과 같은
+                # API면 한 번). 주소를 못 풀었거나 정적 파일이면 키로 세지 않는다(S5로 보내지 않음, stats.mobile.api_unresolved).
+                # 곳 수(mobile_sites)는 주소를 못 푼 곳도 센다(키가 0개인데 곳이 있으면 API·송수신은 모름). 정적 파일 요청은 웹과 같이 API 호출이 아니라 뺀다
                 if mine:
                     mob['api_sites'] += 1
-                    if r['kind'] == 'path' and not (not r.get('host') and STATIC_FILE.search(r['path']) and not r.get('query') and (r['path'].count('/') <= 1 or STATIC_DIR.match(r['path']))):
-                        mobile_keys.add((proj, c['method'], r['path']))
+                    static = r['kind'] == 'path' and bool(not r.get('host') and STATIC_FILE.search(r['path']) and not r.get('query') and (r['path'].count('/') <= 1 or STATIC_DIR.match(r['path'])))
+                    if not static:
+                        mobile_sites[repo.key] += 1
+                    if r['kind'] == 'path' and not static:
+                        h = add_mobile_key(repo.key, (proj, c['method'], r['path']))
+                        inst.update(status='counted', what=f"{c['kind']} {c['method']} key#{h} 모바일")
                     elif r['kind'] == 'base':
-                        mobile_keys.add((proj, c['method'], '/'))
+                        h = add_mobile_key(repo.key, (proj, c['method'], '/'))
+                        inst.update(status='counted', what=f"{c['kind']} base-only key#{h} 모바일")
                     else:
                         mob['api_unresolved'] += 1
-                    inst.update(status='excluded', what=f"{c['kind']} 모바일(B-10)")
+                        inst.update(status='excluded', what=f"{c['kind']} 모바일: 주소 못 풂·정적 파일")
                     api_inst.append(inst)
                 continue
             if r['kind'] not in ('path', 'base') and mine:
@@ -2917,8 +3053,9 @@ def extract(person):
                 key = (proj, x['sdk'], x['target'], x['op'])
                 if ff.mobile:
                     mob['baas_sites'] += 1
-                    mobile_keys.add(key)
-                    api_inst.append(dict(repo=repo.key, path=ff.path, line=ff.line(x['off']), what=f"baas:{x['sdk']} 모바일(B-10)", status='excluded'))
+                    mobile_sites[repo.key] += 1
+                    h = add_mobile_key(repo.key, key)       # (2판 고침 5) 모바일 BaaS SDK 동작도 값에 넣는다
+                    api_inst.append(dict(repo=repo.key, path=ff.path, line=ff.line(x['off']), what=f"baas:{x['sdk']} key#{h} 모바일", status='counted'))
                     continue
                 c = dict(kind='baas:' + x['sdk'], off=x['off'], lp=x['lp'], method=x['sdk'], url_span=(x['off'], x['off']), r=dict(kind='baas'), fn=None,
                          line=ff.line(x['off']), url_line=ff.line(x['off']))
@@ -2930,6 +3067,8 @@ def extract(person):
                 baas_sites.append((repo.key, ff.path, ff.line(x['off']), x['sdk']))
                 api_inst.append(dict(repo=repo.key, path=ff.path, line=ff.line(x['off']), what=f"baas:{x['sdk']} key#{sha8('|'.join(map(str, key)))}", status='counted'))
         by_repo['api_calls'][repo.key] = len(repo_keys)
+        keys_repo[repo.key] = {sha8('|'.join(map(str, k))) for k in repo_keys}
+        ext_repo[repo.key] = {sha8('|'.join(map(str, k))) for k in repo_keys if api_keys[k]['external']}
         # ---- 데이터 송수신(API 키마다)
         api_fn_callers = {}
         for key in sorted(repo_keys, key=lambda k: tuple(map(str, k))):     # (고침 2) 순서 고정(해시 무작위와 무관)
@@ -3029,6 +3168,8 @@ def extract(person):
                     nb += 1
             row['b_sites'] = nb
             dio_rows.append(row)
+            if row['ok']:
+                dio_repo[row['repo']].add(sha8('|'.join(map(str, key))))
         by_repo['data_io'][repo.key] = sum(1 for r in dio_rows if r['repo'] == repo.key and r['ok'])
         # ---- 이벤트
         rep_ev = []
@@ -3040,9 +3181,10 @@ def extract(person):
                     rep_ev.append(x)
                 for x in a:
                     if ff.mine(x['off']):
+                        mobile_sites[repo.key] += 1                 # (2판 고침 5) 주소를 못 푼 곳(iOS·Flutter)도 곳으로 센다
                         mobile_rows['api'].append((repo.key, ff.path, ff.line(x['off']), x['method'], x['path'][1] if x['path'] else None, proj))
                         if x['path']:
-                            mobile_keys.add((proj, x['method'], x['path'][1]))
+                            add_mobile_key(repo.key, (proj, x['method'], x['path'][1]))     # (2판 고침 5) Flutter·Android·iOS 키도 값에 넣는다
                 continue
             if ff.kind not in ('fe',):
                 continue
@@ -3125,6 +3267,14 @@ def extract(person):
     direct_kinds = ('fetch', 'axios', 'client', 'jquery', 'hook', 'xhr', 'method?')
     n_direct = sum(1 for v in keys_web.values() if not v.get('baas') and any(c['kind'].split(':')[0] in direct_kinds for _, c in v['sites']))
     mobile_only = {k for k in mobile_keys if k not in keys_web}
+    va_all = len(set(keys_web) | mobile_keys)       # (2판 고침 5) 값 = 웹 키 ∪ 모바일 키(아래 alternatives의 '모바일 포함'). 나머지 후보는 웹 키로 센 값
+    n_mob_sites = sum(mobile_sites.values())
+    # (2판 고침 5, 최종 검토 고침) 웹 키·모바일 키가 0개인데 모바일 앱 코드(내 줄이 있는 모바일 앱 코드 파일의 레포, stats.mobile.repos)가 있으면
+    # 0('안 씀')이 아니라 모름(값 없음, unknown_mobile). 모바일 API 호출 곳이 0곳이어도 같다: 주소를 못 푼 곳(iOS URLSession·AF.request,
+    # Flutter, RN의 못 푼 주소)과, android·flutter import가 없어 모바일 코드로 읽지 못한 API 파일(Retrofit 인터페이스·Flutter 서비스 클래스).
+    # 키가 1개 이상이면 값 그대로. 모바일 앱 코드가 없는 사람은 지금 그대로다(모바일 API 호출 곳은 모바일 앱 레포에만 있다)
+    api_unknown = va_all == 0 and bool(mobile_repos)
+    api_value = None if api_unknown else va_all
     alt_api = {
         'C(주값: HTTP 호출 + 요청 함수·요청 모양 인자 호출 + BaaS SDK 동작; 프로젝트마다 한 번)': va,
         'A(HTTP만: HTTP 호출 + 요청 함수·요청 모양 인자 호출, BaaS SDK 동작 뺌)': va - n_baas,
@@ -3135,12 +3285,14 @@ def extract(person):
     }
     unres_n = len(api_unres_all := [x for x in api_inst if x['status'] == 's5'])
     data['variables']['api_calls'] = dict(
-        name='API 연동 수', role='count', value=va, unit='개(프로젝트·메서드·경로 틀)', state=_state(va, unres_n, stats),
+        name='API 연동 수', role='count', value=api_value, unit='개(프로젝트·메서드·경로 틀)',
+        state='unknown_mobile' if api_unknown else _state(va_all, unres_n, stats),
         by_repo=by_repo['api_calls'], instances=_cap_inst(api_inst),
         evidence=_api_evid(person, keys_web),
-        definition='「문서」 화면에서 부르는 서버 API 개수(같은 API는 한 번). 「제안」(C, B-34①, Claude 판단): 웹 화면 파일(9.7, Next.js app/api·pages/api·use server·server/ 등 서버 코드, MSW 목·스토리북·시험·생성물(머리에 GENERATED·DO NOT EDIT 등)·주석 처리된 코드 제외, Expo·React Native 앱 코드는 B-10대로 stats.mobile)의 HTTP 호출(fetch·axios·axios.create 인스턴스·$.ajax·XHR·useSWR·$fetch)과 요청 함수 호출을 키 = (프로젝트, 메서드, 경로 틀)로 한 번 센다. 요청 함수 = fetch 등을 몸통에 가진 함수와 그 함수를 다시 감싼 함수(2단계까지, 주소가 파라미터·파라미터 객체의 필드에서 올 때) + 레포 안 함수를 요청 모양 인자({ endpoint|url|path: 주소, method: 메서드 })로 부르는 곳(앱 브리지 등). 주소는 부르는 곳의 인자(글자·템플릿 앞부분·주소 상수 객체 END_POINT.X — 같은 파일 → import한 파일 → 저장소에서 하나로만 풀릴 때)에서 푼다. 경로 틀: base URL·쿼리 제거, 변수 자리 {x}. BaaS SDK(Supabase·Firebase) 서버 동작은 키 = (프로젝트, SDK, 테이블·컬렉션, 동작)으로 센다. 정적 파일(.json 등) 요청·WebSocket·Realtime 채널은 뺀다. 호출 줄(또는 주소 줄)이 지금 남은 내 줄(blame)이어야 한다.',
+        definition='「문서」 화면에서 부르는 서버 API 개수(같은 API는 한 번). 「제안」(C, B-34①, Claude 판단): 웹 화면 파일(9.7, Next.js app/api·pages/api·use server·server/ 등 서버 코드, MSW 목·스토리북·시험·생성물(머리에 GENERATED·DO NOT EDIT 등)·주석 처리된 코드 제외)의 HTTP 호출(fetch·axios·axios.create 인스턴스·$.ajax·XHR·useSWR·$fetch)과 요청 함수 호출을 키 = (프로젝트, 메서드, 경로 틀)로 한 번 센다. 모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정). 모바일 데이터 송수신은 재지 않아 모름. Expo·React Native 앱 코드는 웹과 같은 규칙(못 푼 주소는 S5로 보내지 않음), Flutter·Android·iOS는 가벼운 정규식(mobile_scan, // 줄 주석·/* */ 구역 주석은 뺌)으로 같은 꼴의 키를 내고, 값 = 웹 키 ∪ 모바일 키(같은 프로젝트에서 웹과 앱이 같은 API를 부르면 한 번, 모바일 키의 레포별 목록은 mobile_keys_by_repo). 웹 키·모바일 키가 0개인데 모바일 앱 코드(내 줄이 있는 모바일 앱 코드 파일의 레포, stats.mobile.repos)가 있으면 0이 아니라 값 없음(unknown_mobile. 모바일 API 호출 곳이 0곳이어도: iOS URLSession·AF.request와 Flutter는 주소를 늘 못 풂, RN의 못 푼 주소, android·flutter import가 없는 Retrofit·Flutter 서비스 파일은 모바일 코드로 읽지 못함. 레포별 곳 수는 stats.mobile.api_sites_by_repo). 요청 함수 = fetch 등을 몸통에 가진 함수와 그 함수를 다시 감싼 함수(2단계까지, 주소가 파라미터·파라미터 객체의 필드에서 올 때) + 레포 안 함수를 요청 모양 인자({ endpoint|url|path: 주소, method: 메서드 })로 부르는 곳(앱 브리지 등). 주소는 부르는 곳의 인자(글자·템플릿 앞부분·주소 상수 객체 END_POINT.X — 같은 파일 → import한 파일 → 저장소에서 하나로만 풀릴 때)에서 푼다. 경로 틀: base URL·쿼리 제거, 변수 자리 {x}. BaaS SDK(Supabase·Firebase) 서버 동작은 키 = (프로젝트, SDK, 테이블·컬렉션, 동작)으로 센다. 정적 파일(.json 등) 요청·WebSocket·Realtime 채널은 뺀다. 호출 줄(또는 주소 줄)이 지금 남은 내 줄(blame)이어야 한다.',
         key_hashes=sorted(sha8('|'.join(map(str, k))) for k in keys_web),
-        notes=f"못 푼 주소 {unres_n}곳(S5) · 외부 주소 키 {a_ext} · AI API 키 {sum(1 for v in keys_web.values() if v['ai'])}(A6와 겹침) · 정적 파일 요청 제외 {excl_static} · WebSocket·SSE 등 {excl_other_conn} · BaaS SDK 동작 키 {n_baas}(호출 {len(baas_sites)}곳) · 요청 함수 {dict(stats['wrappers'])} · 직접 HTTP 호출만 센 키 {n_direct} · GraphQL 흔적 {len(gql_sites)} · 통로 함수·메시지 처리기라 S5에서 뺀 곳 {sum(1 for x in api_inst if x['status'] == 'excluded' and ('통로 함수' in x['what'] or '메시지 처리기' in x['what']))} · 모바일 앱 키 {len(mobile_keys)}(앱만 {len(mobile_only)}, 값에 안 넣음)",
+        keys_by_repo=_repo_lists(keys_repo), external_keys_by_repo=_repo_lists(ext_repo), mobile_keys_by_repo=_repo_lists(mobile_repo),
+        notes=f"못 푼 주소 {unres_n}곳(S5) · 외부 주소 키 {a_ext} · AI API 키 {sum(1 for v in keys_web.values() if v['ai'])}(A6와 겹침) · 정적 파일 요청 제외 {excl_static} · WebSocket·SSE 등 {excl_other_conn} · BaaS SDK 동작 키 {n_baas}(호출 {len(baas_sites)}곳) · 요청 함수 {dict(stats['wrappers'])} · 직접 HTTP 호출만 센 키 {n_direct} · GraphQL 흔적 {len(gql_sites)} · 통로 함수·메시지 처리기라 S5에서 뺀 곳 {sum(1 for x in api_inst if x['status'] == 'excluded' and ('통로 함수' in x['what'] or '메시지 처리기' in x['what']))} · 모바일 앱 키 {len(mobile_keys)}(앱만 {len(mobile_only)}) · 모바일 API 호출 {n_mob_sites}곳(주소 못 푼 곳 포함) · 모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정). 모바일 데이터 송수신은 재지 않아 모름",
         alternatives=alt_api)
     # --- 데이터 송수신
     dv = sum(1 for r in dio_rows if r['ok'])
@@ -3163,13 +3315,17 @@ def extract(person):
             le = r.get('le') or (False, False)
             dio_inst.append(dict(repo=r['repo'], path=ff0.path, line=c0['line'], what=f"key#{sha8('|'.join(map(str, r['key'])))} 규칙 0: 로딩 표시 {'있음' if le[0] else '없음'}·보이는 실패 처리 {'있음' if le[1] else '없음'}(같은 흐름·내 줄 기준)", status='excluded'))
     n_partial = sum(1 for r in dio_rows if r['partial'])
+    # (2판 고침 5, 최종 검토 고침) 모바일 송수신은 재지 않는다(부록 A 12번): 웹 키로 잰 값이 0인데 모바일 앱 코드(stats.mobile.repos)가 있으면
+    # 0이 아니라 모름(값 없음). 값이 1 이상이면 그 값 그대로(모바일 몫은 재지 않은 채)
+    dio_unknown = dv == 0 and bool(mobile_repos)
     data['variables']['data_io'] = dict(
-        name='데이터 송수신', role='count', value=dv, unit='개(API 키)', state=_state(dv, n_partial, stats, base=va),
-        by_repo=by_repo['data_io'], instances=_cap_inst(dio_inst),
+        name='데이터 송수신', role='count', value=None if dio_unknown else dv, unit='개(API 키)',
+        state='unknown_mobile' if dio_unknown else _state(dv, n_partial, stats, base=va),
+        by_repo=by_repo['data_io'], keys_by_repo=_repo_lists(dio_repo), instances=_cap_inst(dio_inst),
         evidence=[L.evidence(_repo_by_key(person, r['repo']), (r['best'][2].get('load_ff') or r['best'][0]).path, (r['best'][2].get('load_ff') or r['best'][0]).line(r['best'][2]['load'][0]), rule='frontend.data_io.flow' + RULE_V,
                              note='loading ' + '+'.join(r['best'][2]['how'][:3]) + f" / err {(r['best'][2].get('err_ff') or r['best'][0]).path}:{(r['best'][2].get('err_ff') or r['best'][0]).line(r['best'][2]['err'][0])}") for r in dio_rows if r['ok']][:MAX_EVID],
-        definition='「문서」 API 연동 중 로딩 중 표시와 실패 처리까지 한 곳 수. 「제안」(A, B-34②): API 키마다, 그 API를 부르는 곳(직접 호출, API 모듈 함수를 부르는 화면·훅 인자 1단계, (2026-11-26) 커스텀 훅 useX의 queryFn·mutationFn이면 그 훅을 부르는 화면(훅 2단계까지)에서 받은 isPending·isLoading·isError·error를 화면에 쓰는지 + 훅 옵션·훅 인자·mutate 호출의 onError·catch가 보이는 처리인지)의 같은 흐름(감싼 함수 최대 3단계, 컴포넌트 함수 전까지)에서 로딩 표시(로딩 상태를 바꾸고 화면에 씀·라이브러리 isLoading을 화면에 씀·DOM 스피너/글자/버튼 비활성)와 사용자에게 보이는 실패 처리(catch·.catch·if(!res.ok)·onError 안의 alert·toast·오류 상태(화면에 씀)·이동·DOM 글자; console만이면 X)를 찾는다. 근거 두 줄 모두 내 줄. 최대 = API 연동 수.',
-        notes=f"규칙이 못 이은 키(흔적 있음, S5) {n_partial} · 전역 실패 처리 근거: 인터셉터·에러 경계가 있는 레포의 키는 C 후보로만 셈",
+        definition='「문서」 API 연동 중 로딩 중 표시와 실패 처리까지 한 곳 수. 「제안」(A, B-34②): API 키마다, 그 API를 부르는 곳(직접 호출, API 모듈 함수를 부르는 화면·훅 인자 1단계, (2026-11-26) 커스텀 훅 useX의 queryFn·mutationFn이면 그 훅을 부르는 화면(훅 2단계까지)에서 받은 isPending·isLoading·isError·error를 화면에 쓰는지 + 훅 옵션·훅 인자·mutate 호출의 onError·catch가 보이는 처리인지)의 같은 흐름(감싼 함수 최대 3단계, 컴포넌트 함수 전까지)에서 로딩 표시(로딩 상태를 바꾸고 화면에 씀·라이브러리 isLoading을 화면에 씀·DOM 스피너/글자/버튼 비활성)와 사용자에게 보이는 실패 처리(catch·.catch·if(!res.ok)·onError 안의 alert·toast·오류 상태(화면에 씀)·이동·DOM 글자; console만이면 X)를 찾는다. 근거 두 줄 모두 내 줄. 최대 = API 연동 수. 모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정). 모바일 데이터 송수신은 재지 않아 모름: 웹 화면의 API 키만 보고, 그 값이 0인데 모바일 앱 코드(stats.mobile.repos)가 있으면(모바일 API 호출 곳이 0곳이어도) 0이 아니라 값 없음(unknown_mobile). 1 이상이면 그 값 그대로.',
+        notes=f"규칙이 못 이은 키(흔적 있음, S5) {n_partial} · 전역 실패 처리 근거: 인터셉터·에러 경계가 있는 레포의 키는 C 후보로만 셈 · 모바일 API 호출 {n_mob_sites}곳(키 {len(mobile_keys)}개)의 송수신은 재지 않음",
         alternatives=alt_dio)
     # --- 이벤트 처리
     web_ev = [h for h in ev_rows if not h['mobile']]
@@ -3196,6 +3352,7 @@ def extract(person):
         if mode == 'C':
             return all_sites
     ve = ev_count(web_ev, 'A')
+    ve_all = ev_count(ev_rows, 'A')         # (2판 고침 5) 값 = 웹 + 모바일(아래 alternatives의 '모바일 포함'). 나머지 후보는 웹으로 센 값
     alt_ev = {'A(이름 있는 함수는 한 번 + 인라인은 붙은 곳마다)': ve, 'B(이름 있는 처리 함수만)': ev_count(web_ev, 'B'), 'C(붙은 곳 전부)': ev_count(web_ev, 'C'),
               'A-값만 넣는 인라인(setter만)·넘기기 뺌': ev_count(web_ev, 'A-no-setter'), 'A-DOM 요소만(직접 만든 컴포넌트 콜백 prop 뺌)': ev_count(web_ev, 'A-dom-only'),
               '모바일 포함(A + RN·Flutter·Android·iOS)': ev_count(web_ev + mob_ev, 'A')}
@@ -3203,8 +3360,8 @@ def extract(person):
     ev_inst = []
     seen_named = set()
     for h in sorted(ev_rows, key=lambda h: (not h['mine'], h['repo'], h['ff'].path, h['line'])):
-        st = 'counted' if (h['mine'] and h['kind'] != 'passthrough' and not h['mobile']) else 'excluded'
-        why = '' if st == 'counted' else (' 남의 줄' if not h['mine'] else (' passthrough' if h['kind'] == 'passthrough' else ' 모바일(B-10)'))
+        st = 'counted' if (h['mine'] and h['kind'] != 'passthrough') else 'excluded'      # (2판 고침 5) 모바일도 셈
+        why = '' if st == 'counted' else (' 남의 줄' if not h['mine'] else ' passthrough')
         if st == 'counted' and h['kind'] in ('named', 'named?'):
             kk = (h['repo'], h['ff'].path, h['name'])
             if kk in seen_named:
@@ -3212,13 +3369,13 @@ def extract(person):
             seen_named.add(kk)
         ev_inst.append(dict(repo=h['repo'], path=h['ff'].path, line=h['def_line'] or h['line'], what=f"{h['how']} {h['ev']} {h['kind']}{' '+h['target'] if h['target']=='component' else ''}{why}", status=st))
     data['variables']['events'] = dict(
-        name='이벤트 처리', role='count', value=ve, unit='개(처리 함수)', state=_state(ve, 0, stats),
-        by_repo={rk: ev_count([h for h in web_ev if h['repo'] == rk], 'A') for rk in sorted({h['repo'] for h in web_ev})},
+        name='이벤트 처리', role='count', value=ve_all, unit='개(처리 함수)', state=_state(ve_all, 0, stats),
+        by_repo={rk: ev_count([h for h in ev_rows if h['repo'] == rk], 'A') for rk in sorted({h['repo'] for h in ev_rows})},
         instances=_cap_inst(ev_inst),
         evidence=[L.evidence(_repo_by_key(person, h['repo']), h['ff'].path, h['def_line'] or h['line'], rule='frontend.events.' + h['how'] + RULE_V, note=f"{h['ev']} {h['kind']}")
-                  for h in web_ev if h['mine'] and h['kind'] != 'passthrough'][:MAX_EVID],
-        definition='「문서」 클릭·입력·제출 같은 이벤트를 처리하는 함수 수. 「제안」(A, B-34③): 사용자 상호작용 이벤트(click·input·change·submit·key·mouse·touch·drag 등, 직접 만든 컴포넌트의 on* 콜백 prop 포함, load·error·animation 등 제외)에 붙은 처리 함수. 이름 있는 함수는 (레포, 파일, 이름)마다 한 번(정의 줄이 내 줄), 인라인은 붙은 곳마다 한 번(그 줄이 내 줄). 인라인이 이 파일의 이름 있는 함수 하나만 부르면 그 함수로 셈. 받은 prop을 그대로 넘기는 것(onClick={onClick})은 뺀다. JSX on*·Vue @/v-on·Svelte on:·HTML on*·Angular (ev)·addEventListener·el.onX=·jQuery .on/.click.',
-        notes=f"종류(웹, 내 줄): {dict(kinds)} · 모바일 처리 함수 {ev_count(mob_ev, 'A')}(B-10 결정 전이라 값에 안 넣음)",
+                  for h in ev_rows if h['mine'] and h['kind'] != 'passthrough'][:MAX_EVID],
+        definition='「문서」 클릭·입력·제출 같은 이벤트를 처리하는 함수 수. 「제안」(A, B-34③): 사용자 상호작용 이벤트(click·input·change·submit·key·mouse·touch·drag 등, 직접 만든 컴포넌트의 on* 콜백 prop 포함, load·error·animation 등 제외)에 붙은 처리 함수. 이름 있는 함수는 (레포, 파일, 이름)마다 한 번(정의 줄이 내 줄), 인라인은 붙은 곳마다 한 번(그 줄이 내 줄). 인라인이 이 파일의 이름 있는 함수 하나만 부르면 그 함수로 셈. 받은 prop을 그대로 넘기는 것(onClick={onClick})은 뺀다. JSX on*·Vue @/v-on·Svelte on:·HTML on*·Angular (ev)·addEventListener·el.onX=·jQuery .on/.click. 모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정): React Native on*(위 JSX 규칙)과 Flutter onPressed 등·Android setOn…Listener 등·iOS @IBAction 등(가벼운 정규식, // 줄 주석·/* */ 구역 주석은 뺌)도 같은 방식으로 센다.',
+        notes=f"종류(웹, 내 줄): {dict(kinds)} · 모바일 처리 함수 {ev_count(mob_ev, 'A')} · 모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정). 모바일 데이터 송수신은 재지 않아 모름",
         alternatives=alt_ev)
     # --- 화면 기술 사용 T
     techs = {t: dict(v) for t, v in ui.items() if sum(v.values()) > 0}
@@ -3332,17 +3489,18 @@ def extract(person):
         dict(item='B-35 화면 기술 사용 T', choice='B: 기술마다 T/F(언어형은 내 줄 1줄 이상)', why='웹 화면 코드가 있으면 HTML·CSS는 거의 늘 T라 \'하나라도\'(A)는 가르는 힘이 없다. 공고 대조에 기술별 값이 필요하다. N줄 문턱(C)은 숫자를 지어내야 해서 줄 수만 낸다.',
              alternatives=data['variables']['ui_tech']['alternatives']),
         dict(item='내 줄 정의', choice='지금 남은 내 줄(분석 브랜치 끝 blame)', why='API·이벤트는 코드 구조(호출·정의)로 세므로 끝 판의 구문에서 찾고 그 줄 주인을 본다(부록 A7 \'내 코드 = 분석 브랜치 끝의 내 줄\'). 지운 코드(내 커밋이 바꾼 줄)는 구조를 다시 세울 수 없다(재지 않음, N/A).',
-             alternatives={'지금 남은 내 줄': va, '내 커밋이 바꾼 줄': None}),
-        dict(item='B-10 범위', choice='Next.js 서버 코드·서버 폴더·서버 프레임워크 import 파일은 뺌. 모바일은 값에 안 넣고 따로 셈((2026-11-26 고침 2) Expo·React Native 앱 코드 포함: react-native·expo import가 있는 파일, 가장 가까운 패키지 폴더가 Expo/RN 앱(app.json expo·app.config Expo 설정·package.json expo/react-native 의존성)인 파일)',
-             why='모바일은 규칙이 가벼운 정규식뿐이고(Flutter·Android·iOS) 아래 값이 0이거나 작으면 넣어도 차이가 없다. 사람들의 모바일 몫을 보고 사용자가 정한다. Expo·RN 앱도 웹 화면이 아니라 앱이라 같은 결정을 따른다. 웹과 같은 API를 앱도 부르면 웹 쪽 키는 그대로 남는다.',
+             alternatives={'지금 남은 내 줄': api_value, '내 커밋이 바꾼 줄': None}),
+        dict(item='B-10 범위', choice='Next.js 서버 코드·서버 폴더·서버 프레임워크 import 파일은 뺌. 모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정). 모바일 데이터 송수신은 재지 않아 모름. 모바일 앱 코드의 API 연동·이벤트를 값에 넣고 몫은 stats.mobile에도 따로 셈((2026-11-26 고침 2) Expo·React Native 앱 코드: react-native·expo import가 있는 파일, 가장 가까운 패키지 폴더가 Expo/RN 앱(app.json expo·app.config Expo 설정·package.json expo/react-native 의존성)인 파일. Flutter·Android·iOS는 가벼운 정규식(주석은 뺌))',
+             why='사용자 결정(2026-11-26): 모바일 앱 코드에서 프론트 개발을 했으면 넣는다(2판 고침 5로 코드에 반영). 모바일 송수신(로딩 표시·실패 처리)은 모바일 규칙이 없어 0이 아니라 모름이다(부록 A 12번): 웹 송수신 값이 0인데 모바일 앱 코드(stats.mobile.repos)가 있으면 값 없음. API 연동도 웹·모바일 키가 0개인데 모바일 앱 코드가 있으면(모바일 API 호출 곳이 0곳이어도. 최종 검토 고침) 0이 아니라 값 없음(확인된 것만 세고 모름 n개). 같은 프로젝트에서 웹과 앱이 같은 API를 부르면 한 번만 센다(웹 키 ∪ 모바일 키).',
              alternatives={'웹만(API·이벤트)': [va, ve], '모바일 포함(API·이벤트)': [alt_api['모바일 포함(C + Expo·RN·Flutter·Android·iOS 앱만 부르는 키)'], alt_ev['모바일 포함(A + RN·Flutter·Android·iOS)']],
                            '모바일 파일 수(스택별)': dict(stats['mobile'])}),
     ]
     st = dict(stats)
     st['excluded'] = dict(stats['excluded'])
-    st['mobile'] = dict(files=dict(stats['mobile']), my_files=mob['my_files'], my_lines=mob['my_lines'], api_keys=len(mobile_keys), api_keys_app_only=len(mobile_only),
+    st['mobile'] = dict(files=dict(stats['mobile']), repos=sorted(mobile_repos), my_files=mob['my_files'], my_lines=mob['my_lines'], api_keys=len(mobile_keys), api_keys_app_only=len(mobile_only),
                         api_sites=mob['api_sites'] + len(mobile_rows['api']), api_unresolved=mob['api_unresolved'], baas_sites=mob['baas_sites'], events=ev_count(mob_ev, 'A'),
-                        note='(2026-11-26 고침 2) B-10: Expo·RN·Flutter·Android·iOS 앱 코드는 값에 안 넣고 여기서만 셈. api_keys_app_only = 웹 키에 없는 앱 키')
+                        api_sites_by_repo={k: v for k, v in sorted(mobile_sites.items()) if v},
+                        note='모바일 앱 코드 포함(2판 고침 5, 2026-11-26 결정). 모바일 데이터 송수신은 재지 않아 모름. Expo·RN·Flutter·Android·iOS 앱 코드의 API 연동·이벤트는 값에 넣고 몫을 여기에도 셈((2026-11-26 고침 2)부터). repos = 내 줄이 있는 모바일 앱 코드 파일이 있는 레포. api_keys_app_only = 웹 키에 없는 앱 키. api_sites_by_repo = 레포별 내 줄의 모바일 API 호출 곳 수(RN HTTP·BaaS SDK·mobile_scan, 주소를 풀었든 못 풀었든. 정적 파일 요청은 API 호출이 아니라 뺌; 합 = api_sites + baas_sites - RN 정적 파일 요청 수)')
     st['s5'] = dict(has_trace=collections.Counter(t['var'] for t in targets if t['trace'] == 'has_trace'), no_trace=collections.Counter(t['var'] for t in targets if t['trace'] == 'no_trace'))
     st['s5'] = {k: dict(v) for k, v in st['s5'].items()}
     st['api_unresolved_sites'] = unres_n
@@ -3403,6 +3561,11 @@ def _api_evid(person, keys):
 def _cap_inst(inst):
     inst = sorted(inst, key=lambda x: {'counted': 0, 's5': 1, 'excluded': 2}.get(x['status'], 3))
     return inst[:MAX_INST]
+
+
+def _repo_lists(hashes_by_repo):
+    """(2판 고침 3) {레포 키: 키 해시 모음} -> {레포 키: 정렬한 해시 목록}(레포 키 차례). 목록이 빈 레포는 넣지 않는다."""
+    return {k: sorted(v) for k, v in sorted(hashes_by_repo.items()) if v}
 
 
 def _state(v, unres, stats, base=None):
@@ -3552,8 +3715,9 @@ def finalize(person, data, answers):
             except (TypeError, ValueError):
                 add[var] += 1
             from_llm[var].append(t['target_id'])
-    # API: 규칙 키(해시)와 같으면 더하지 않는다(같은 API는 한 번)
+    # API: 규칙 키(해시)와 같으면 더하지 않는다(같은 API는 한 번). (2판 고침 5) 규칙 키 = 웹 키 ∪ 모바일 키
     rule_hashes = set(V['api_calls'].get('key_hashes') or [])
+    rule_hashes.update(h for hs in (V['api_calls'].get('mobile_keys_by_repo') or {}).values() for h in hs)
     projects = (d.get('stats') or {}).get('projects') or {}
     fresh = set()
     for (rk, meth, path) in api_new:
@@ -3563,9 +3727,11 @@ def finalize(person, data, answers):
     add['api_calls'] += len(fresh)
     for var in ('api_calls', 'data_io', 'events'):
         v = V[var]
-        base = v['value'] or 0
+        # (2판 고침 5) 재지 않은 모바일 송수신(unknown_mobile)은 LLM이 더한 값이 없으면 None(모름) 그대로
+        keep_none = v['value'] is None and v.get('state') == 'unknown_mobile' and not from_llm[var]
+        base = None if keep_none else (v['value'] or 0)
         v['value_rule'] = base
-        v['value'] = base + add[var]
+        v['value'] = None if keep_none else base + add[var]
         if from_llm[var]:
             v['state'] = 'value_llm'
             v['from_llm'] = from_llm[var]

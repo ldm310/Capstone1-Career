@@ -1,10 +1,12 @@
 import { redirect, notFound } from "next/navigation";
 import { user, isGuest } from "@/lib/server/store";
 import { memberRole } from "@/lib/server/notices";
+import { lvStatEnabled } from "@/lib/server/lv-stat";
 import { ExtractionReviewBoard } from "@/components/admin/extraction-review-board";
 import { NoticeBoard } from "@/components/notices/notice-board";
 import { ClosedPostingsBoard } from "@/components/admin/closed-postings-board";
 import { PostingPublicationBoard } from "@/components/admin/posting-publication-board";
+import { LvMappingBoard } from "@/components/admin/lv-mapping-board";
 import "../../admin-review.css";
 import "../../notices.css";
 
@@ -17,6 +19,9 @@ export default async function Admin({
   if (!current || isGuest(current.id)) redirect("/sign-in");
   if ((await memberRole(current.id)) !== "ADMIN") notFound();
   const { tab } = await searchParams;
+  // LV 공고 줄 매핑(스테이징 LV 서비스)은 스테이징 스위치가 켜진 서버에서만 연다. 운영에 죽은 탭이 보이지 않게
+  // 탭 목록(featureSections.admin.tabs)에는 넣지 않는다.
+  if (tab === "lv-mapping" && !lvStatEnabled()) notFound();
   return tab === "postings" ? (
     <PostingPublicationBoard />
   ) : tab === "skipped" ? (
@@ -25,6 +30,8 @@ export default async function Admin({
     <ClosedPostingsBoard />
   ) : tab === "notices" ? (
     <NoticeBoard />
+  ) : tab === "lv-mapping" ? (
+    <LvMappingBoard />
   ) : (
     <ExtractionReviewBoard />
   );

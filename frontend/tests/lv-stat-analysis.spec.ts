@@ -13,7 +13,9 @@ import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { demoAccount } from "@/lib/server/demo-account";
 import examples from "@/mock/reviewed-keyword-examples.json";
-import type { LvJob, LvProfile } from "@/types/lv-stat";
+import type { LvAnyProfile, LvJob, LvPhase2, LvProfile } from "@/types/lv-stat";
+import type { PostingLevels } from "@/types/posting-level";
+import { key, v2Profile } from "./fixtures/lv-stat-v2";
 
 // GitHub 계정 LV 분석 요청 API(/api/lv-stat/analysis)를 dev 서버로 시험한다. 로그인은 다른 e2e 시험처럼
 // /api/account 가입·로그인이다. 분석 작업자는 돌지 않는다(요청은 queued로 남고 GitHub에 가지 않는다).
@@ -373,8 +375,16 @@ test.describe("analysis screen", () => {
     "AI 기술 LV 0.0",
   ];
   type Reply = { status: number; json: unknown };
+  // 본문 글을 그대로 주는 답(JSON이 아닌 답을 흉내 낼 때).
+  type Raw = { status: number; body: string; contentType: string };
   // GET 답으로 "lost"를 두면 답하지 않고 연결을 끊는다(fetch가 실패한다).
-  type Answer = Reply | "lost";
+  type Answer = Reply | Raw | "lost";
+  // 200인데 JSON이 아닌 답(앞단 프록시가 준 HTML 쪽 같은 것, 합성).
+  const notJson: Raw = {
+    status: 200,
+    body: "<html>합성 프록시 쪽</html>",
+    contentType: "text/html",
+  };
 
   // 화면 시험의 요청 id. 끝난 요청의 결과(profile.jobId)는 이 id다(작업자가 쓰는 그대로).
   const screenJobId = "00000000-0000-4000-8000-000000000012";
@@ -392,7 +402,7 @@ test.describe("analysis screen", () => {
   }
   const reading = (
     fields: Partial<LvJob>,
-    profile: LvProfile | null = null,
+    profile: LvAnyProfile | null = null,
   ) => ({
     status: 200,
     json: { job: job(fields), profile },
@@ -437,6 +447,13 @@ test.describe("analysis screen", () => {
   async function settle(page: Page) {
     await page.waitForTimeout(500);
   }
+  // 시간을 5초씩 1분 넘긴다. 매번 settle로 틈을 주므로, 그사이 읽기가 잡혔다면 그 요청도 센다(더 읽지 않는지 볼 때).
+  const runFor60s = async (page: Page) => {
+    for (let step = 0; step < 12; step++) {
+      await page.clock.runFor(5000);
+      await settle(page);
+    }
+  };
 
   test("signed-out visitors see the login prompt instead of the form, above the existing flow", async ({
     page,
@@ -560,8 +577,8 @@ test.describe("analysis screen", () => {
     expect(api.calls.get).toBe(first + 2);
   });
 
-  // 끝난 요청인데 결과가 그 요청의 것이 아니면(다른 분석의 결과이거나 없음) 아직 끝나지 않은 것으로 보고 같은 간격으로 더 읽는다.
-  async function startedThenDone(page: Page, stale: LvProfile | null) {
+  // 회원이 /analysis를 열고 주소를 넣어 분석 시작을 누를 수 있게 된 뒤 시계를 멈춘다. first는 그때까지 읽은 수다.
+  async function started(page: Page) {
     await account(page, true);
     const api = await analysisApi(page);
     await page.clock.install({ time: loaded });
@@ -572,15 +589,21 @@ test.describe("analysis screen", () => {
     await expect(start).toBeEnabled();
     await page.clock.pauseAt(paused);
     const first = api.calls.get;
-    api.answerGet(reading({ status: "done", stage: "끝" }, stale));
-    await start.click();
-    await expect(block.getByRole("status")).toHaveText("대기");
-    // 5초마다 한 번 읽는다. 다음 차례를 잡을 틈을 준 뒤 시간을 넘긴다.
+    // 5초마다 한 번 읽는다: 시간을 넘기고 first + count번째 읽기가 닿기를 기다린 뒤, 다음 차례를 잡을 틈을 준다.
     const readAgain = async (count: number) => {
       await page.clock.runFor(5000);
       await expect.poll(() => api.calls.get).toBe(first + count);
       await settle(page);
     };
+    return { api, block, start, first, readAgain };
+  }
+
+  // 끝난 요청인데 결과가 그 요청의 것이 아니면(다른 분석의 결과이거나 없음) 아직 끝나지 않은 것으로 보고 같은 간격으로 더 읽는다.
+  async function startedThenDone(page: Page, stale: LvAnyProfile | null) {
+    const { api, block, start, first, readAgain } = await started(page);
+    api.answerGet(reading({ status: "done", stage: "끝" }, stale));
+    await start.click();
+    await expect(block.getByRole("status")).toHaveText("대기");
     return { api, block, first, readAgain };
   }
 
@@ -624,8 +647,8 @@ test.describe("analysis screen", () => {
     expect(api.calls.get).toBe(first + 4);
   });
 
-  // 결과를 기다리며 다시 읽는 동안 GET이 401·404·그 밖의 오류로 답하거나 연결이 끊기면, POST 401처럼 요청과 결과를 비우고
-  // 기다림을 끝낸다(같은 답이 계속 오면 5초마다 끝없이 읽지 않게). 그 뒤 시간을 5초씩 1분 넘기며 읽은 수를 센다.
+  // 결과를 기다리며 다시 읽는 동안 GET이 401·404로 답하면 POST 401처럼 요청과 결과를 비우고 기다림을 바로 끝낸다
+  // (CONTRACT '읽는 차례'). 그 밖의 실패는 끝내지 않고 더 읽는 3번 중 하나로 센다(아래 시험). 그 뒤 시간을 1분 넘기며 읽은 수를 센다.
   const waitEnders: {
     answer: Answer;
     what: string;
@@ -655,24 +678,6 @@ test.describe("analysis screen", () => {
         await expect(page.locator(".analysis-flow")).toBeVisible();
       },
     },
-    {
-      answer: { status: 500, json: { error: "합성 서버 오류" } },
-      what: "a 500",
-      then: "shows the API's error",
-      check: async (_page, block) => {
-        await expect(block.getByRole("alert")).toHaveText("합성 서버 오류");
-      },
-    },
-    {
-      answer: "lost",
-      what: "a lost connection",
-      then: "asks to check the connection",
-      check: async (_page, block) => {
-        await expect(block.getByRole("alert")).toHaveText(
-          "연결을 확인해 주세요.",
-        );
-      },
-    },
   ];
   for (const { answer, what, then, check } of waitEnders) {
     test(`while a done job waits for its result, ${what} ends the wait: the block ${then} and reading stops`, async ({
@@ -686,15 +691,549 @@ test.describe("analysis screen", () => {
       await readAgain(1);
       api.answerGet(answer);
       await readAgain(2);
-      for (let step = 0; step < 12; step++) {
-        await page.clock.runFor(5000);
-        await settle(page);
-      }
+      await runFor60s(page);
       expect(api.calls.get).toBe(first + 2);
       await check(page, block);
       await expect(block.getByRole("listitem")).toHaveCount(0);
     });
   }
+
+  test("while a done job waits for its result, a 500 counts as one of the 3 extra reads: its error shows, reading goes on, and the next read's result shows the summary", async ({
+    page,
+  }) => {
+    const { api, block, first, readAgain } = await startedThenDone(
+      page,
+      syntheticProfile("screen-member"),
+    );
+    await readAgain(1);
+    api.answerGet({ status: 500, json: { error: "합성 서버 오류" } });
+    await readAgain(2);
+    await expect(block.getByRole("alert")).toHaveText("합성 서버 오류");
+    await expect(block.getByRole("listitem")).toHaveCount(0);
+    api.answerGet(
+      reading(
+        { status: "done", stage: "끝" },
+        syntheticProfile("screen-member", screenJobId),
+      ),
+    );
+    await readAgain(3);
+    await expect(block.getByRole("listitem")).toHaveText(summary);
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    await runFor60s(page);
+    expect(api.calls.get).toBe(first + 3);
+  });
+
+  for (const { answer, what } of [
+    { answer: "lost" as const, what: "a lost connection" },
+    { answer: notJson, what: "a 200 that is not JSON" },
+  ]) {
+    test(`while a done job waits for its result, ${what} on every extra read stops reading after 3 more reads and asks to check the connection`, async ({
+      page,
+    }) => {
+      const { api, block, first, readAgain } = await startedThenDone(
+        page,
+        syntheticProfile("screen-member"),
+      );
+      await readAgain(1);
+      api.answerGet(answer);
+      for (let count = 2; count <= 4; count++) await readAgain(count);
+      await runFor60s(page);
+      expect(api.calls.get).toBe(first + 4);
+      await expect(block.getByRole("alert")).toHaveText(
+        "연결을 확인해 주세요.",
+      );
+      await expect(block.getByRole("listitem")).toHaveCount(0);
+    });
+  }
+
+  test("while a job runs, a 500 shows its error and reading goes on every 5 seconds until an answer clears it", async ({
+    page,
+  }) => {
+    const { api, block, start, first } = await started(page);
+    await start.click();
+    await expect(block.getByRole("status")).toHaveText("대기");
+    api.answerGet({ status: 500, json: { error: "합성 서버 오류" } });
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("alert")).toHaveText("합성 서버 오류");
+    await expect(block.getByRole("status")).toHaveText("대기");
+    api.answerGet(
+      reading({
+        status: "running",
+        stage: "색인",
+        progress: { done: 1, total: 3 },
+      }),
+    );
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("status")).toHaveText("색인 (1/3)");
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    expect(api.calls.get).toBe(first + 2);
+  });
+
+  test("while a job runs, a 200 that is not JSON does not break the block: it asks to check the connection and reading goes on", async ({
+    page,
+  }) => {
+    const { api, block, start, first } = await started(page);
+    await start.click();
+    await expect(block.getByRole("status")).toHaveText("대기");
+    api.answerGet(notJson);
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    await expect(block.getByRole("status")).toHaveText("대기");
+    api.answerGet(
+      reading({
+        status: "running",
+        stage: "색인",
+        progress: { done: 1, total: 3 },
+      }),
+    );
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("status")).toHaveText("색인 (1/3)");
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    expect(api.calls.get).toBe(first + 2);
+  });
+
+  const busy = "이미 분석 중이에요. 끝나면 다시 시도해 주세요.";
+  // 분석 시작이 409(이미 분석 중)로 답하면 그 글을 보이고, 진행 중인 요청을 곧바로 한 번 읽어 따라간다. 글은 읽은 답이
+  // 진행 글로 보인 뒤에 본다(그 답이 글을 지우지 않았는지).
+  async function followedAfter409(page: Page) {
+    const { api, block, start, first, readAgain } = await started(page);
+    api.answerPost({ status: 409, json: { error: busy } });
+    api.answerGet(
+      reading({
+        status: "running",
+        stage: "레포 받기",
+        progress: { done: 1, total: 4 },
+      }),
+    );
+    await start.click();
+    await expect(block.getByRole("status")).toHaveText("레포 받기 (1/4)");
+    await expect(block.getByRole("alert")).toHaveText(busy);
+    expect(api.calls.get).toBe(first + 1);
+    await expect(start).toBeDisabled();
+    return { api, block, first, readAgain };
+  }
+
+  test("a 409 shows the API's error and reads the running job at once, then every 5 seconds", async ({
+    page,
+  }) => {
+    const { api, block, first } = await followedAfter409(page);
+    api.answerGet(
+      reading({
+        status: "running",
+        stage: "색인",
+        progress: { done: 2, total: 4 },
+      }),
+    );
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("status")).toHaveText("색인 (2/4)");
+    await expect(block.getByRole("alert")).toHaveText(busy);
+    expect(api.calls.get).toBe(first + 2);
+  });
+
+  test("a 409 whose follow-up read is lost keeps showing the API's error", async ({
+    page,
+  }) => {
+    const { api, block, start, first } = await started(page);
+    api.answerPost({ status: 409, json: { error: busy } });
+    api.answerGet("lost");
+    await start.click();
+    // 보내기가 다 끝난 뒤(곧바로 한 읽기가 끊긴 뒤)에 본다.
+    await expect(start).toBeEnabled();
+    expect(api.calls.get).toBe(first + 1);
+    await expect(block.getByRole("alert")).toHaveText(busy);
+    await expect(block.getByRole("status")).toHaveText("");
+  });
+
+  test("after a 409 the block follows the job to its end: the summary shows, the 409 text goes and reading stops", async ({
+    page,
+  }) => {
+    const { api, block, first } = await followedAfter409(page);
+    api.answerGet(
+      reading(
+        { status: "done", stage: "끝", progress: { done: 4, total: 4 } },
+        syntheticProfile("screen-member", screenJobId),
+      ),
+    );
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("listitem")).toHaveText(summary);
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    await expect(block.getByRole("status")).toHaveText("");
+    await runFor60s(page);
+    expect(api.calls.get).toBe(first + 2);
+  });
+
+  test("after a 409, a followed job that fails shows the worker's error and 다시 시도 without the 409 text", async ({
+    page,
+  }) => {
+    const { api, block } = await followedAfter409(page);
+    api.answerGet(
+      reading({ status: "failed", stage: "실패", error: "합성 분석 실패" }),
+    );
+    await page.clock.runFor(5000);
+    await expect(
+      block.getByRole("button", { name: "다시 시도", exact: true }),
+    ).toBeVisible();
+    await expect(block.getByRole("alert")).toHaveText(["합성 분석 실패"]);
+  });
+
+  test("after a 409, a failed read while the job runs shows its own error in place of the 409 text, which does not come back", async ({
+    page,
+  }) => {
+    const { api, block, first } = await followedAfter409(page);
+    api.answerGet({ status: 500, json: { error: "합성 서버 오류" } });
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("alert")).toHaveText("합성 서버 오류");
+    await expect(block.getByRole("status")).toHaveText("레포 받기 (1/4)");
+    api.answerGet(
+      reading({
+        status: "running",
+        stage: "색인",
+        progress: { done: 2, total: 4 },
+      }),
+    );
+    await page.clock.runFor(5000);
+    await expect(block.getByRole("status")).toHaveText("색인 (2/4)");
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    expect(api.calls.get).toBe(first + 3);
+  });
+
+  test("after a 409, a 401 while the job runs shows the login prompt without the 409 text", async ({
+    page,
+  }) => {
+    const { api, block } = await followedAfter409(page);
+    api.answerGet({ status: 401, json: { error: "로그인이 필요합니다." } });
+    await page.clock.runFor(5000);
+    await expect(
+      block.getByRole("link", { name: "로그인, 회원가입" }),
+    ).toBeVisible();
+    await expect(block.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("after a 409, a followed job that is done without its result shows each failed extra read's text, and the last one when reading stops", async ({
+    page,
+  }) => {
+    const { api, block, first, readAgain } = await followedAfter409(page);
+    // done인데 결과는 다른 분석의 것이다: 그 요청의 결과를 기다리며 3번 더 읽는다.
+    api.answerGet(
+      reading(
+        { status: "done", stage: "끝" },
+        syntheticProfile("screen-member"),
+      ),
+    );
+    await readAgain(2);
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    api.answerGet(notJson);
+    await readAgain(3);
+    await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    api.answerGet("lost");
+    await readAgain(4);
+    await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    api.answerGet({ status: 500, json: { error: "합성 서버 오류" } });
+    await readAgain(5);
+    await runFor60s(page);
+    expect(api.calls.get).toBe(first + 5);
+    await expect(block.getByRole("alert")).toHaveText("합성 서버 오류");
+    await expect(block.getByRole("listitem")).toHaveCount(0);
+  });
+
+  test("a 409 while a done job waits for its result: a lost follow-up read is one of the 3 extra reads and shows the connection text, not the 409 text", async ({
+    page,
+  }) => {
+    const { api, block, first, readAgain } = await startedThenDone(
+      page,
+      syntheticProfile("screen-member"),
+    );
+    await readAgain(1);
+    api.answerPost({ status: 409, json: { error: busy } });
+    api.answerGet("lost");
+    await block.getByRole("button", { name: "분석 시작", exact: true }).click();
+    await expect.poll(() => api.calls.get).toBe(first + 2);
+    await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    await runFor60s(page);
+    expect(api.calls.get).toBe(first + 4);
+    await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    await expect(block.getByRole("listitem")).toHaveCount(0);
+  });
+
+  // 분석 칸의 경쟁자 안내와 2판 결과 표시. 안내 줄은 칸을 그릴 때 늘 있다(로그인 안내와 입력 칸 모두).
+  const notice = "★한 공고의 경쟁자 평균에 이름 없이 들어갑니다(3명 이상일 때)";
+  test("the block says starred postings use the result without names, for visitors and members", async ({
+    page,
+  }) => {
+    await account(page, false);
+    const api = await analysisApi(page);
+    api.answerGet({ status: 401, json: { error: "로그인이 필요합니다." } });
+    await page.goto("/analysis");
+    const block = page.getByRole("region", { name: title });
+    await expect(
+      block.getByRole("link", { name: "로그인, 회원가입" }),
+    ).toBeVisible();
+    await expect(block).toContainText(notice);
+    api.answerGet({ status: 200, json: { job: null, profile: null } });
+    await page.reload();
+    await expect(
+      block.getByPlaceholder("https://github.com/아이디"),
+    ).toBeVisible();
+    await expect(block).toContainText(notice);
+  });
+
+  test("a v1 result shows the re-analyse hint under the summary (Review Focus 1)", async ({
+    page,
+  }) => {
+    await account(page, true);
+    const api = await analysisApi(page);
+    api.answerGet(
+      reading(
+        { status: "done", stage: "끝" },
+        syntheticProfile("screen-member", screenJobId),
+      ),
+    );
+    await page.goto("/analysis");
+    const block = page.getByRole("region", { name: title });
+    await expect(block.getByRole("listitem")).toHaveText(summary);
+    await expect(block).toContainText("다시 분석하면 기술별 역량이 나옵니다");
+    await expect(block).not.toContainText("기술별 계산 중");
+  });
+
+  // 2판 결과(합성 v2Profile)를 이 화면의 요청(screenJobId)이 낸 것으로 두고 기술별 계산(phase2) 상태만 바꾼다.
+  const inPhase2 = (phase2: LvPhase2) =>
+    v2Profile("screen-member", (p) => {
+      p.jobId = screenJobId;
+      p.phase2 = phase2;
+    });
+  // 분석을 요청하고, 다음 읽기에서 끝난 요청과 아직 2단계(phase2 running)인 2판 결과를 받는다. first는 그 읽기까지 읽은
+  // 수다. 시계는 started가 걸린 읽기가 없을 때 멈춘다(pauseAt이 걸린 타이머를 한 번 쏘지 않게).
+  async function inPhase2Wait(page: Page) {
+    const { api, block, start, first, readAgain } = await started(page);
+    await start.click();
+    await expect(block.getByRole("status")).toHaveText("대기");
+    api.answerGet(
+      reading({ status: "done", stage: "끝" }, inPhase2("running")),
+    );
+    await readAgain(1);
+    await expect(block).toContainText("기술별 계산 중");
+    return { api, block, first: first + 1 };
+  }
+  // 2단계를 24번(「Claude 임시값」 phase2Reads) 더 읽어도 끝나지 않아 읽기를 멈췄을 때의 안내.
+  const refresh = "새로 고치면 다시 확인합니다";
+
+  test("a result still in phase 2 shows its summary with 기술별 계산 중 and reads every 30 seconds until phase 2 is done", async ({
+    page,
+  }) => {
+    const { api, block, first } = await inPhase2Wait(page);
+    await expect(block.getByRole("listitem")).toHaveCount(7); // 2판 결과도 읽는다
+    await expect(block.getByRole("alert")).toHaveCount(0);
+    await expect(block).not.toContainText(
+      "다시 분석하면 기술별 역량이 나옵니다",
+    );
+    await page.clock.runFor(29900);
+    await settle(page);
+    expect(api.calls.get).toBe(first);
+    api.answerGet(reading({ status: "done", stage: "끝" }, inPhase2("done")));
+    await page.clock.runFor(100);
+    await expect.poll(() => api.calls.get).toBe(first + 1);
+    await expect(block).not.toContainText("기술별 계산 중");
+    await page.clock.runFor(60000);
+    await settle(page);
+    expect(api.calls.get).toBe(first + 1);
+    await expect(block.getByRole("listitem")).toHaveCount(7);
+    await expect(block).not.toContainText(refresh);
+    await expect(block).not.toContainText(
+      "다시 분석하면 기술별 역량이 나옵니다",
+    );
+  });
+
+  test("phase 2 that never ends stops reading after 24 more reads and says a refresh checks again", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const { api, block, first } = await inPhase2Wait(page);
+    for (let count = 1; count <= 24; count++) {
+      // 읽는 동안에는 새로 고침 안내가 없다(24번째 읽기 바로 전까지).
+      await expect(block).not.toContainText(refresh);
+      await page.clock.runFor(30000);
+      await expect.poll(() => api.calls.get).toBe(first + count);
+      await settle(page);
+    }
+    await page.clock.runFor(120000);
+    await settle(page);
+    expect(api.calls.get).toBe(first + 24);
+    await expect(block.getByRole("listitem")).toHaveCount(7);
+    await expect(block).toContainText("기술별 계산 중");
+    await expect(block).toContainText(refresh);
+    await expect(block.getByRole("alert")).toHaveCount(0);
+  });
+
+  // 작업자는 다시 켤 때마다 기술별 계산 중(running)이던 결과를 skipped로 닫는다(배포마다 다시 켜짐). 그런 결과와
+  // 시간 상한에 닿은 결과(cut)에도 왜 이름 줄이 모름인지 안내한다.
+  const cutHint = "시간 상한에 닿아 일부 기술은 모름입니다";
+  for (const { phase2, hint, not } of [
+    {
+      phase2: "skipped" as const,
+      hint: "다시 분석하면 기술별 역량이 나옵니다",
+      not: cutHint,
+    },
+    {
+      phase2: "cut" as const,
+      hint: cutHint,
+      not: "다시 분석하면 기술별 역량이 나옵니다",
+    },
+  ])
+    test(`a v2 result whose phase 2 is ${phase2} shows its hint under the summary`, async ({
+      page,
+    }) => {
+      await account(page, true);
+      const api = await analysisApi(page);
+      api.answerGet(reading({ status: "done", stage: "끝" }, inPhase2(phase2)));
+      await page.goto("/analysis");
+      const block = page.getByRole("region", { name: title });
+      await expect(block.getByRole("listitem")).toHaveCount(7);
+      await expect(block.locator(".github-lv-hint")).toHaveText([hint]);
+      await expect(block).not.toContainText(not);
+      await expect(block).not.toContainText("기술별 계산 중");
+      await expect(block).not.toContainText(refresh);
+    });
+
+  // 기술별 계산 중인 2판 결과를 보이는데 다시 읽지 않는 때(마지막 요청이 실패했거나 요청이 없음)에도 새로 고침 안내를 더한다.
+  for (const { what, reply } of [
+    {
+      what: "a failed latest job",
+      reply: reading(
+        { status: "failed", stage: "실패", error: "합성 실패 글" },
+        v2Profile("screen-member", (p) => {
+          p.phase2 = "running";
+        }),
+      ),
+    },
+    {
+      what: "no job",
+      reply: {
+        status: 200,
+        json: { job: null, profile: inPhase2("running") },
+      },
+    },
+  ])
+    test(`${what} over a v2 result still in phase 2 shows 기술별 계산 중 with the refresh hint and does not read again`, async ({
+      page,
+    }) => {
+      await account(page, true);
+      const api = await analysisApi(page);
+      api.answerGet(reply);
+      await page.clock.install({ time: loaded });
+      await page.goto("/analysis");
+      const block = page.getByRole("region", { name: title });
+      await expect(block.getByRole("listitem")).toHaveCount(7);
+      await expect(block.locator(".github-lv-hint")).toHaveText([
+        "기술별 계산 중",
+        refresh,
+      ]);
+      await page.clock.pauseAt(paused);
+      const first = api.calls.get;
+      await page.clock.runFor(120000);
+      await settle(page);
+      expect(api.calls.get).toBe(first);
+    });
+
+  test("while a new job is being read, an older v2 result in phase 2 shows 기술별 계산 중 without the refresh hint", async ({
+    page,
+  }) => {
+    const { api, block, start, readAgain } = await started(page);
+    api.answerGet(
+      reading(
+        { status: "running", stage: "레포 받기" },
+        v2Profile("screen-member", (p) => {
+          p.phase2 = "running";
+        }),
+      ),
+    );
+    await start.click();
+    await expect(block.getByRole("status")).toHaveText("대기");
+    await readAgain(1);
+    await expect(block.getByRole("status")).toHaveText("레포 받기");
+    await expect(block.locator(".github-lv-hint")).toHaveText([
+      "기술별 계산 중",
+    ]);
+    await readAgain(2); // 5초마다 다시 읽는 중이다
+    await expect(block).not.toContainText(refresh);
+  });
+
+  for (const { answer, what, error } of [
+    {
+      answer: { status: 500, json: { error: "합성 서버 오류" } } as Answer,
+      what: "a 500",
+      error: "합성 서버 오류",
+    },
+    {
+      answer: "lost" as Answer,
+      what: "a lost connection",
+      error: "연결을 확인해 주세요.",
+    },
+  ]) {
+    test(`during the phase-2 wait, ${what} counts as one of the 24 reads: its error shows, the result stays and reading goes on`, async ({
+      page,
+    }) => {
+      test.setTimeout(90_000);
+      const { api, block, first } = await inPhase2Wait(page);
+      api.answerGet(answer);
+      await page.clock.runFor(30000);
+      await expect.poll(() => api.calls.get).toBe(first + 1);
+      await expect(block.getByRole("alert")).toHaveText(error);
+      await expect(block).toContainText("기술별 계산 중");
+      await expect(block.getByRole("listitem")).toHaveCount(7);
+      await settle(page);
+      for (let count = 2; count <= 24; count++) {
+        await page.clock.runFor(30000);
+        await expect.poll(() => api.calls.get).toBe(first + count);
+        await settle(page);
+      }
+      await page.clock.runFor(120000);
+      await settle(page);
+      expect(api.calls.get).toBe(first + 24);
+      // 실패한 읽기는 결과를 바꾸지 않는다: 그 글·결과·기술별 계산 중이 남고, 읽기를 멈췄으니 새로 고침 안내가 더해진다.
+      await expect(block.getByRole("alert")).toHaveText(error);
+      await expect(block.getByRole("listitem")).toHaveCount(7);
+      await expect(block).toContainText("기술별 계산 중");
+      await expect(block).toContainText(refresh);
+    });
+  }
+
+  // 결과를 기다릴 때처럼 waitEnders(401·404)만 2단계 기다림도 바로 끝낸다.
+  for (const { answer, what, then, check } of waitEnders) {
+    test(`during the phase-2 wait, ${what} ends the wait: the block ${then} and reading stops`, async ({
+      page,
+    }) => {
+      const { api, block, first } = await inPhase2Wait(page);
+      api.answerGet(answer);
+      await page.clock.runFor(30000);
+      await expect.poll(() => api.calls.get).toBe(first + 1);
+      await settle(page);
+      await page.clock.runFor(120000);
+      await settle(page);
+      expect(api.calls.get).toBe(first + 1);
+      await check(page, block);
+      await expect(block.getByRole("listitem")).toHaveCount(0);
+    });
+  }
+
+  test("a done job whose result is another analysis's, still in phase 2, gets only the 3 extra reads, not the phase-2 wait", async ({
+    page,
+  }) => {
+    // 2단계 기다림은 그 요청의 결과일 때만이다. 다른 분석(fixture의 jobId)의 2판 결과는 아직 2단계여도 그 요청의 결과를
+    // 기다리는 3번만 더 읽는다.
+    const { api, block, first, readAgain } = await startedThenDone(
+      page,
+      v2Profile("screen-member", (p) => {
+        p.phase2 = "running";
+      }),
+    );
+    for (let count = 1; count <= 4; count++) await readAgain(count);
+    await runFor60s(page);
+    expect(api.calls.get).toBe(first + 4);
+    await expect(block.getByRole("alert")).toHaveText(
+      "분석 결과를 불러오지 못했어요.",
+    );
+    await expect(block.getByRole("listitem")).toHaveCount(0);
+  });
 
   test("a finished analysis shows the summary when the page opens, without reading again", async ({
     page,
@@ -776,8 +1315,9 @@ test.describe("analysis screen", () => {
     ]) {
       api.answerPost({ status: reply.status, json: { error: reply.error } });
       await start.click();
-      await expect(block.getByRole("alert")).toHaveText(reply.error);
+      // 보내기가 다 끝난 뒤에 본다: 409면 곧바로 한 번 읽는데, 그 답에 요청이 없어도 글은 남는다.
       await expect(start).toBeEnabled();
+      await expect(block.getByRole("alert")).toHaveText(reply.error);
       await expect(input).toHaveValue(address);
       await expect(block.getByRole("status")).toHaveText("");
     }
@@ -788,6 +1328,8 @@ test.describe("analysis screen", () => {
       block.getByRole("link", { name: "로그인, 회원가입" }),
     ).toBeVisible();
     await expect(input).toHaveCount(0);
+    // 앞의 409 글은 다음 요청이 지운다.
+    await expect(block.getByRole("alert")).toHaveCount(0);
     expect(api.calls.posts).toHaveLength(3);
   });
 
@@ -870,139 +1412,74 @@ test.describe("analysis screen", () => {
     expect(api.calls.get).toBe(left);
   });
 
-  test("a posting scored from the analysis shows the labels line, no dummy mark or blue line, and puts each row only on its usedCodes axes", async ({
-    page,
-  }) => {
-    await account(page, true);
-    await page.route("**/api/career", (route) =>
-      route.fulfill({ json: { workspace: { runs: [], documents: [] } } }),
-    );
-    await page.route("**/api/growth", (route) =>
-      route.fulfill({ json: { growth: { reviews: [], tasks: [] } } }),
-    );
-    // 합성 공고 문장. 백엔드+프론트 문장은 프론트 LV가 없어(판정 불가) 백엔드로만 점수를 냈고(usedCodes),
-    // 프론트만 있는 문장은 점수가 없어 행이 없다. 그래서 프론트 축은 없어야 한다.
-    const keywords = [
-      {
-        id: "synthetic-l",
-        text: "합성 문장 하나",
-        codes: ["L"],
-        used: ["L"],
-        score: 50,
-      },
-      {
-        id: "synthetic-bf",
-        text: "합성 문장 둘",
-        codes: ["B", "F"],
-        used: ["B"],
-        score: 40,
-      },
-      {
-        id: "synthetic-d",
-        text: "합성 문장 셋",
-        codes: ["D"],
-        used: ["D"],
-        score: 30,
-      },
-      {
-        id: "synthetic-o",
-        text: "합성 문장 넷",
-        codes: ["O"],
-        used: ["O"],
-        score: 20,
-      },
-      {
-        id: "synthetic-f",
-        text: "합성 문장 다섯",
-        codes: ["F"],
-        used: [],
-        score: null,
-      },
-    ];
-    await page.route("**/api/jobs/keywords?**", (route) =>
-      route.fulfill({
-        json: {
-          source: "SAVED_REVIEW",
-          version: examples.version,
-          keywords: keywords.map((keyword) => ({
-            id: keyword.id,
-            text: keyword.text,
-            categoryCodes: keyword.codes,
-            level: null,
-          })),
-          levelScoringEnabled: true,
-        },
-      }),
-    );
-    await page.route("**/api/jobs/my-levels?**", (route) =>
-      route.fulfill({
-        json: {
-          jobId: "study-demo-backend",
-          taxonomyVersion: examples.version,
-          source: "LV_STAT",
-          levels: keywords
-            .filter((keyword) => keyword.score !== null)
-            .map((keyword) => ({
-              keywordId: keyword.id,
-              text: keyword.text,
-              categoryCodes: keyword.codes,
-              usedCodes: keyword.used,
-              score: keyword.score,
-              referenceScore: null,
-              referenceKind: null,
-              evaluationKind: "CONFIRMED",
-              evaluatedAt: "2026-11-28T00:05:00.000Z",
-            })),
-          sources: [
-            {
-              id: "lv-stat:synthetic-user",
-              kind: "GITHUB",
-              title: "synthetic-user",
-              simulated: false,
-            },
-          ],
-          labels: labelLine.split(" · "),
-          identityVerified: false,
-          methodVersion: "lv-stat-s2-20261127",
-        },
-      }),
-    );
-    await page.goto("/jobs?job=study-demo-backend&demo=low&view=stats");
-    const card = page.locator(".saved-level-radar");
-    const radar = page.getByTestId("saved-level-radar");
-    await expect(radar).toBeVisible();
-    await expect(card).toContainText(labelLine);
-    await expect(card).not.toContainText("(더미)");
-    await expect(
-      radar.locator(
-        '[data-series="reference"], [data-series-point="reference"]',
-      ),
-    ).toHaveCount(0);
-    await expect(radar).toHaveAttribute(
-      "aria-label",
-      "프로그래밍·CS 기초: 내 LV 50.0. 백엔드 개발: 내 LV 40.0. 데이터베이스: 내 LV 30.0. 인프라·배포·운영: 내 LV 20.0",
-    );
-    expect(
-      (await radar
-        .locator('polygon[data-series="mine"]')
-        .getAttribute("points"))!.split(" "),
-    ).toHaveLength(4);
-  });
-
-  // 아래는 분석한 회원(작업 공간 자료는 없음)의 공고 상세 역량 분석 탭. 점수 행이 없는 공고에서도 '분석 자료 미등록'을
-  // 보이지 않아야 한다(분석은 /analysis에서 이미 끝났다).
+  // 아래는 분석한 회원(작업 공간 자료는 없음)의 공고 상세 역량 분석 탭. 화면은 my-levels의 2판 답(약속 C5)으로 그린다:
+  // 축 값은 답의 axes, 파란 선은 reference(경쟁자 평균), 모름 줄은 축의 unknownLines와 unknownAxes다. 점수를 낸 줄이
+  // 없는 공고에서도 '분석 자료 미등록'을 보이지 않아야 한다(분석은 /analysis에서 이미 끝났다).
   const postingStats = "/jobs?job=study-demo-backend&demo=low&view=stats";
   const unregistered = "분석 자료 미등록";
   const emptyRadar = "현재 표시할 카테고리의 평가 결과가 없습니다.";
   const unclassified = "이 공고의 분류된 역량 정보가 아직 없습니다.";
   type Sentence = { id: string; text: string; codes: string[] };
-  type Scored = Sentence & { used: string[]; score: number };
 
-  // 공고 문장(keywords, version이 null이면 분류 버전 없는 공고)과 my-levels의 LV_STAT 답(scored 행)을 흉내 낸다.
+  // my-levels의 2판 LV_STAT 답(약속 C5, 합성 값). 행 점수(L 90)는 일부러 축(L 40)과 다르게 둔다: 축 값은 axes에서만
+  // 나와야 한다. F는 줄이 모두 모름인 카테고리(unknownAxes)라 축이 없고, 경쟁자 평균에는 공고의 모든 축(F 포함)이 있다.
+  function lvAnswer(patch: Partial<PostingLevels> = {}): PostingLevels {
+    return {
+      jobId: "study-demo-backend",
+      taxonomyVersion: examples.version,
+      source: "LV_STAT",
+      levels: [
+        {
+          keywordId: key(1),
+          text: "",
+          categoryCodes: ["L"],
+          usedCodes: ["L"],
+          score: 90,
+          referenceScore: null,
+          referenceKind: null,
+          evaluationKind: "CONFIRMED",
+          evaluatedAt: "2026-11-28T00:05:00.000Z",
+          categoryValues: { L: 90 },
+          unknownCodes: [],
+        },
+      ],
+      sources: [
+        {
+          id: "lv-stat:synthetic-user",
+          kind: "GITHUB",
+          title: "synthetic-user",
+          simulated: false,
+        },
+      ],
+      labels: labelLine.split(" · "),
+      identityVerified: false,
+      methodVersion: "lv-stat-s2-20261128",
+      axes: {
+        L: { score: 40, lines: 3, unknownLines: 0 },
+        B: { score: 30, lines: 4, unknownLines: 1 },
+        D: { score: 60, lines: 1, unknownLines: 2 },
+        O: { score: 20, lines: 2, unknownLines: 0 },
+      },
+      unknownAxes: { F: 2 },
+      reference: {
+        kind: "SAVED_MEMBERS",
+        count: 3,
+        axes: { L: 50, B: 45, D: 41, O: 30, F: 20 },
+      },
+      mapping: { status: "mapped", lines: 16 },
+      profileVersion: 2,
+      phase2: "done",
+      ...patch,
+    };
+  }
+
+  // 공고 문장(keywords, version이 null이면 분류 버전 없는 공고)과 my-levels 답(reply)을 흉내 낸다. calls.versions는
+  // my-levels 요청마다 물은 분류 버전(없으면 null), calls.analysisReads는 분석 칸 GET 수다(공고 화면은 읽지 않는다.
+  // 읽으면 끝난 분석의 결과를 준다). answer(reply)는 그 뒤의 my-levels 답을 바꾼다.
   async function analyzedMemberOn(
     page: Page,
     sentences: Sentence[],
-    scored: Scored[],
+    reply: Reply = { status: 200, json: lvAnswer() },
     version: string | null = examples.version,
   ) {
     await account(page, true);
@@ -1027,45 +1504,254 @@ test.describe("analysis screen", () => {
         },
       }),
     );
-    const calls = { myLevels: 0 };
+    const calls = { versions: [] as (string | null)[], analysisReads: 0 };
+    let current = reply;
     await page.route("**/api/jobs/my-levels?**", (route) => {
-      calls.myLevels++;
-      return route.fulfill({
-        json: {
-          jobId: "study-demo-backend",
-          taxonomyVersion: version,
-          source: "LV_STAT",
-          levels: scored.map((row) => ({
-            keywordId: row.id,
-            text: row.text,
-            categoryCodes: row.codes,
-            usedCodes: row.used,
-            score: row.score,
-            referenceScore: null,
-            referenceKind: null,
-            evaluationKind: "CONFIRMED",
-            evaluatedAt: "2026-11-28T00:05:00.000Z",
-          })),
-          sources: [
-            {
-              id: "lv-stat:synthetic-user",
-              kind: "GITHUB",
-              title: "synthetic-user",
-              simulated: false,
-            },
-          ],
-          labels: labelLine.split(" · "),
-          identityVerified: false,
-          methodVersion: "lv-stat-s2-20261127",
-        },
-      });
+      calls.versions.push(
+        new URL(route.request().url()).searchParams.get("version"),
+      );
+      return route.fulfill(current);
     });
-    return calls;
+    await page.route("**/api/lv-stat/analysis", (route) => {
+      calls.analysisReads++;
+      return route.fulfill(
+        reading(
+          { status: "done", stage: "끝" },
+          syntheticProfile("screen-member", screenJobId),
+        ),
+      );
+    });
+    return { calls, answer: (next: Reply) => void (current = next) };
   }
+
+  test("the posting radar draws the answer's axes, the competitor line with its label, and the 모름 note", async ({
+    page,
+  }) => {
+    const { calls } = await analyzedMemberOn(page, []);
+    await page.goto(postingStats);
+    const card = page.locator(".saved-level-radar"),
+      radar = page.getByTestId("saved-level-radar");
+    await expect(radar).toHaveAttribute(
+      "aria-label",
+      "프로그래밍·CS 기초: 내 LV 40.0, 경쟁자 평균 LV 50.0. 백엔드 개발: 내 LV 30.0, 경쟁자 평균 LV 45.0, 모름 1줄. " +
+        "데이터베이스: 내 LV 60.0, 경쟁자 평균 LV 41.0, 모름 2줄. 인프라·배포·운영: 내 LV 20.0, 경쟁자 평균 LV 30.0",
+    );
+    for (const series of ["mine", "reference"])
+      expect(
+        (await radar
+          .locator(`polygon[data-series="${series}"]`)
+          .getAttribute("points"))!.split(" "),
+      ).toHaveLength(4);
+    // 파란 선의 점 이름(점에 마우스를 올리거나 선택하면 보이는 글).
+    await expect(
+      radar.locator(
+        '.radar-point[aria-label="데이터베이스: 경쟁자 평균 LV 41"]',
+      ),
+    ).toHaveCount(1);
+    await expect(card.locator(".saved-level-legend")).toContainText(
+      "경쟁자 평균(3명) · 본인 확인 안 됨",
+    );
+    await expect(card).toContainText(
+      "모름: 백엔드 개발 1줄 · 데이터베이스 2줄 · 프론트엔드·앱 개발 2줄",
+    );
+    await expect(card).toContainText(labelLine);
+    await expect(card).not.toContainText("(더미)");
+    await expect(card).not.toContainText(
+      "경쟁자가 3명 이상이면 비교선이 보입니다",
+    );
+    expect(calls.versions).toEqual([examples.version]);
+  });
+
+  test("without a competitor average the blue line is hidden and the 3-member note shows", async ({
+    page,
+  }) => {
+    await analyzedMemberOn(page, [], {
+      status: 200,
+      json: lvAnswer({ reference: null }),
+    });
+    await page.goto(postingStats);
+    const card = page.locator(".saved-level-radar"),
+      radar = page.getByTestId("saved-level-radar");
+    await expect(radar).toBeVisible();
+    await expect(
+      radar.locator(
+        '[data-series="reference"], [data-series-point="reference"]',
+      ),
+    ).toHaveCount(0);
+    await expect(card).toContainText("경쟁자가 3명 이상이면 비교선이 보입니다");
+    await expect(card.locator(".saved-level-legend")).not.toContainText(
+      "경쟁자",
+    );
+  });
+
+  test("a v1 result shows the re-analyse hint and a result in phase 2 shows 기술별 계산 중 (Review Focus 1)", async ({
+    page,
+  }) => {
+    const { answer } = await analyzedMemberOn(page, [], {
+      status: 200,
+      json: lvAnswer({ profileVersion: 1, phase2: null }),
+    });
+    await page.goto(postingStats);
+    const card = page.locator(".saved-level-radar");
+    await expect(card).toContainText("다시 분석하면 기술별 역량이 나옵니다");
+    await expect(card).not.toContainText("기술별 계산 중");
+    answer({ status: 200, json: lvAnswer({ phase2: "running" }) });
+    await page.reload();
+    await expect(card).toContainText("기술별 계산 중");
+    await expect(card).not.toContainText(
+      "다시 분석하면 기술별 역량이 나옵니다",
+    );
+  });
+
+  test("a v2 result whose phase 2 was skipped shows the re-analyse hint, and one cut by the time limit says so", async ({
+    page,
+  }) => {
+    // 작업자가 다시 켜지며 기술별 계산을 닫은 결과(skipped)는 이름 줄이 모름이라 다시 분석을 권한다.
+    const { answer } = await analyzedMemberOn(page, [], {
+      status: 200,
+      json: lvAnswer({ phase2: "skipped" }),
+    });
+    await page.goto(postingStats);
+    const card = page.locator(".saved-level-radar");
+    const cutHint = "시간 상한에 닿아 일부 기술은 모름입니다";
+    await expect(card).toContainText("다시 분석하면 기술별 역량이 나옵니다");
+    await expect(card).not.toContainText(cutHint);
+    await expect(card).not.toContainText("기술별 계산 중");
+    answer({ status: 200, json: lvAnswer({ phase2: "cut" }) });
+    await page.reload();
+    await expect(card).toContainText(cutHint);
+    await expect(card).not.toContainText(
+      "다시 분석하면 기술별 역량이 나옵니다",
+    );
+    await expect(card).not.toContainText("기술별 계산 중");
+    answer({ status: 200, json: lvAnswer({ phase2: "done" }) });
+    await page.reload();
+    await expect(card).toContainText(labelLine);
+    await expect(card).not.toContainText(cutHint);
+    await expect(card).not.toContainText(
+      "다시 분석하면 기술별 역량이 나옵니다",
+    );
+  });
+
+  test("an unmapped posting shows the not-mapped note and the labels line, not the registration prompt", async ({
+    page,
+  }) => {
+    await analyzedMemberOn(page, [], {
+      status: 200,
+      json: lvAnswer({
+        levels: [],
+        axes: {},
+        unknownAxes: {},
+        reference: null,
+        mapping: { status: "not_mapped_yet", lines: 0 },
+      }),
+    });
+    await page.goto(postingStats);
+    const card = page.locator(".saved-level-radar");
+    for (const text of [
+      emptyRadar,
+      labelLine,
+      "이 공고의 요건 줄은 아직 매핑 전이에요.",
+    ])
+      await expect(card).toContainText(text);
+    await expect(page.getByText(unclassified)).toHaveCount(0);
+    await expect(page.getByText(unregistered)).toHaveCount(0);
+  });
+
+  test("a posting whose lines are all 모름 shows the 모름 line with the labels line on the empty chart", async ({
+    page,
+  }) => {
+    // 줄의 값이 모두 모름인 카테고리(unknownAxes)만 있는 공고: 축이 없어 빈 차트이고, 모름 줄은 카테고리 차례로 보인다.
+    await analyzedMemberOn(page, [], {
+      status: 200,
+      json: lvAnswer({
+        levels: [],
+        axes: {},
+        unknownAxes: { A: 1, F: 2 },
+        reference: null,
+      }),
+    });
+    await page.goto(postingStats);
+    const card = page.locator(".saved-level-radar");
+    for (const text of [
+      emptyRadar,
+      labelLine,
+      "모름: 프론트엔드·앱 개발 2줄 · AI 기술 1줄",
+    ])
+      await expect(card).toContainText(text);
+  });
+
+  test("a posting without a classification version asks my-levels without a version; an LV_STAT answer is the member's source and a 400 is not", async ({
+    page,
+  }) => {
+    const { calls, answer } = await analyzedMemberOn(page, [], undefined, null);
+    await page.goto(postingStats);
+    await expect(page.getByTestId("saved-level-radar")).toBeVisible();
+    expect(calls.versions).toEqual([null]);
+    answer({
+      status: 400,
+      json: { error: "공고와 분류 버전을 확인해 주세요." },
+    });
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: unregistered, exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("저장된 LV를 불러오지 못했습니다."),
+    ).toHaveCount(0);
+    expect(calls.analysisReads).toBe(0);
+  });
+
+  // 아래 둘은 공고 화면의 두 규칙이다: LV_STAT 답이면 키워드 오류 줄을 보이지 않고, my-levels가 503(저장소 미연결)이나
+  // '버전 없이 물은 400'(분석 결과가 없는 회원) 말고 다른 실패로 답하면 저장된 LV 오류 줄을 보인다.
+  test("a posting whose sentences fail to load asks my-levels without a version: an LV_STAT answer hides the keyword error, a 502 shows the level error", async ({
+    page,
+  }) => {
+    const { calls, answer } = await analyzedMemberOn(page, []);
+    // 공고 문장 답이 실패하면 분류 버전도 없다. 분석 결과로 계산한 답은 우리 줄 기록에서 나와 문장과 관계없다.
+    await page.route("**/api/jobs/keywords?**", (route) =>
+      route.fulfill({ status: 502, json: { error: "합성 백엔드 오류" } }),
+    );
+    await page.goto(postingStats);
+    await expect(page.getByTestId("saved-level-radar")).toBeVisible();
+    await expect(
+      page.getByText("공고의 역량 키워드를 불러오지 못했습니다."),
+    ).toHaveCount(0);
+    expect(calls.versions).toEqual([null]);
+    answer({
+      status: 502,
+      json: { error: "저장된 사용자 LV를 불러오지 못했습니다." },
+    });
+    await page.reload();
+    await expect(
+      page.getByText("저장된 LV를 불러오지 못했습니다."),
+    ).toBeVisible();
+    await expect(
+      page.getByText("공고의 역량 키워드를 불러오지 못했습니다."),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: unregistered, exact: true }),
+    ).toBeVisible();
+  });
+
+  test("on a posting with a classification version, a 400 from my-levels shows the level error", async ({
+    page,
+  }) => {
+    // 버전을 붙여 물었는데 400이면 자료 없음이 아니라 오류다(버전 없는 400만 자료 없음).
+    await analyzedMemberOn(page, [], {
+      status: 400,
+      json: { error: "공고와 분류 버전을 확인해 주세요." },
+    });
+    await page.goto(postingStats);
+    await expect(
+      page.getByText("저장된 LV를 불러오지 못했습니다."),
+    ).toBeVisible();
+  });
 
   test("an analyzed member sees the empty chart with the labels line, not the registration prompt, when only Q, S or H sentences are on the posting", async ({
     page,
   }) => {
+    // 공고 줄이 모두 Q·S·H라 뺀 줄뿐이다: 행·축·모름 축이 없고 경쟁자 평균도 없다(약속 C5).
     await analyzedMemberOn(
       page,
       [
@@ -1073,7 +1759,16 @@ test.describe("analysis screen", () => {
         { id: "synthetic-s", text: "합성 보안 문장", codes: ["S"] },
         { id: "synthetic-h", text: "합성 장비 문장", codes: ["H"] },
       ],
-      [],
+      {
+        status: 200,
+        json: lvAnswer({
+          levels: [],
+          axes: {},
+          unknownAxes: {},
+          reference: null,
+          mapping: { status: "mapped", lines: 3 },
+        }),
+      },
     );
     await page.goto(postingStats);
     const card = page.locator(".saved-level-radar");
@@ -1081,52 +1776,9 @@ test.describe("analysis screen", () => {
     await expect(card).toContainText(labelLine);
     await expect(page.getByText(unregistered)).toHaveCount(0);
     await expect(page.getByText(unclassified)).toHaveCount(0);
-  });
-
-  test("an analyzed member on a posting with no classified sentences sees the empty chart, the labels line and the not-yet-classified note", async ({
-    page,
-  }) => {
-    await analyzedMemberOn(page, [], []);
-    await page.goto(postingStats);
-    const card = page.locator(".saved-level-radar");
-    await expect(card).toContainText(emptyRadar);
-    await expect(card).toContainText(labelLine);
-    await expect(page.getByText(unclassified)).toBeVisible();
-    await expect(page.getByText(unregistered)).toHaveCount(0);
-  });
-
-  test("on a posting without a classification version, an analysis profile counts as the member's source; a 404 or no profile does not", async ({
-    page,
-  }) => {
-    const calls = await analyzedMemberOn(page, [], [], null);
-    let reply: Reply = {
-      status: 200,
-      json: {
-        job: job({ status: "done", stage: "끝" }),
-        profile: syntheticProfile("screen-member"),
-      },
-    };
-    let reads = 0;
-    await page.route("**/api/lv-stat/analysis", (route) => {
-      reads++;
-      return route.fulfill(reply);
-    });
-    await page.goto(postingStats);
-    await expect(page.getByText(unclassified)).toBeVisible();
-    await expect(page.getByText(unregistered)).toHaveCount(0);
-    expect(reads).toBe(1);
-    // 스위치가 꺼진 서버(404)나 분석 결과가 없는 회원은 자료가 없다(지금처럼 '미등록').
-    for (const next of [
-      { status: 404, json: { error: "GitHub 분석을 쓸 수 없어요." } },
-      { status: 200, json: { job: null, profile: null } },
-    ]) {
-      reply = next;
-      await page.reload();
-      await expect(
-        page.getByRole("heading", { name: unregistered, exact: true }),
-      ).toBeVisible();
-    }
-    expect(calls.myLevels).toBe(0);
+    await expect(card).not.toContainText(
+      "이 공고의 요건 줄은 아직 매핑 전이에요.",
+    );
   });
 
   test("an analysis that scores only two categories shows the numbers line and the labels line instead of a chart", async ({
@@ -1136,14 +1788,21 @@ test.describe("analysis screen", () => {
       { id: "synthetic-l", text: "합성 문장 하나", codes: ["L"] },
       { id: "synthetic-b", text: "합성 문장 둘", codes: ["B"] },
     ];
-    await analyzedMemberOn(page, sentences, [
-      { ...sentences[0], used: ["L"], score: 50 },
-      { ...sentences[1], used: ["B"], score: 40 },
-    ]);
+    await analyzedMemberOn(page, sentences, {
+      status: 200,
+      json: lvAnswer({
+        axes: {
+          L: { score: 50, lines: 1, unknownLines: 0 },
+          B: { score: 40, lines: 1, unknownLines: 0 },
+        },
+        unknownAxes: {},
+        reference: { kind: "SAVED_MEMBERS", count: 3, axes: { L: 55, B: 45 } },
+      }),
+    });
     await page.goto(postingStats);
     const card = page.locator(".saved-level-radar");
     await expect(card).toContainText(
-      "프로그래밍·CS 기초 LV 50.0, 백엔드 개발 LV 40.0",
+      "프로그래밍·CS 기초 LV 50.0 (경쟁자 평균 55.0), 백엔드 개발 LV 40.0 (경쟁자 평균 45.0)",
     );
     await expect(card).toContainText(labelLine);
     await expect(card).not.toContainText("(더미)");
