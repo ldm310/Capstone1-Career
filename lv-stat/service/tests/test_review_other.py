@@ -288,5 +288,42 @@ await source.transaction(async (manager) => {
                          {"prog.period:Python","prog.commits:Python","prog.lines:Python"})
 
 
+class LanguageRecollectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        with patch.dict(os.environ, LV_S2_HOME=tmp.name, LV_GITHUB_OFFLINE="1"):
+            import cat_prog_deploy
+        cls.module = cat_prog_deploy
+
+    def result(self, variables, stats):
+        original = dict(category="prog", s5_targets=[], complete=True, variables=variables, stats=stats)
+        result = self.module.apply_reviews(None, original, {})
+        self.assertEqual(result["variables"], variables)
+        return result["stats"]["reviewNeedsRecollection"]
+
+    def test_remaining_language_records_identify_missing_measurements(self):
+        expected = {f"prog.{measure}:{lang}" for measure in ("commits", "lines", "period")
+                    for lang in ("Python", "Kotlin", "Rust")}
+        stats = {"languages":{"Python":{"commits":2}}, "scope_table":{"C":{"Rust":{"commits":1}}, "A":{"Shell":{}}}}
+        actual = self.result({"prog.related_code:Kotlin":{"value":True}}, stats)
+        self.assertEqual(set(actual), expected)
+
+    def test_positive_totals_require_usable_per_repository_values(self):
+        variables = {
+            "prog.commits:Python":{"value":2,"by_repo":{"alpha":0}},
+            "prog.lines:Python":{"value":7,"by_repo":{"alpha":3}},
+            "prog.period:Python":{"value":5,"dates_by_repo":{"alpha":[]}},
+        }
+        self.assertEqual(set(self.result(variables, {})), set(variables))
+        variables["prog.commits:Python"]["by_repo"] = {"alpha":1, "beta":1}
+        variables["prog.lines:Python"]["by_repo"] = {"alpha":3, "beta":4}
+        variables["prog.period:Python"]["dates_by_repo"] = {"alpha":["2026-01-01"], "beta":["invalid"]}
+        self.assertEqual(self.result(variables, {}), ["prog.period:Python"])
+        variables["prog.period:Python"]["dates_by_repo"]["beta"] = ["2026-01-05"]
+        self.assertEqual(self.result(variables, {}), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1493,6 +1493,32 @@ def _review_transfer(cx, item, workflows):
     return None
 
 
+def _recorded_program_measure(record, field):
+    """저장된 전체 양수 값을 기존 레포별 기여·날짜에서 다시 낼 수 있는지 확인한다."""
+    if not isinstance(record, dict):
+        return False
+    value = record.get('value')
+    if type(value) is not int or value < 0:
+        return False
+    if value == 0:
+        return True
+    by_repo = record.get(field)
+    if not isinstance(by_repo, dict) or not by_repo or not all(isinstance(k, str) and k for k in by_repo):
+        return False
+    if field == 'by_repo':
+        counts = by_repo.values()
+        return all(type(n) is int and n >= 0 for n in counts) and sum(counts) == value
+    dates = set()
+    for days in by_repo.values():
+        if not isinstance(days, list):
+            return False
+        try:
+            dates.update(d_of(day) for day in days)
+        except (TypeError, ValueError):
+            return False
+    return L.duration_days(dates) == value
+
+
 def apply_reviews(person, data, accepted):
     import copy
     import review_data as R
@@ -1500,13 +1526,23 @@ def apply_reviews(person, data, accepted):
     if data.get('category') == 'prog':
         variables = data['variables']
         materials = {'prog.commits':'by_repo', 'prog.lines':'by_repo', 'prog.period':'dates_by_repo'}
-        languages = {vid.partition(':')[2] for vid in variables if vid.partition(':')[0] in materials and ':' in vid}
+        sources = set(materials) | {'prog.related_code'}
+        languages = set()
+        for vid in variables:
+            base, _, lang = vid.partition(':')
+            if base in sources and lang:
+                languages.add(lang)
+        stats = data['stats']
+        scope_table = stats.get('scope_table')
+        primary = scope_table.get('C') if isinstance(scope_table, dict) else None
+        for recorded in (stats.get('languages'), primary):
+            if isinstance(recorded, dict):
+                languages.update(lang for lang in recorded if isinstance(lang, str) and lang)
         missing = []
-        for language in sorted(languages):
+        for language in languages:
             for base, field in materials.items():
                 vid = base + ':' + language
-                rec = variables.get(vid) or {}
-                if rec.get('value') is None or (rec['value'] and not rec.get(field)):
+                if not _recorded_program_measure(variables.get(vid), field):
                     missing.append(vid)
         data['stats']['reviewNeedsRecollection'] = sorted(missing)
         if missing:
