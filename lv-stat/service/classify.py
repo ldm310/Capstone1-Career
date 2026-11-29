@@ -7,9 +7,9 @@
     ai_tool 종류는 칸을 두지 않고 aiTool 참으로 대신한다(줄 규칙 7).
   - 정의에 없는 이름은 그 글 대신 예약 이름 UNKNOWN_NAME의 칸이 된다(줄 글은 남기지 않는다). 팀 기술이면 능력이 줄 글로 정한
     apply ∩ CODES의 카테고리마다 (능력의 종류, 없으면 other; 팀 관계)다. 그 apply는 처음 맞는 when 줄이 ask가 아니면 그 줄의 것
-    (보안 일반 → 칸 없음, 부록 A 8번)이고, 아니면(ask 줄이거나 맞는 줄이 없으면) 능력의 것이다. LLM이 낸 이름이면 LLM 자신의
-    카테고리마다 (other; all)이다(규칙 칸에 예약 칸이 있으면 그 칸이 대신한다). 같은 칸은 한 번만 둔다. 예약 이름은 정의에서
-    찾지 않고, 칸의 카테고리만 줄 카테고리에 더한다.
+    (보안 일반 → 칸 없음, 부록 A 8번. 줄에 인증 말도 있으면 능력의 것)이고, 아니면(ask 줄이거나 맞는 줄이 없으면) 능력의
+    것이다. LLM이 낸 이름이면 LLM 자신의 카테고리마다 (other; all)이다(규칙 칸에 예약 칸이 있으면 그 칸이 대신한다). 같은 칸은
+    한 번만 둔다. 예약 이름은 정의에서 찾지 않고, 칸의 카테고리만 줄 카테고리에 더한다.
     웹(C4 줄 규칙 2)에서는 byTech·detectable에 없는 이름이라 그 칸의 값이 「모름」이다(example이면 종류 값도 후보다). 그래서 그
     카테고리는 카테고리 LV 전체(줄 규칙 5)로 점수를 내지 않는다.
   - relation은 팀 관계다(RELATION. 그 밖의 값과 팀 관계가 없는 이름은 none). 같은 이름에 관계가 둘이면 example이 이기고,
@@ -24,12 +24,16 @@
      맞으면 그 줄의 몫을 더하고 묻는다(부록 A 5·20·48번. ask가 아닌 when 줄은 보지 않는다). 기술이 없으면 능력의 몫(_apply)을
      쓴다. 모르는 능력과 '기타'는 쓸 수 있는 팀 자료가 아니다(기술 이름만 쓴다).
   2. 줄 글 훑기(linescan): 이름·종류·갈래와 뺄 말 신호를 더한다. 자격증 말(conflict)도 none 신호다.
-  3. 쓸 수 있는 팀 자료가 없는 줄만 줄 글에서 찾은 능력 말마다 능력의 몫을 쓴다.
+  3. 쓸 수 있는 팀 자료가 없는 줄만 줄 글에서 찾은 능력 말마다 능력의 몫을 쓴다. 보안 일반 말과 인증 말이 같이 있으면 능력
+     말이 없어도 보안·인증 능력을 쓴다(아래 ④).
 - 능력의 몫: when에서 처음 맞는 줄이 있으면 그 줄의 apply·qsh를, 없으면 능력의 apply·qsh를 쓴다. apply가 비고 qsh도 아니면
-  none 신호다. ask인 when 줄의 몫은 대체 답이다(부록 A 5·20·48번: 화면 말 → F).
+  none 신호다. ask인 when 줄의 몫은 대체 답이다(부록 A 5·20·48번: 화면 말 → F). 다만 보안·인증 능력의 보안 일반 줄(ask 아님,
+  apply 빔, qsh)이 맞았는데 줄에 인증 말(능력 말 + AUTH_WORDS)도 있으면 그 줄 대신 능력의 몫(B)을 대체 답으로 두고 묻는다(④).
 - LLM에 보낼 줄(Decision.ask): ① 아무것도 정하지 못한 줄(undecided) ② 화면 말 때문에 B·F를 고르지 못한 능력(기술이 정한
-  요건도) ③ 자격증 말과 카테고리가 같이 있는 줄. ②·③의 칸은 규칙의 가장 나은 답(대체 답)이라 LLM을 쓸 수 없으면 그것을
-  쓴다(A9). 기술이 정한 ②의 대체 답은 기술의 답에 when 줄의 답을 더한 것이다(화면 말이면 B + F).
+  요건도) ③ 자격증 말과 카테고리가 같이 있는 줄 ④ 보안 일반 말과 인증 말이 같이 있는 보안·인증 줄(부록 A 8번은 인증 뜻을 B로,
+  보안 일반을 없음으로 가른다. 설계 3장: 다른 카테고리가 같이 있으면 그것으로 낸다). ②·③·④의 칸은 규칙의 가장 나은 답(대체
+  답)이라 LLM을 쓸 수 없으면 그것을 쓴다(A9). 기술이 정한 ②의 대체 답은 기술의 답에 when 줄의 답을 더한 것이다(화면 말이면
+  B + F). ④의 대체 답은 B다.
 - Decision.unknown은 정의에 없는 팀 기술 이름과 팀 능력 이름의 수다.
 - from_llm은 LLM 결과 하나를 같은 칸으로 바꾼다(source llm). exclude가 qsh·none이고 LLM 자신의 카테고리가 없으면 그 뺌이
   이긴다. 아니면 그 몫에 카테고리가 있을 때 규칙이 찾은 이름(확실하다)과 예약 칸을 그 관계와 함께 앞에 둔다. 그래서 같은 이름은
@@ -43,10 +47,12 @@ from dataclasses import dataclass, field
 import linescan
 from defs import BRANCHES, CODES, RELATIONS
 
-RULES_VERSION = '2026-11-28.2'
+RULES_VERSION = '2026-11-29.1'
 RELATION = {'예시': 'example', '택1': 'choose', '모두': 'all', '능력만': 'none'}
 OTHER_CAP = '기타'
 UNKNOWN_NAME = '정의에 없는 이름'      # 정의에 없는 이름의 칸에 쓰는 예약 이름(정의의 이름·별칭이 아니다)
+AUTH_CAP = '보안·인증'                 # 부록 A 8번: 인증·인가 뜻은 B, 보안 일반(when 줄)은 없음
+AUTH_WORDS = ('인증', '인가', '로그인', '권한')   # 「Claude 임시값」 인증 말(보안·인증 능력 말에 더한다. 최종 검토 고침 1)
 
 Decision = collections.namedtuple('Decision', 'fields ask unknown')
 
@@ -110,10 +116,15 @@ def kind_pairs(defs, kinds) -> set:
     return out
 
 
+def _general_security(row) -> bool:
+    """보안 일반 when 줄인가: ask가 아니고, apply ∩ CODES가 비고, qsh다(부록 A 8번 '보안 일반은 없음')."""
+    return bool(row) and not row['ask'] and row['qsh'] and not set(row['apply']) & set(CODES)
+
+
 def _reserved(cap, row, relation) -> set:
     """정의에 없는 팀 기술의 예약 칸: 능력이 줄 글로 정한 apply ∩ CODES의 카테고리마다 (능력의 종류, 없으면 other; 카테고리; 팀
-    관계). 그 apply는 줄 글에 처음 맞는 when 줄(row)이 ask가 아니면 그 줄의 것(보안 일반 → [], 칸 없음: 부록 A 8번)이고, 아니면
-    (ask 줄이거나 맞는 줄이 없으면) 능력의 것이다. ask 줄(화면 말)은 대체 답만 더한다."""
+    관계). 그 apply는 줄 글로 쓰는 when 줄(row, Rules._line_row)이 ask가 아니면 그 줄의 것(보안 일반 → [], 칸 없음: 부록 A 8번)이고,
+    아니면(ask 줄이거나 쓰는 줄이 없으면) 능력의 것이다. ask 줄(화면 말)은 대체 답만 더한다."""
     apply = row['apply'] if row and not row['ask'] else cap['apply']
     return {(cap['kind'] or 'other', c, relation) for c in apply if c in CODES}
 
@@ -187,7 +198,7 @@ class Rules:
                     unresolved += 1
             unknown += unresolved + (cap is None)
             if unresolved and cap is not None:                # 정의에 없는 팀 기술: 능력의 종류와 능력이 줄 글로 정한 apply로 예약 칸
-                p.reserved |= _reserved(cap, self._row(cap, text), relation)
+                p.reserved |= _reserved(cap, self._line_row(cap, text)[0], relation)
             if cap is None or cap['name'] == OTHER_CAP:      # 쓸 수 있는 팀 자료가 아니다: 기술 이름만 쓴다
                 p.add_names(names, relation)
                 continue
@@ -214,7 +225,11 @@ class Rules:
         p.qsh |= f.qsh
         p.none |= f.none or f.conflict
         if not team:                                          # 팀 자료가 없는 줄만 줄 글의 능력 말을 쓴다
-            for name in f.caps:
+            caps = list(f.caps)
+            auth = self.defs.capabilities.get(AUTH_CAP)
+            if auth is not None and AUTH_CAP not in caps and self._line_row(auth, text)[1]:
+                caps.append(AUTH_CAP)                         # 보안 일반 말 + 인증 말: 능력 말이 없어도 보안·인증 줄로 묻는다
+            for name in caps:
                 hit, hit_ask = self._apply(self.defs.capabilities[name], text, kinds=True)
                 (fallback if hit_ask else p).merge_in(hit)
                 ask |= hit_ask
@@ -223,16 +238,26 @@ class Rules:
         return Decision(fields, ask, unknown)
 
     def _apply(self, cap, text, kinds):
-        """능력 하나의 (몫, ask). when에서 처음 맞는 줄이 있으면 그 줄의 apply·qsh를, 없으면 능력의 apply·qsh를 쓴다. ask는 맞은
-        줄이 ask일 때 참이고, 그때 몫은 대체 답이다."""
-        row = self._row(cap, text)
+        """능력 하나의 (몫, ask). 줄 글로 쓰는 when 줄(_line_row)이 있으면 그 줄의 apply·qsh를, 없으면 능력의 apply·qsh를 쓴다. ask는
+        그 줄이 ask이거나 인증 몫일 때 참이고, 그때 몫은 대체 답이다."""
+        row, auth = self._line_row(cap, text)
         src = row or cap
-        return self._share(cap, src['apply'], src['qsh'], kinds), bool(row and row['ask'])
+        return self._share(cap, src['apply'], src['qsh'], kinds), auth or bool(row and row['ask'])
 
     def _row(self, cap, text, ask_only=False):
         """cap['when']에서 줄 글에 처음 맞는 줄. ask_only면 ask 줄만 본다. 없으면 None."""
         return next((w for w in cap['when'] if (w['ask'] or not ask_only) and self.scanner.any_of(w['words'], text)),
                     None)
+
+    def _line_row(self, cap, text):
+        """능력이 줄 글로 쓰는 when 줄과 인증 몫: (줄, 인증). 처음 맞는 줄(_row)이 보안 일반 줄(_general_security)이고 능력이
+        보안·인증이고 줄에 인증 말(능력 말 + AUTH_WORDS)도 있으면 (None, True)다. 그 줄을 쓰지 않고 능력의 몫(B)을 대체 답으로
+        두고 묻는다(부록 A 8번은 인증 뜻을 B로 가른다. 설계 3장: 다른 카테고리가 같이 있으면 그것으로 낸다). 아니면 (그 줄, False)."""
+        row = self._row(cap, text)
+        if (cap['name'] == AUTH_CAP and _general_security(row)
+                and self.scanner.any_of((*cap['words'], *AUTH_WORDS), text)):
+            return None, True
+        return row, False
 
     def _share(self, cap, apply, qsh, kinds):
         """몫 만들기: categories = apply. kinds가 참이고 능력에 종류가 있으면 그 종류의 categories ∩ apply마다 종류 짝, 능력에 갈래가
