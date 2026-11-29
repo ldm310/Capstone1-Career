@@ -7,7 +7,10 @@
 - 자체 점검의 문법 오류·Linguist 자료 시험은 서비스 폴더의 임시 사본을 고친다(진짜 코드 폴더는 건드리지 않는다).
 - analyze의 남은 공간(_disk_free)은 시험마다 넉넉한 값으로 바꾼다(test_analyze.plenty_of_disk). 진짜 작업자 프로세스를 띄우는
   SIGTERM 시험에는 닿지 않으므로, 그 시험은 지금처럼 남은 공간이 모자라면 건너뛴다.
+- 줄 매핑은 진짜 자식 프로세스를 띄우지 않는다. MainTest.main은 worker.start_mapping을 기록만 하는 가짜로 바꾸고, start_mapping
+  시험은 spawn 자리에 기록기(Rec)를, --map-postings 시험은 mapping.run 자리에 합성 보고서(REPORT)를 준다. 줄 글은 쓰지 않는다.
 """
+import argparse
 import contextlib
 import fcntl
 import io
@@ -31,7 +34,11 @@ sys.path.insert(0, SERVICE)
 
 import worker  # noqa: E402
 import ghapi  # noqa: E402  worker가 불러온 analyze가 s2 폴더를 sys.path에 넣는다(같은 RateLimited 클래스)
+import defs  # noqa: E402
+import lines  # noqa: E402
+import mapping  # noqa: E402
 from test_analyze import FakeAPI, gone, kill_group, plenty_of_disk, slow_git  # noqa: E402  가짜 GitHub API·가짜 git(SIGTERM 시험)
+from test_mapping import LLM_KEYS, REPORT_KEYS  # noqa: E402  A9 보고서의 칸
 
 WORKER = os.path.join(SERVICE, "worker.py")
 RESTART = "작업자가 다시 시작되어 중단됐습니다. 다시 요청해 주세요."
@@ -54,6 +61,52 @@ def git_says(text):
 
 class StopLoop(Exception):
     """끝없이 도는 main을 시험에서 멈춘다(가짜 sleep이 던짐)."""
+
+
+class FakeProc:
+    """매핑 자식 프로세스(subprocess.Popen) 자리. poll()은 running이면 None, 아니면 rc. terminate()는 terminated를 1 늘린다."""
+
+    def __init__(self, running=True, rc=0):
+        self.pid = 4242
+        self.running, self.rc, self.terminated = running, rc, 0
+
+    def poll(self):
+        return None if self.running else self.rc
+
+    def terminate(self):
+        self.terminated += 1
+
+
+class Rec:
+    """start_mapping의 spawn 자리 기록기. 부를 때마다 (argv, kwargs)를 calls에 붙이고 FakeProc()을 돌려준다."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append((argv, kwargs))
+        return FakeProc()
+
+
+@contextlib.contextmanager
+def held_lock(path):
+    """path를 flock(LOCK_EX | LOCK_NB)으로 잡고 있다(다른 작업자가 도는 것처럼). 벗어나면 파일을 닫아 푼다."""
+    with open(path, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield f
+
+
+# mapping.run 대신 돌려줄 합성 보고서(A9 보고서의 칸을 모두 갖고 수는 0, 끝까지 돎, 줄 글 없음)
+REPORT = {"schema": "lv-stat-report/1", "updatedAt": "2026-11-28T00:00:00Z", "mapVersion": "2026-11-28.1/test",
+          "listed": 0, "listComplete": True, "postings": 0, "postingsFailed": 0, "postingsPending": 0, "lines": 0,
+          "byStatus": dict.fromkeys(mapping.STATUS_KEYS, 0), "bySource": dict.fromkeys(lines.SOURCES, 0),
+          "byCategory": dict.fromkeys(defs.CODES, 0), "topNames": [], "byCause": dict.fromkeys(lines.CAUSES, 0),
+          "unknownTeamNames": 0,
+          "llm": {"calls": 0, "timeouts": 0, "inputTokens": 0, "outputTokens": 0, "cacheWriteTokens": 0,
+                  "cacheReadTokens": 0, "usd": 0.0, "capUsd": 10, "capReached": False, "byModel": {}, "pendingLines": 0,
+                  "estimateUsd": 0.0},
+          "run": {"startedAt": "2026-11-28T00:00:00Z", "finishedAt": "2026-11-28T00:00:00Z", "complete": True}}
+LINE = "가나다 지어낸 줄 글 라마바"   # 예외 글에 든 줄 글이 로그에 남지 않는지 볼 때만 쓴다(지어낸 글)
 
 
 def new_job(created="2026-11-28T00:00:00.000Z", status="queued", **extra):
@@ -401,12 +454,14 @@ class ProcessTest(Base):
 
 
 class MainTest(Base):
-    def main(self, *args, env=None, stop_after_sleeps=None, on_sleep=None):
+    def main(self, *args, env=None, stop_after_sleeps=None, on_sleep=None, start=None):
         """worker.main을 가짜 analyze로 돌린다. -> (종료 코드, analyze 호출 기록, 로그 줄)
         sleep은 가짜다(self.sleeps에 기록하고 on_sleep()을 부름). stop_after_sleeps번째 sleep에서 StopLoop로 멈추고,
-        그때 종료 코드는 None."""
+        그때 종료 코드는 None. 시작 매핑(worker.start_mapping)도 가짜다: 데이터 폴더를 self.mapping_calls에 붙이고
+        start(root)(없으면 None)를 돌려준다(진짜 자식 프로세스를 띄우지 않음)."""
         calls = []
         self.sleeps = []
+        self.mapping_calls = []
 
         def fake(request, work_root, deadline, progress):
             calls.append(dict(id=request["id"], deadline=deadline, s2home=os.environ.get("LV_S2_HOME")))
@@ -419,9 +474,15 @@ class MainTest(Base):
             if stop_after_sleeps is not None and len(self.sleeps) >= stop_after_sleeps:
                 raise StopLoop
 
+        def start_mapping(root):
+            self.mapping_calls.append(root)
+            return start(root) if start else None
+
         with mock.patch.dict(os.environ, env or {}, clear=False), mock.patch.object(worker, "_setup_logging"), \
                 mock.patch.object(worker.A, "analyze", fake), mock.patch.object(worker.time, "sleep", sleep), \
-                self.assertLogs("worker", "INFO") as logs:
+                mock.patch.object(worker, "start_mapping", start_mapping), self.assertLogs("worker", "INFO") as logs:
+            if "LV_MAP_POSTINGS" not in (env or {}):
+                os.environ.pop("LV_MAP_POSTINGS", None)   # 이 컴퓨터의 환경이 시작 매핑을 끄지 않게
             if env is None:
                 for k in SECRET_ENV:
                     os.environ.pop(k, None)
@@ -573,6 +634,167 @@ class MainTest(Base):
         failed = [line for line in logs if stuck_name in line and line.startswith("ERROR:")]
         self.assertTrue(failed, logs)
         self.assertNotIn(self.dirs.jobs, "\n".join(failed))
+
+
+class MappingTest(Base):
+    """줄 매핑: 작업자 시작 때의 자식 프로세스(start_mapping)와 서버에서 손으로 돌리는 --map-postings.
+    Review Focus 3: 시작 매핑은 분석 대기열을 막지 않는다(기다리지 않고 바로 요청을 처리함)."""
+    main = MainTest.main
+
+    def map_main(self, *args):
+        """--map-postings 같은 인자로 worker.main을 부른다(로그 설정은 가짜, 시작 매핑은 부르면 실패). -> (종료 코드, 로그 줄)"""
+        with mock.patch.object(worker, "_setup_logging"), \
+                mock.patch.object(worker, "start_mapping", side_effect=AssertionError("자식이 또 자식을 띄우면 안 됨")), \
+                self.assertLogs("worker", "INFO") as logs:
+            rc = worker.main(["--data-dir", self.root, *args])
+        return rc, list(logs.output)
+
+    def test_loop_starts_mapping_once_without_waiting(self):   # Review Focus 3
+        crashed = self.put(new_job(status="running", stage="색인", created="2026-11-28T00:00:00Z"))
+        name = self.put(new_job(created="2026-11-28T00:01:00Z"))
+        proc = FakeProc(running=True)
+        seen = []
+
+        def start(root):
+            seen.append((self.job_file(crashed)["status"], self.job_file(name)["status"]))
+            return proc
+
+        rc, calls, logs = self.main(stop_after_sleeps=1, start=start)
+        self.assertIsNone(rc)
+        self.assertEqual(self.mapping_calls, [self.root])            # 한 번만 띄움
+        self.assertEqual(seen, [("failed", "queued")])               # recover 다음, 요청 처리 전에 띄움
+        self.assertEqual(self.job_file(name)["status"], "done")      # 매핑이 아직 도는 동안(poll None) 요청을 처리함
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(proc.terminated, 1)                          # 끝날 때 아직 돌던 매핑을 끝냄
+        self.assertFalse(any("줄 매핑 끝" in line for line in logs), logs)
+
+    def test_mapper_reaped_when_done(self):
+        proc = FakeProc(running=False, rc=0)
+        rc, _, logs = self.main(stop_after_sleeps=2, start=lambda root: proc)
+        self.assertIsNone(rc)
+        self.assertIn("INFO:worker:줄 매핑 끝(종료 코드 0)", logs)
+        self.assertEqual(sum("줄 매핑 끝" in line for line in logs), 1)   # 한 번만 거둠
+        self.assertEqual(proc.terminated, 0)
+
+    def test_mapper_reap_and_stop_pieces(self):
+        self.assertIsNone(worker._mapper_reap(None))
+        worker._mapper_stop(None)                                    # 없으면 아무것도 하지 않음
+        running = FakeProc(running=True)
+        self.assertIs(worker._mapper_reap(running), running)
+        worker._mapper_stop(running)
+        self.assertEqual(running.terminated, 1)
+        failed = FakeProc(running=False, rc=1)
+        with self.assertLogs("worker", "INFO") as logs:
+            self.assertIsNone(worker._mapper_reap(failed))
+        self.assertIn("줄 매핑 끝(종료 코드 1)", "\n".join(logs.output))
+        worker._mapper_stop(failed)                                  # 이미 끝났으면 보내지 않음
+        self.assertEqual(failed.terminated, 0)
+
+    def test_once_selfcheck_and_off_switch_do_not_start(self):
+        self.put(new_job())
+        rc, calls, _ = self.main("--once")
+        self.assertEqual((rc, len(calls), self.mapping_calls), (0, 1, []))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc, _, _ = self.main("--self-check")
+        self.assertEqual((rc, out.getvalue(), self.mapping_calls), (0, "OK\n", []))
+        for value in ("off", "OFF", "Off"):
+            with self.subTest(LV_MAP_POSTINGS=value):
+                rc, _, _ = self.main(stop_after_sleeps=1, env={"LV_MAP_POSTINGS": value})
+                self.assertEqual((rc, self.mapping_calls), (None, []))
+        rc, _, _ = self.main(stop_after_sleeps=1, env={"LV_MAP_POSTINGS": "on"})
+        self.assertEqual(self.mapping_calls, [self.root])            # off가 아니면 띄움
+        with mock.patch.object(worker, "start_mapping", side_effect=AssertionError("띄우면 안 됨")):
+            for once, check in ((True, False), (False, True)):
+                args = argparse.Namespace(once=once, self_check=check)
+                self.assertIsNone(worker._mapper_start(self.root, args))
+
+    def test_start_mapping_argv_and_env(self):
+        self.assertEqual(worker.GITHUB_SECRETS, ("LV_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
+                                                 "GITHUB_ENTERPRISE_TOKEN"))
+        rec = Rec()
+        env = {k: FAKE_TOKEN for k in worker.GITHUB_SECRETS}
+        env.update(ANTHROPIC_API_KEY="sk-test-fake", LV_LLM_ENABLED="on", LV_BACKEND_URL="http://127.0.0.1:9")
+        with mock.patch.dict(os.environ, env), self.assertLogs("worker", "INFO") as logs:
+            proc = worker.start_mapping(self.root, spawn=rec)
+            self.assertEqual(os.environ["LV_GITHUB_TOKEN"], FAKE_TOKEN)   # 작업자 자신의 환경은 그대로
+        self.assertIsInstance(proc, FakeProc)
+        ((argv, kw),) = rec.calls
+        self.assertEqual(argv, [sys.executable, "-I", "-u", WORKER, "--data-dir", self.root, "--map-postings"])
+        for k in worker.GITHUB_SECRETS:
+            self.assertNotIn(k, kw["env"])
+        self.assertEqual((kw["env"]["ANTHROPIC_API_KEY"], kw["env"]["LV_LLM_ENABLED"], kw["env"]["LV_BACKEND_URL"]),
+                         ("sk-test-fake", "on", "http://127.0.0.1:9"))
+        self.assertIs(kw["stdin"], subprocess.DEVNULL)
+        self.assertNotIn("stdout", kw)                                # stdout·stderr는 물려받아 journal로
+        self.assertNotIn("stderr", kw)
+        text = "\n".join(logs.output)
+        self.assertIn("줄 매핑을 띄움(pid 4242, LLM 켜짐 yes, LLM 키 yes)", text)
+        self.assertNotIn("sk-test-fake", text)
+        self.assertNotIn(FAKE_TOKEN, text)
+        for llm_env in ({"LV_LLM_ENABLED": "off", "ANTHROPIC_API_KEY": "  "}, {"LV_LLM_ENABLED": "ON"}):
+            with self.subTest(env=llm_env), mock.patch.dict(os.environ, llm_env), \
+                    self.assertLogs("worker", "INFO") as logs:
+                if "ANTHROPIC_API_KEY" not in llm_env:
+                    os.environ.pop("ANTHROPIC_API_KEY", None)
+                worker.start_mapping(self.root, spawn=Rec())
+            self.assertIn("LLM 켜짐 no, LLM 키 no", "\n".join(logs.output))   # 'on'일 때만 켜짐, 공백뿐인 키는 없음
+
+    def test_start_mapping_spawn_error_logged(self):
+        def boom(argv, **kwargs):
+            raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+        with self.assertLogs("worker", "INFO") as logs:
+            self.assertIsNone(worker.start_mapping(self.root, spawn=boom))
+        errors = [line for line in logs.output if line.startswith("ERROR:") and "줄 매핑" in line]
+        self.assertTrue(errors, logs.output)
+        self.assertIn("FileNotFoundError", errors[0])
+        self.assertNotIn(sys.executable, "\n".join(logs.output))     # 경로는 남기지 않음
+        real = worker.start_mapping
+        name = self.put(new_job())
+        rc, calls, logs = self.main(stop_after_sleeps=1, start=lambda root: real(root, spawn=boom))
+        self.assertIsNone(rc)                                         # 반복은 계속
+        self.assertEqual(self.job_file(name)["status"], "done")
+        self.assertTrue(any(line.startswith("ERROR:") and "줄 매핑" in line for line in logs), logs)
+
+    def test_map_postings_runs_without_worker_lock(self):
+        self.assertEqual((set(REPORT), set(REPORT["llm"])), (REPORT_KEYS, LLM_KEYS))
+        running = self.put(new_job(status="running", stage="색인"))
+        os.makedirs(os.path.join(self.dirs.work, "live"))
+        with held_lock(os.path.join(self.root, ".worker.lock")), \
+                mock.patch("mapping.run", return_value=REPORT) as run:
+            rc1, logs1 = self.map_main("--map-postings")
+            rc2, _ = self.map_main("--map-postings", "--retry-failed")
+        self.assertEqual((rc1, rc2), (0, 0))
+        self.assertEqual([c.args for c in run.call_args_list], [(self.root,), (self.root,)])
+        self.assertEqual([c.kwargs["retry_failed"] for c in run.call_args_list], [False, True])
+        self.assertEqual(self.job_file(running)["status"], "running")   # recover하지 않음(작업자가 도는 중일 수 있다)
+        self.assertEqual(os.listdir(self.dirs.work), ["live"])
+        self.assertTrue(any(line.startswith("INFO:") and "줄 매핑" in line for line in logs1), logs1)
+
+    def test_map_postings_busy_returns_1(self):
+        with mock.patch("mapping.run", side_effect=mapping.Busy("다른 줄 매핑이 돌고 있습니다")):
+            rc, logs = self.map_main("--map-postings")
+        self.assertEqual(rc, 1)
+        self.assertTrue(any(line.startswith("WARNING:") and "매핑" in line for line in logs), logs)
+
+    def test_map_postings_error_logs_type_only(self):
+        """매핑의 다른 예외는 종류만 남기고 1이다(예외 글에 경로·줄 글이 들 수 있다)."""
+        with mock.patch("mapping.run", side_effect=ValueError(LINE)):
+            rc, logs = self.map_main("--map-postings")
+        self.assertEqual(rc, 1)
+        errors = [line for line in logs if line.startswith("ERROR:")]
+        self.assertTrue(errors and "ValueError" in errors[0], logs)
+        self.assertNotIn(LINE, "\n".join(logs))
+
+    def test_map_postings_rejects_bad_combos(self):
+        for argv in (["--retry-failed"], ["--once", "--retry-failed"], ["--map-postings", "--once"],
+                     ["--map-postings", "--self-check"]):
+            with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()), \
+                    mock.patch("mapping.run", side_effect=AssertionError("돌면 안 됨")), \
+                    mock.patch.object(worker, "start_mapping", side_effect=AssertionError("띄우면 안 됨")):
+                with self.assertRaises(SystemExit) as cm:
+                    worker.main(["--data-dir", self.root, *argv])
+                self.assertEqual(cm.exception.code, 2)
 
 
 class StopTest(Base):
@@ -740,6 +962,22 @@ class SelfCheckTest(Base):
                     self.assertIn(name, out)
             with open(path, "wb") as f:
                 f.write(saved)
+
+    def test_self_check_reports_bad_defs(self):
+        """잘못된 정의 파일이 배포되지 않게 한다(깨진 JSON, 없는 파일)."""
+        code = self.copy_service()
+        path = os.path.join(code, "defs", "techs.json")
+        for broken in ("json", "missing"):
+            with self.subTest(broken=broken):
+                if broken == "json":
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write("{")
+                else:
+                    os.remove(path)
+                rc, out, _ = self.check(code_dir=code)
+                self.assertEqual(rc, 1)
+                self.assertIn("자체 점검 실패: 정의 파일이 맞지 않습니다: defs/techs.json\n", out)
+                self.assertNotIn("OK", out.split())
 
     @unittest.skipIf(os.geteuid() == 0, "root는 폴더 권한을 무시한다")
     def test_self_check_reports_unwritable_or_missing_data_dir(self):

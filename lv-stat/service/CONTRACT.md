@@ -126,9 +126,10 @@
 
 ```
 python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes 20] [--poll 5] [--self-check]
+python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry-failed]
 ```
 
-- 환경 변수: `LV_GITHUB_TOKEN`(없어도 돈다. 없으면 GitHub API 시간당 60번 제한), `ANTHROPIC_API_KEY`(줄 분류 LLM만 씀), `LV_LLM_ENABLED`(`on`일 때만 LLM을 부름, 그 밖은 규칙만), `LV_BACKEND_URL`(유닛이 `http://127.0.0.1:18081`을 줌). 앞의 셋은 작업자 환경 파일(`~/career-data-staging/lv-worker.env`, 0600, 배포 스크립트가 씀)에서 systemd가 넣고, 비밀값은 로그에 찍지 않는다.
+- 환경 변수: `LV_GITHUB_TOKEN`(없어도 돈다. 없으면 GitHub API 시간당 60번 제한), `ANTHROPIC_API_KEY`(줄 분류 LLM만 씀), `LV_LLM_ENABLED`(`on`일 때만 LLM을 부름, 그 밖은 규칙만), `LV_BACKEND_URL`(유닛이 `http://127.0.0.1:18081`을 줌), `LV_MAP_POSTINGS`(`off`(대소문자 무시)면 시작 매핑을 띄우지 않음. 배포는 쓰지 않으므로 기본은 켜짐). 앞의 셋은 작업자 환경 파일(`~/career-data-staging/lv-worker.env`, 0600, 배포 스크립트가 씀)에서 systemd가 넣고, 비밀값은 로그에 찍지 않는다. 매핑 자식에는 GitHub 토큰(`LV_GITHUB_TOKEN`·`GH_TOKEN`·`GITHUB_TOKEN`·`GH_ENTERPRISE_TOKEN`·`GITHUB_ENTERPRISE_TOKEN`)을 넘기지 않는다(매핑은 GitHub를 부르지 않음). 나머지는 그대로 간다.
 - Python 3.10 이상, 표준 라이브러리와 `git`만 쓴다(예외는 줄 분류 LLM 모듈의 `anthropic` 하나, 아래). 받은 레포의 코드는 실행하지 않는다.
   - 판 폴더에 `venv/.lv-ready`가 있으면 systemd는 그 venv의 python3로 작업자를 돌린다(매핑 자식도 `sys.executable`로 같은 venv). 표준 라이브러리 밖의 꾸러미는 LLM 모듈(A7)의 `anthropic`(A11 `requirements-llm.lock`, 해시 고정) 하나다. venv가 없으면 시스템 python3로 돌고 `anthropic`을 불러오지 못하므로 줄 분류는 규칙만 쓴다(원인 `no_sdk`).
 - 「제안」(확인 전) 레포 찾기에서 본인 소유 레포의 내 커밋 확인(기본 브랜치)이 GitHub 오류(5xx를 3번 다시 해도 실패, 2차 한도 403 등)면 그 레포를 빼지 않고 넣고 계속한다. 첫 오류 뒤로는 그 요청에서 내 커밋 확인을 더 하지 않고 뒤의 본인 소유 레포도 확인 없이 넣는다(다시 시도는 한 번만 쓴다. 레포마다 다시 시도하면 레포 찾기가 시간 상한을 넘을 수 있다). 이때 작업자 로그에 경고 한 줄을 남긴다(오류, 확인 없이 넣은 본인 소유 레포 수. 레포 이름은 남기지 않는다). 확인 없이 넣은 레포는 기본 브랜치에 내 커밋이 없어도 받고 색인하며, 40개(「Claude 임시값」 `MAX_REPOS`) 자리를 차지한다. 색인이 내 커밋을 다시 묻고, 그래도 실패하면 `repos.failed`로 센다(`레포 {n}개는 색인하지 못함`). 호출 한도(429, 또는 403 + 남은 횟수 0)는 지금처럼 요청 실패다.
@@ -137,7 +138,15 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 - 디스크 여유(「Claude 임시값」 2GiB): 작업 폴더는 운영 웹과 같은 디스크다. 받기 전마다 남은 공간에서 그 레포의 예상 크기(400MB 이하는 GitHub size, 큰 레포는 500MB(「Claude 임시값」, 2단계 실측 최대 309MB))를 뺀 값이 2GiB보다 작으면 그 레포부터는 받지 않고 `repos.notes`에 `디스크 여유가 모자라 레포 n개는 받지 못함`을 남긴다(하나도 못 받았으면 실패). 받기·색인 중에 남은 공간이 2GiB 밑으로 내려가도 그 단계를 멈춘다: 받기는 같은 메모(멈춘 레포와 뒤의 레포 수), 색인은 색인한 레포로 계속하며 `디스크 여유가 모자라 레포 n개는 색인하지 못함`. 받기 전 점검이 받기를 멈추면 작업자 로그에 경고 한 줄을 남긴다(레포 수(전체·받음·받기 실패·받지 않음), 남은 공간·그 레포를 받으면 남을 공간·남길 공간(MiB). 경로·레포 이름은 남기지 않는다).
 - 메모리(「Claude 임시값」): systemd 유닛이 `MemoryHigh=400M`·`MemoryMax=512M`로 묶는다(`deploy/lv-stat/deploy_worker.sh`). 첫 배포 로그에서 서버 메모리 1905MB 중 사용 가능 751MB였고, 운영 웹·스테이징 웹·백엔드와 같은 서버이기 때문이다. 한도를 넘어 자식 프로세스(git·색인·규칙) 하나가 죽어도 작업자는 계속 돈다(`OOMPolicy=continue`). 그 단계는 실패 메모로 남고, 계산(calc)이 죽으면 그 요청은 실패한다. 다만 커널은 한도를 넘긴 묶음에서 메모리를 가장 많이 쓰는 프로세스를 고르므로 작업자 자신이 죽을 수도 있다. 그러면 systemd가 10초 뒤 다시 켜고(`Restart=on-failure`. `OOMPolicy=continue`라 상태는 `Result=signal`·`ExecMainStatus=9`(SIGKILL)이고, journal에 `A process of this unit has been killed by the OOM killer.` 줄이 남는다), 하던 요청은 다시 켤 때 `작업자가 다시 시작되어 중단됐습니다. 다시 요청해 주세요.`로 닫힌다.
 - 멈추기: SIGTERM(`systemctl stop`)이면 받던 git·색인 자식 프로세스를 끝내고 `work/<jobId>`를 지운 뒤 종료 코드 143으로 끝난다. 유닛은 143을 성공으로 보므로(`SuccessExitStatus=143`) 멈춘 뒤 `failed`가 아니라 `inactive`로 남는다. 그 요청은 `running`으로 남고, 다음에 켤 때 위의 다시 시작 규칙으로 닫힌다.
-- `--self-check`는 배포 때 지금 데이터 폴더로 돈다. 요청을 닫거나 고치지 않고, 결과(`OK` 또는 `자체 점검 실패: …`)만 stdout에 찍는다. git 판은 찍지 않는다(배포 출력이 공개 CI 로그에 남음).
+- `--self-check`는 배포 때 지금 데이터 폴더로 돈다. 요청을 닫거나 고치지 않고, 결과(`OK` 또는 `자체 점검 실패: …`)만 stdout에 찍는다. git 판은 찍지 않는다(배포 출력이 공개 CI 로그에 남음). 정의 파일 `defs/techs.json`이 `defs.load`의 검사를 지나지 못하면(깨진 JSON·없는 파일·형식 오류) `자체 점검 실패: 정의 파일이 맞지 않습니다: defs/techs.json`이다(잘못된 정의가 배포되지 않게).
+- 시작 매핑(공고 줄 매핑, '공고 줄 기록 (lines/)'의 '매핑 실행'): 반복 모드의 작업자가 시작할 때(배포·다시 시작) 진행 중 요청을 닫은(recover) 다음 작업자와 같은 python3로 `worker.py --data-dir <dir> --map-postings` 자식 프로세스를 한 번 띄운다. 기다리지 않고 바로 분석 요청을 처리하므로 분석 대기열을 막지 않는다. 시작할 때마다 새 공고, cause가 UNAVAILABLE인 줄(`llm_off`·`no_key`·`no_sdk`·`cap_reached`·`key_rejected`. LLM을 쓸 수 있게 됐을 때), 시도(`attempts`)가 3번 미만인 `failed` 줄을 다시 보낸다(설계 5.2 '줄마다 최대 3번'). 주기 확인은 없다. `--once`·`--self-check`·`LV_MAP_POSTINGS=off`이면 띄우지 않는다.
+  - 로그(값은 찍지 않음): `줄 매핑을 띄움(pid N, LLM 켜짐 yes|no, LLM 키 yes|no)`, 띄우지 못하면 `줄 매핑을 띄우지 못함: <예외 종류>`(작업자는 계속 돈다). 고리를 돌 때마다 끝난 자식을 거두며 `줄 매핑 끝(종료 코드 N)`을 남긴다. 작업자가 멈출 때 자식이 아직 돌면 SIGTERM을 보낸다(자식은 그때까지의 색인·점검 숫자를 쓰고 끝난다. systemd에서는 유닛의 cgroup이 남은 자식을 함께 끝낸다).
+  - 메모리: 매핑 자식은 작업자 유닛의 묶음(`MemoryHigh=400M`·`MemoryMax=512M`) 안에서 도는 분석과 같이 돈다(따로 묶지 않음). 한도를 넘어 매핑 자식이 죽어도 작업자는 계속 돈다(`OOMPolicy=continue`, 로그 `줄 매핑 끝(종료 코드 -9)`). 쓰지 못한 줄·공고는 다음 시작 매핑이 다시 한다.
+- 손으로 돌리기(서버에 접속할 수 있는 사람, 명령은 `deploy/lv-stat/README.md`의 '서버에서 매핑만 손으로 돌리기'): 보통은 작업자를 다시 시작하면 된다(시작 매핑). 시도 3번을 다 쓴 `failed` 줄까지 보내려면 작업자를 멈추고, 작업자 환경 파일을 읽은 채로 `<base>/current/venv/bin/python3 -I -u <base>/current/service/worker.py --data-dir <dir> --map-postings --retry-failed`를 돌린 뒤 작업자를 다시 켠다(venv가 없는 판이면 시스템 python3. 이때는 원인 `no_sdk`로 규칙만). 작업자를 멈추는 까닭은 메모리다(작업자 유닛 512MB, 서버 사용 가능 약 751MB). 매핑 잠금 `.mapping.lock`은 `.worker.lock`과 따로라 잠금 때문은 아니다.
+  - `--map-postings`는 이 프로세스에서 매핑 한 번을 돌리고 끝낸다(`--retry-failed`가 없으면 시작 매핑과 같은 규칙). `.worker.lock`은 잡지 않고 요청·work도 건드리지 않는다. 종료 코드: 끝까지 돌면 0, 다른 매핑이 돌고 있으면 1, 그 밖의 오류도 1(로그에는 예외 종류만. 예외 글에 경로·줄 글이 들 수 있다). 끝나면 `줄 매핑 보고서: 공고 a/목록 b, 줄 c, 공고 실패 d, 남은 공고 e, 끝까지 yes|no` 한 줄을 남긴다.
+  - `--retry-failed`는 `--map-postings`와 같이만 쓰고, `--map-postings`는 `--once`·`--self-check`와 같이 쓰지 않는다(argparse 오류, 종료 코드 2).
+  - GitHub 수동 워크플로는 두지 않는다(`workflow_dispatch`는 기본 브랜치 main에 있는 워크플로만 돌고, main은 건드리지 않는다).
+- 매핑의 「Claude 임시값」: 상세 간격 1초, 한 번 실행 상한 60분, 상세가 연속 5번 실패하면 멈춤, LLM 묶음 한 번에 20줄. 줄마다 시도 3번은 설계 값이다.
 
 ## 사용자에게 보이는 글
 
