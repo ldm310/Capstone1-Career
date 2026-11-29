@@ -29,7 +29,8 @@ used[C] (C ≠ L)
 - 코드 꼬리표: 그 기술의 categories 중 L·O가 아닌 C에 넣는다(L은 languages가, O는 배포 근거가 맡는다. 부록 A 23번). kind ai_tool
   (줄 규칙 7)·language인 기술은 넣지 않는다. 근거(evidence)는 O 이름(Docker 등)도 남긴다.
 - 끌어온 이름(derived): 원어 이름 → canon → 정규 이름. 그 C가 categories에 있고 잴 수 있는 이름만 넣는다. 못 풀면 unmapped에 남긴다.
-  s2 원어 이름이 정의 이름과 다른 것은 canon이 NATIVE_ALIAS로 먼저 바꾼다(cat_ai 'Gemini' → 정의 'Gemini API').
+  s2 원어 이름이 정의 이름과 다른 것은 canon이 NATIVE_ALIAS로 먼저 바꾼다(cat_ai 'Gemini' → 정의 'Gemini API', 'Azure OpenAI' → 'OpenAI',
+  'TensorFlow.js(로컬)'·'TensorFlow Lite(로컬)' → 'TensorFlow'. Vertex AI는 잇지 않음).
   - O: 배포 항목 중 cls deploy·example 아님·mine[0] 참(제안 A로 센 근거)인 항목의 providers, 그 항목이 .github/workflows/에 있으면
     'GitHub Actions'. cls trace-docker 항목은 그 경로에 내 줄이 있으면 'Docker'. 단위 = 항목 경로의 단위. O의 Firebase 이름은
     'Firebase Hosting'이고 배포 근거로만 생긴다(R30). 'Firebase'(F·D)는 코드 꼬리표로만 붙는다.
@@ -68,8 +69,10 @@ SKIP_KINDS = ('vendor', 'generated', 'doc', 'test')
 NO_TAG_KINDS = ('ai_tool', 'language')
 LOCAL = '(로컬)'                                          # cat_ai 로컬 모델 제공자 끝 표시
 # s2 원어 이름 → 정의의 정규 이름. 정의에 그 별칭이 없는 것만 둔다(정의 파일은 다른 작업이 맡는다). 'Hugging Face API'(추론 API)는
-# Hugging Face Transformers(라이브러리)가 아니라서 두지 않는다(unmapped에 남음).
-NATIVE_ALIAS = {'Gemini': 'Gemini API'}
+# Hugging Face Transformers(라이브러리)가 아니라서 두지 않는다(unmapped에 남음). 사용자 결정(2026-11-29): Azure OpenAI는 OpenAI,
+# TensorFlow.js·TensorFlow Lite는 TensorFlow로 잇는다(canon이 끝 '(로컬)'을 먼저 떼므로 cat_ai의 '(로컬)' 꼴도 풀린다).
+# Vertex AI는 여러 회사 모델을 올리는 곳이라 잇지 않는다.
+NATIVE_ALIAS = {'Gemini': 'Gemini API', 'Azure OpenAI': 'OpenAI', 'TensorFlow.js': 'TensorFlow', 'TensorFlow Lite': 'TensorFlow'}
 ENV_FILE = re.compile(r'(^|/)\.env')                      # 내용을 읽지 않는 .env 파일(cat_backend_a sec6와 같은 꼴)
 BRANCH_KEYS = (('B', 'async'), ('B', 'batch'), ('B', 'realtime'), ('B', 'external'), ('F', 'external'), ('F', 'mobile'),
                ('E', 'dataplatform'), ('A', 'llm'), ('A', 'ml'), ('A', 'finetune_serving'), ('A', 'mlops'), ('A', 'vision'))

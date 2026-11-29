@@ -41,12 +41,15 @@ def _ai_providers():
 
 
 # 진짜 정의에서 풀리지 않는 cat_ai 제공자 이름(검토한 목록, 2026-11-29). 정의에 그 기술이 없다. Hugging Face API(추론 API)는
-# Hugging Face Transformers(라이브러리)가 아니라서 둔다. 새 이름이 풀리지 않으면 이 시험이 실패한다(NATIVE_ALIAS나 정의를 고칠 일).
-AI_UNRESOLVED = ['AWS Bedrock', 'Azure OpenAI', 'Cohere', 'DeepFace(로컬)', 'DeepSeek', 'EasyOCR(로컬)', 'ElevenLabs', 'Google Cloud NL',
+# Hugging Face Transformers(라이브러리)가 아니라서 둔다. Vertex AI는 여러 회사 모델을 올리는 곳이라 한 기술로 잇지 않는다(사용자 결정).
+# Azure OpenAI·TensorFlow.js·TensorFlow Lite는 NATIVE_ALIAS로 OpenAI·TensorFlow에 잇는다(사용자 결정, 2026-11-29).
+# 새 이름이 풀리지 않으면 이 시험이 실패한다(NATIVE_ALIAS나 정의를 고칠 일).
+AI_UNRESOLVED = ['AWS Bedrock', 'Cohere', 'DeepFace(로컬)', 'DeepSeek', 'EasyOCR(로컬)', 'ElevenLabs', 'Google Cloud NL',
                  'Google Cloud Speech', 'Google Cloud TTS', 'Google Cloud Vision', 'Groq', 'Hugging Face API', 'HyperCLOVA X', 'Instructor(LLM)',
                  'Kakao Brain', 'LiteLLM', 'ML Kit(로컬)', 'MediaPipe(로컬)', 'Mistral', 'Naver Clova AI', 'ONNX(로컬)', 'OpenRouter', 'Perplexity',
-                 'Replicate', 'Stability', 'TensorFlow Lite(로컬)', 'TensorFlow.js(로컬)', 'Tesseract(로컬)', 'Together', 'Upstage',
-                 'Vercel AI SDK', 'Vertex AI', 'Whisper(로컬)', 'face-api(로컬)', 'pyannote(로컬)', 'xAI']
+                 'Replicate', 'Stability', 'Tesseract(로컬)', 'Together', 'Upstage', 'Vercel AI SDK', 'Vertex AI', 'Whisper(로컬)', 'face-api(로컬)',
+                 'pyannote(로컬)', 'xAI']
+NATIVE_ALIAS_WANT = {"Gemini": "Gemini API", "Azure OpenAI": "OpenAI", "TensorFlow.js": "TensorFlow", "TensorFlow Lite": "TensorFlow"}
 
 
 class TechTagsPureTest(unittest.TestCase):
@@ -196,9 +199,13 @@ class TechTagsPureTest(unittest.TestCase):
         self.assertEqual((set(R.techs["Firebase"]["categories"]), R.techs["Firebase Hosting"]["categories"]), ({"D", "F"}, ["O"]))
         T.index_detect(R)                                    # 진짜 정의의 detect 글에 모르는 접두어가 없다
         # cat_ai 제공자 이름: 'Gemini'는 정의의 'Gemini API'다(NATIVE_ALIAS). 풀리는 이름은 A의 잴 수 있는 기술이고, 안 풀리는 이름은 검토한 목록이다.
-        self.assertEqual(T.NATIVE_ALIAS, {"Gemini": "Gemini API"})
+        self.assertEqual(T.NATIVE_ALIAS, NATIVE_ALIAS_WANT)
         self.assertEqual(T.canon(R, "Gemini"), "Gemini API")
+        # canon은 끝 '(로컬)'을 먼저 떼고 NATIVE_ALIAS를 쓴다: cat_ai가 내는 '(로컬)' 꼴도 풀린다. Vertex AI는 잇지 않는다.
+        self.assertEqual([T.canon(R, n) for n in ("Azure OpenAI", "TensorFlow.js(로컬)", "TensorFlow Lite(로컬)", "TensorFlow.js", "TensorFlow Lite",
+                                                  "Vertex AI")], ["OpenAI", "TensorFlow", "TensorFlow", "TensorFlow", "TensorFlow", None])
         providers = _ai_providers()
+        self.assertLessEqual({"Azure OpenAI", "TensorFlow.js(로컬)", "TensorFlow Lite(로컬)"}, providers)   # 진짜 cat_ai가 내는 이름
         self.assertEqual(sorted(n for n in providers if T.canon(R, n) is None), AI_UNRESOLVED)
         self.assertEqual([n for n in providers if T.canon(R, n) and not ("A" in R.techs[T.canon(R, n)]["categories"]
                                                                        and R.techs[T.canon(R, n)]["detectable"])], [])
@@ -216,6 +223,17 @@ GEMINI = [(OWN, "gemini chat", {"requirements.txt": "langchain-google-genai==2.0
                                 "bot.py": ("from langchain_google_genai import ChatGoogleGenerativeAI\n\n\n"
                                            "def answer(q):\n    llm = ChatGoogleGenerativeAI(model='gemini-1.5-flash')\n    return llm.invoke(q)\n")},
            "2026-01-08")]
+# Azure OpenAI(LangChain AzureChatOpenAI → cat_ai 제공자 'Azure OpenAI')와 TensorFlow.js(@tensorflow/tfjs의 tf.loadLayersModel →
+# 'TensorFlow.js(로컬)'): NATIVE_ALIAS로 정의의 OpenAI·TensorFlow 꼬리표가 붙는다(사용자 결정, 2026-11-29)
+AZURE = [(OWN, "azure chat", {"requirements.txt": "langchain-openai==0.2.0\n",
+                              "bot.py": ("from langchain_openai import AzureChatOpenAI\n\n\n"
+                                         "def answer(q):\n    llm = AzureChatOpenAI(azure_deployment='chat')\n    return llm.invoke(q)\n")},
+          "2026-01-14")]
+TFJS = [(OWN, "tfjs model", {"package.json": '{"dependencies": {"@tensorflow/tfjs": "4.20.0", "react": "18.2.0"}}\n',
+                             "src/model.js": ("import * as tf from '@tensorflow/tfjs';\n\n"
+                                              "export async function predict(x) {\n  const model = await tf.loadLayersModel('/model/model.json');\n"
+                                              "  return model.predict(x);\n}\n")},
+         "2026-01-15")]
 # 받은 레포의 .env 파일은 이름·.gitignore 여부·커밋 기록만 본다(사용자 결정 2026-11-26). 내용(설정 글·import 꼴 줄)은 읽지 않는다.
 ENV = [(OWN, "env files", {".env.example": "MONGO_URL=mongodb://localhost/app\nimport openai\n",
                            ".envrc": "export DATABASE_URL=jdbc:mysql://localhost/app\n",
@@ -319,6 +337,18 @@ class TechTagsRepoTest(unittest.TestCase):
         self.assertEqual(t["evidence"]["01-bot"]["Gemini API"], [{"path": "", "line": 0, "how": "derived"}])   # 코드 꼬리표 없음
         self.assertNotIn("Gemini", t["unmapped"])
         self.assertIn("Gemini API", t["usedTechs"])
+
+    def test_ai_pairs_azure_openai_and_tfjs_tag_defs_names(self):    # 진짜 정의: 'Azure OpenAI' → OpenAI, 'TensorFlow.js(로컬)' → TensorFlow
+        home = build_person(self.tmp, [("azure", AZURE), ("tfjs", TFJS)]); run_rules(home)
+        pairs = out_json(home, "final-ai.json")["variables"]["ai.integrations"]["pairs_by_repo"]
+        self.assertEqual(pairs, {"01-azure": ["Azure OpenAI/chat"], "02-tfjs": ["TensorFlow.js(로컬)/model-inference"]})   # 앞 조건: cat_ai가 낸 쌍
+        run_s2(home, "techtags.py"); t = out_json(home, "tags.json")
+        self.assertEqual(t["used"]["A"].get("OpenAI"), ["01-azure"])
+        self.assertEqual(t["used"]["A"].get("TensorFlow"), ["02-tfjs"])
+        self.assertIn("derived", {e["how"] for e in t["evidence"]["01-azure"]["OpenAI"]})      # 쌍에서 끌어온 이름
+        self.assertIn("derived", {e["how"] for e in t["evidence"]["02-tfjs"]["TensorFlow"]})
+        self.assertFalse({"Azure OpenAI", "TensorFlow.js(로컬)"} & set(t["unmapped"]))
+        self.assertLessEqual({"OpenAI", "TensorFlow"}, set(t["usedTechs"]))
 
     def test_env_files_are_not_read(self):                  # .env 파일은 내용을 읽지 않는다: 설정 글·import 꼴 줄이 있어도 꼬리표·근거 없음
         home = build_person(self.tmp, [("env", ENV)]); run_rules(home)
