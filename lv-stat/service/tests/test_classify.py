@@ -160,7 +160,7 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(classify.from_llm({**empty, 'exclude': 'qsh'}, self.d)[0]['reason'], 'qsh')
         self.assertEqual(classify.from_llm({**empty, 'exclude': 'no'}, self.d)[0]['reason'], 'none')
 
-    def test_map_version(self): self.assertEqual(classify.map_version(self.d), self.d.dict_version + '/2026-11-29.2')
+    def test_map_version(self): self.assertEqual(classify.map_version(self.d), self.d.dict_version + '/2026-11-29.3')
 
     # ---- 아래는 계획 A6 Step 1 밖의 시험: 브리프의 차례·판정 중 위 시험이 지키지 못하는 것 ----
 
@@ -381,10 +381,12 @@ class ClassifyTest(unittest.TestCase):
         d = self.r.decide('Spring Security 기반 시큐어 코딩 경험', [req('보안·인증', '모두', [('Spring Security', 'Spring Security')])])
         self.assertEqual((d.ask, d.fields['status'], d.fields['categories']), (False, 'mapped', ['B']))
 
-    def test_from_llm_adds_rule_names_only_when_mapped(self):   # 규칙이 찾은 이름은 확실하다: LLM 몫에 카테고리가 있을 때만 더한다
+    def test_from_llm_adds_rule_names_only_when_mapped(self):   # 규칙이 찾은 이름은 확실하다: LLM 몫에 카테고리가 있고 그 이름의 칸이 거기에 닿을 때만 더한다
         rule = self.r.decide('AWS 자격증 보유자 우대', []).fields                 # 규칙의 대체 답: AWS(O)
-        f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['B'], 'exclude': 'no'}, self.d, rule)
+        f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['O', 'B'], 'exclude': 'no'}, self.d, rule)
         self.assertEqual((f['categories'], f['names'], f['source']), (['O', 'B'], [nm('AWS', 'cloud', 'O', 'none')], 'llm'))
+        f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['B'], 'exclude': 'no'}, self.d, rule)
+        self.assertEqual((f['categories'], f['names'], f['source']), (['B'], [], 'llm'))   # 최종 고침 3: LLM이 O를 버리면 AWS도 없다
         f, _ = classify.from_llm({**EMPTY_LLM, 'exclude': 'none'}, self.d, rule)
         self.assertEqual((f['status'], f['reason'], f['names']), ('excluded', 'none', []))
         f, _ = classify.from_llm({**EMPTY_LLM, 'names': ['Unknown X'], 'exclude': 'no'}, self.d, rule)
@@ -417,7 +419,41 @@ class ClassifyTest(unittest.TestCase):
         f, unk = classify.from_llm({**EMPTY_LLM, 'names': ['Unknown X'], 'exclude': 'none'}, self.d)
         self.assertEqual((f['status'], f['reason'], f['names'], unk), ('excluded', 'none', [], 1))   # 빼도 정의에 없는 이름은 센다
         f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['B'], 'exclude': 'none'}, self.d, rule)
-        self.assertEqual((f['status'], f['categories']), ('mapped', ['O', 'B']))   # LLM이 카테고리를 냈으면 뺌보다 카테고리가 앞선다
+        self.assertEqual((f['status'], f['categories']), ('mapped', ['B']))   # LLM이 카테고리를 냈으면 뺌보다 카테고리가 앞선다(규칙의 AWS/O는 LLM 카테고리 밖)
+
+    # ---- 최종 검토 고침 3: LLM 답을 쓰면 LLM이 정한다(Task 10 F4 판정). 규칙 칸은 LLM 카테고리에 닿는 것만 ----
+
+    def test_from_llm_can_drop_rule_categories_on_screen_lines(self):   # 화면 말 줄: LLM이 F만 내면 B(REST API 칸)가 돌아오지 않는다
+        rule = self.r.decide('프론트엔드 화면에서 REST API 연동 경험', [req('API 설계', '모두', [('REST API', 'REST API')])]).fields
+        self.assertEqual((rule['categories'], rule['names']), (['B', 'F'], [nm('REST API', 'api', 'B', 'all')]))   # 전제: 대체 답 B + F
+        f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['F'], 'exclude': 'no'}, self.d, rule)
+        self.assertEqual((f['status'], f['categories'], f['names'], f['source']), ('mapped', ['F'], [], 'llm'))
+        f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['B'], 'exclude': 'no'}, self.d, rule)
+        self.assertEqual((f['categories'], f['names']), (['B'], [nm('REST API', 'api', 'B', 'all')]))
+        f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['B', 'F'], 'exclude': 'no'}, self.d, rule)
+        self.assertEqual((f['categories'], f['names']), (['B', 'F'], [nm('REST API', 'api', 'B', 'all')]))
+        rule = self.r.decide('앱 화면에서 토스페이먼츠 결제 연동 경험', [req('외부 플랫폼 연동', '모두', [('Toss Payments', '토스페이먼츠')])]).fields
+        f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['F'], 'branches': [{'branch': 'external', 'category': 'F'}],
+                                  'exclude': 'no'}, self.d, rule)
+        self.assertEqual((f['categories'], f['names'], f['branches']), (['F'], [], [{'branch': 'external', 'category': 'F'}]))
+
+    def test_from_llm_rule_reserved_cells_follow_llm_categories(self):   # 규칙의 예약 칸도 LLM 카테고리 밖이면 버리고, 그때 LLM이 낸 정의에 없는 이름은 LLM 자신의 칸(other·all)
+        u = '정의에 없는 이름'
+        rule = self.r.decide('XyzAPI 연동 화면 개발', [req('API 설계', '모두', [(None, 'XyzAPI')])]).fields
+        self.assertEqual((rule['categories'], rule['names']), (['B', 'F'], [nm(u, 'other', 'B', 'all')]))   # 전제
+        f, unk = classify.from_llm({**EMPTY_LLM, 'categories': ['F'], 'names': ['XyzAPI'], 'exclude': 'no'}, self.d, rule)
+        self.assertEqual((f['categories'], f['names'], unk), (['F'], [nm(u, 'other', 'F', 'all')], 1))
+        f, unk = classify.from_llm({**EMPTY_LLM, 'categories': ['F'], 'exclude': 'no'}, self.d, rule)
+        self.assertEqual((f['categories'], f['names'], unk), (['F'], [], 0))
+        f, unk = classify.from_llm({**EMPTY_LLM, 'categories': ['B'], 'names': ['XyzAPI'], 'exclude': 'no'}, self.d, rule)
+        self.assertEqual((f['categories'], f['names'], unk), (['B'], [nm(u, 'other', 'B', 'all')], 1))   # 닿는 규칙 칸(팀 능력의 칸)이 대신한다
+
+    def test_from_llm_kept_name_keeps_its_categories(self):   # 이름의 칸 하나가 닿으면 그 이름을 둔다. 그 이름의 카테고리는 정의대로 다 든다(설계 3장의 엇갈림: Redis → D + B)
+        rule = self.r.decide('Redis 캐시 경험', []).fields
+        f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['D'], 'exclude': 'no'}, self.d, rule)
+        self.assertEqual((f['categories'], f['names']), (['B', 'D'], [nm('Redis', 'nosql', 'B', 'none'), nm('Redis', 'nosql', 'D', 'none')]))
+        f, _ = classify.from_llm({**EMPTY_LLM, 'categories': ['F'], 'exclude': 'no'}, self.d, rule)
+        self.assertEqual((f['categories'], f['names']), (['F'], []))
 
     def test_from_llm_unknown_name_cell(self):   # 판정 F1: LLM이 낸 정의에 없는 이름은 LLM 자신의 카테고리마다 other·all 칸. 규칙 칸이 능력을 주면 그 칸이다
         u = '정의에 없는 이름'
@@ -458,7 +494,7 @@ class ClassifyTest(unittest.TestCase):
                          (True, 'mapped', ['B'], [nm('정의에 없는 이름', 'other', 'B', 'all')], 1))
 
     def test_map_version_order(self):   # 정의 판이 앞, 규칙 판이 뒤(두 판 글이 같아도 차례를 가린다)
-        self.assertEqual(classify.map_version(types.SimpleNamespace(dict_version='2026-11-28.99')), '2026-11-28.99/2026-11-29.2')
+        self.assertEqual(classify.map_version(types.SimpleNamespace(dict_version='2026-11-28.99')), '2026-11-28.99/2026-11-29.3')
 
 
 if __name__ == '__main__':

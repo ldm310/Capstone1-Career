@@ -38,8 +38,8 @@
   것이다. 그래서 웹은 그 카테고리를 카테고리 LV 전체(C4 규칙 5)가 아니라 「모름」으로 낸다(아는 이름이 같이 있으면 그 값).
 - Decision.unknown은 정의에 없는 팀 기술 이름과 팀 능력 이름의 수다.
 - from_llm은 LLM 결과 하나를 같은 칸으로 바꾼다(source llm). exclude가 qsh·none이고 LLM 자신의 카테고리가 없으면 그 뺌이
-  이긴다. 아니면 그 몫에 카테고리가 있을 때 규칙이 찾은 이름(확실하다)과 예약 칸을 그 관계와 함께 앞에 둔다. 그래서 같은 이름은
-  팀 관계를 지킨다.
+  이긴다. 아니면 그 몫에 카테고리가 있을 때 규칙이 찾은 이름(확실하다)과 예약 칸 중 그 몫의 카테고리에 닿는 칸만 그 관계와 함께
+  앞에 둔다(LLM 답을 쓰면 LLM이 정한다). 그래서 같은 이름은 팀 관계를 지키고, LLM이 버린 카테고리는 규칙 칸으로 돌아오지 않는다.
 - RULES_VERSION은 규칙이나 LLM 지시문이 바뀌면 올린다. 줄 기록의 mapVersion은 map_version(defs)다.
 - 줄 글은 어디에도 남기지 않는다. 표준 라이브러리만 쓴다.
 """
@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 import linescan
 from defs import BRANCHES, CODES, RELATIONS
 
-RULES_VERSION = '2026-11-29.2'
+RULES_VERSION = '2026-11-29.3'
 RELATION = {'예시': 'example', '택1': 'choose', '모두': 'all', '능력만': 'none'}
 OTHER_CAP = '기타'
 UNKNOWN_NAME = '정의에 없는 이름'      # 정의에 없는 이름의 칸에 쓰는 예약 이름(정의의 이름·별칭이 아니다)
@@ -293,9 +293,13 @@ def from_llm(result, defs, rule_fields=None) -> tuple[dict, int]:
     2. 아니면 몫을 만든다. categories는 CODES 안의 것, names는 정의의 정규 이름, kinds는 카테고리가 있는 종류, branches는 정의에
        있는 짝만 쓴다. LLM이 카테고리를 냈으면 exclude가 qsh·none이어도 그 카테고리로 낸다. exclude가 no인데 쓸 것이 아무것도
        없으면 none 신호다.
-    3. 정의에 없는 이름은 LLM 자신의 카테고리마다 예약 칸(other; all)이 된다. 다만 rule_fields에 예약 칸이 있으면 그 칸(팀
+    3. LLM 답을 쓰면 LLM이 정한다(Task 10 F4 판정): rule_fields(규칙이 낸 칸)의 이름 칸·예약 칸 중 그 몫의 카테고리(LLM
+       카테고리와 LLM의 이름·종류·갈래·aiTool이 정한 것)에 닿는 칸만 쓴다. 이름은 칸 하나라도 닿으면 두고, 그 이름의 카테고리는
+       finish가 정의대로 다 더한다(Redis → B + D). 그래서 화면 말 줄에 LLM이 F만 내면 규칙의 B 이름(REST API)은 B를 다시 넣지
+       않는다.
+    4. 정의에 없는 이름은 LLM 자신의 카테고리마다 예약 칸(other; all)이 된다. 다만 3에서 남은 규칙의 예약 칸이 있으면 그 칸(팀
        능력의 종류·apply·팀 관계)이 대신하고 새 칸을 두지 않는다.
-    4. 그 몫에 카테고리가 있으면 rule_fields(규칙이 낸 칸)의 이름과 예약 칸을 그 관계와 함께 앞에 둔다."""
+    5. 그 몫에 카테고리가 있으면 3에서 남은 규칙의 이름과 예약 칸을 그 관계와 함께 앞에 둔다."""
     cats = {c for c in result['categories'] if c in CODES}
     share, unknown = Parts(categories=cats), 0
     for name in result['names']:
@@ -312,15 +316,19 @@ def from_llm(result, defs, rule_fields=None) -> tuple[dict, int]:
                       if defs.branch_row(b['branch'], b['category'])}
     share.ai = bool(result['aiTool'])
     share.none = exclude == 'no' and not (share.categories or share.names or share.kinds or share.branches or share.ai)
+    fields = finish(share, defs, 'llm')
+    llm_cats = set(fields['categories'])
     rule = Parts()
     for cell in (rule_fields or {}).get('names', ()):
+        if cell['category'] not in llm_cats:                     # 3. LLM이 정한다: LLM 몫의 카테고리 밖 규칙 칸은 버린다
+            continue
         if cell['name'] == UNKNOWN_NAME:
             rule.reserved.add((cell['kind'], cell['category'], cell['relation']))
         else:
             rule.add_names((cell['name'],), cell['relation'])
-    if unknown and not rule.reserved:                            # 3. 규칙 칸이 팀 능력을 주지 않으면 other·all
-        share.reserved = {('other', c, 'all') for c in cats}
-    fields = finish(share, defs, 'llm')
-    if rule_fields and fields['categories']:                     # 4. 규칙이 찾은 이름은 확실하다
+    if unknown and not rule.reserved:                            # 4. 규칙 칸이 팀 능력을 주지 않으면 other·all
+        share.reserved = {('other', c, 'all') for c in cats}     # (카테고리는 이미 cats 안이라 llm_cats는 그대로다)
+        fields = finish(share, defs, 'llm')
+    if rule_fields and fields['categories']:                     # 5. 규칙이 찾은 이름은 확실하다
         fields = finish(rule.merge(share), defs, 'llm')
     return fields, unknown
