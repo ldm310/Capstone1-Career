@@ -290,3 +290,152 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> [--once] [--max-minutes
 - `해당하는 줄이 없어요.` — 줄 목록(lv-mapping-board.tsx) · 그 종류의 줄이 없을 때(`total` 0)
 - `LV 공고 줄 페이지` — 쪽 넘김 이름(lv-mapping-board.tsx, `ListPagination`의 aria-label) · 줄 목록 아래. 쪽마다 20줄
 - `다시 시도` — 단추(lv-mapping-board.tsx) · 점검 숫자나 줄 목록을 읽지 못해 그 오류 글을 보일 때 그 아래에. 누르면 그것만 다시 읽는다
+
+## 공고 줄 기록 (lines/)
+
+작업자의 줄 매핑(`mapping.py`)이 스테이징 공고의 필수·우대 줄마다 카테고리·이름·종류·갈래를 정해 쓰고, 웹은 읽기만 한다. 줄 분류 규칙은 설계 [../docs/superpowers/specs/2026-11-28-lv-posting-mapping-design.md](../docs/superpowers/specs/2026-11-28-lv-posting-mapping-design.md) 3장과 `classify.py`·`llm.py`의 머리 설명에 있다.
+
+### 폴더와 권한
+
+- 작업자의 `--data-dir`(`<CAREER_DATA_DIR>/lv-stat`) 아래 `lines/`다. 폴더는 0700, 파일은 0600이다. 쓰기는 같은 폴더의 임시 파일(`.`으로 시작)에 다 쓰고 fsync한 뒤 `rename`으로 바꾼다. 읽는 쪽은 `.`으로 시작하는 파일을 읽지 않는다.
+- `lines/`의 파일은 `<lineKey>.json`(줄 기록, 이름 `^[0-9a-f]{64}\.json$`)·`postings.json`(공고 색인)·`report.json`(점검 숫자)뿐이다. `lists.json`은 없다(관리자 줄 목록은 색인과 기록으로 그때 만든다).
+- 비용 기록은 `<data-dir>/llm-spend.json`(0600), 매핑 잠금은 `<data-dir>/.mapping.lock`(0600)이다.
+- 공고 글(회사·제목·링크·줄 글)을 담을 칸은 어느 파일에도 없다. 줄 기록과 색인은 쓰기에서 정한 칸 밖의 칸을 막는다. 작업자 로그에도 수·공고 번호·예외 종류만 남긴다. 줄 글은 관리자 줄 목록(웹)만 그때 백엔드에서 읽어 보이고 저장하지 않는다.
+
+### lineKey
+
+1. NFC로 바꾼다.
+2. Unicode White_Space 25자의 묶음을 한 칸으로 바꾼다. 25자는 U+0009–000D, 0020, 0085, 00A0, 1680, 2000–200A, 2028, 2029, 202F, 205F, 3000이다.
+3. 앞뒤의 U+0000–U+0020을 지운다.
+4. UTF-8로 바꿔 sha256의 소문자 16진수 64자로 낸다. 남은 글이 비면 키가 없다(그 줄은 뺀다).
+
+- 백엔드 `SkillCategoryService.fingerprint`(NFC → 공백 묶음을 한 칸 → `trim()` → `getBytes(UTF_8)`)와 같은 키다. 짝 없는 surrogate는 백엔드처럼 `?`로 바꿔 잰다.
+- 줄 항목의 글 그대로(앞에 `[모집 단위]`를 붙이기 전)로 잰다.
+- 웹은 JS `trim()`·`\s`·Python `isspace()`의 목록을 쓰지 않는다. 이 25자와 U+0000–0020을 이스케이프(`\u{XXXX}`·`\xHH`, u 깃발)로 적은 정규식을 쓴다(정규식 리터럴 안에 날 U+2028을 넣으면 SyntaxError).
+- 시험 값은 아래 표 하나다. A2 `tests/test_lines.py`의 `VECTORS`와 같은 19행, 같은 차례이고, `tests/test_mapping.py`가 이 표를 `VECTORS`와 맞춰 본다. 웹(C9)도 이 표를 따른다. 특수 글자는 모두 Python 이스케이프(`\xHH`·`\U0000XXXX`)로 적었다. JS에서는 같은 글자를 `\u{XXXX}`·`\xHH`로 쓴다. '의 NFD'는 그 글을 NFD로 바꾼 것이다.
+
+| # | 줄 글(Python 이스케이프) | lineKey |
+|---|---|---|
+| 1 | `"Java 기반 백엔드 개발 경험"` | `50a54246292e40ad9fca77c2d7748134717ce14f6f1003227c15260b2c8abbec` |
+| 2 | `"  Java\t기반 백엔드\n\n개발\U00003000경험 "` | `50a54246292e40ad9fca77c2d7748134717ce14f6f1003227c15260b2c8abbec` |
+| 3 | `"자바 개발 경험"` | `8e31ace2b569f18190366142dccff1840545faa2429612b6bd7e3ef9ee4684fd` |
+| 4 | `"자바 개발 경험"`의 NFD | `8e31ace2b569f18190366142dccff1840545faa2429612b6bd7e3ef9ee4684fd` |
+| 5 | `" Java\U00003000/\t Spring\n경험 "` | `d8218eaac94dee969a01d960cdc353781257a1b7d5af9d992cf49f43bb6ecc35` |
+| 6 | `"Java / Spring 경험"`의 NFD | `d8218eaac94dee969a01d960cdc353781257a1b7d5af9d992cf49f43bb6ecc35` |
+| 7 | `"a b"` | `c8687a08aa5d6ed2044328fa6a697ab8e96dc34291e8c2034ae8c38e6fcc6d65` |
+| 8 | `"a\x85b"` | `c8687a08aa5d6ed2044328fa6a697ab8e96dc34291e8c2034ae8c38e6fcc6d65` |
+| 9 | `"a\xa0b"` | `c8687a08aa5d6ed2044328fa6a697ab8e96dc34291e8c2034ae8c38e6fcc6d65` |
+| 10 | `"a\U00002028b"` | `c8687a08aa5d6ed2044328fa6a697ab8e96dc34291e8c2034ae8c38e6fcc6d65` |
+| 11 | `"a\x1fb"` | `f04cdced9736a69da6103f08a4daaf8c485dd481217d218a1b4993c8c3968e13` |
+| 12 | `"\x01Java"` | `c1ba60ce13586503a21a05e9ef0bb959f1ba74a1d37bcfcbf5fc6bfb548f684d` |
+| 13 | `"Java"` | `c1ba60ce13586503a21a05e9ef0bb959f1ba74a1d37bcfcbf5fc6bfb548f684d` |
+| 14 | `"\xa0Java\U00002028"` | `c1ba60ce13586503a21a05e9ef0bb959f1ba74a1d37bcfcbf5fc6bfb548f684d` |
+| 15 | `"a\U0000feffb"` | `47a12dcb64e9ad8dc2c0819464d72388679ea0da7811edea2acedaf2f13deda7` |
+| 16 | `"a\U0000200bb"` | `8df62aef5f92e4c30c0c938497f55f60078c361a476e7e0448485194ad79f884` |
+| 17 | `"\U0000200bReact 경험"` | `58c557147857973b807b0aac302d55f6eb95fad17dd21d18dcf5317207e595d4` |
+| 18 | `"React 경험"` | `842ad8714f9b2f40e34a9830fe83eca54f6ff7d85fd202e0746f82489b6e0d89` |
+| 19 | `" \t\n"` | 키 없음 |
+
+- 11: U+001F는 White_Space가 아니라 그대로 남는다. 12–14: 앞뒤의 U+0000–0020은 지운다(Java `trim()`). 앞뒤의 특수 공백은 한 칸이 된 뒤 지워진다. 15–17: U+FEFF·U+200B(폭 없는 공백)는 White_Space가 아니라 그대로 남는다.
+
+### 줄 기록 `lines/<lineKey>.json`
+
+```json
+{"schema": "lv-stat-line/1", "lineKey": "<64 hex>", "mapVersion": "<dictVersion>/<rulesVersion>",
+ "status": "mapped|excluded|undecided|failed", "reason": "qsh|none|null",
+ "categories": ["B", "O"],
+ "names": [{"name": "AWS", "kind": "cloud", "category": "O", "relation": "example|choose|all|none"}],
+ "kinds": [{"kind": "rdbms", "category": "D"}],
+ "branches": [{"branch": "llm", "category": "A"}],
+ "aiTool": false,
+ "source": "team|rule|llm", "cause": "<null|llm_off|no_key|no_sdk|cap_reached|key_rejected|api_error|bad_output|refusal>",
+ "attempts": 0, "mappedAt": "<ISO 8601 Z>"}
+```
+
+- 칸은 정확히 위의 열넷이다(`cause`·`attempts` 포함. cause가 없으면 null, attempts가 없으면 0). 다른 칸은 쓰지 않는다(쓰기에서 막는다). 칸이 맞지 않거나 값·일관성(아래)이 틀린 기록은 작업자가 없는 것으로 보고 다시 분류한다.
+- `mapVersion`: `<정의 판 dictVersion>/<규칙 판 RULES_VERSION>`(`classify.map_version`). 정의나 규칙·LLM 지시문이 바뀌어 판이 오르면 모든 줄을 다시 분류한다.
+- `categories`: L O B E D F A 중 이 줄이 재는 카테고리(CODES 차례, Q·S·H 없음).
+- `names`: (이름, 카테고리)마다 한 칸이고 이름은 정의의 정규 이름이다. `relation`은 팀 요건의 관계(예시 → `example`, 택1 → `choose`, 모두 → `all`, 능력만 → `none`)다. 줄 글 훑기·LLM으로 찾은 이름도 `none`이다(아래 예약 칸은 따로). 언어 이름(kind `language`)은 줄의 모든 카테고리마다 칸이 있다(C4 규칙 2의 c ≠ L 언어). 차례는 (이름 casefold, CODES, 종류, relation)이다.
+- `kinds`는 (종류, CODES), `branches`는 (BRANCHES, CODES) 차례다. kind는 정의의 30개 이름만 쓴다. kind `ai_tool`은 `kinds`에 쓰지 않고 `aiTool: true`로 쓴다.
+- `source`: `team`(쓸 수 있는 팀 요건 — '기타'가 아닌 능력이나 정의에 있는 기술 — 이 있는 줄), `rule`(그 밖에 규칙이 정함), `llm`(LLM이 정함).
+- 예약 이름 `정의에 없는 이름`(`classify.UNKNOWN_NAME`)
+  - 뜻: 정의(`defs/techs.json`)에 없는 기술이 적힌 줄의 이름 칸이다. 그 기술 이름(공고 글)은 남기지 않고 이 이름으로 대신한다. 정의의 이름·별칭이 아니다. 팀 기술이면 능력의 종류(없으면 `other`)로, 능력이 줄 글로 정한 apply의 카테고리마다 한 칸을 두고, relation은 팀 관계다(같은 칸은 한 번). LLM이 낸 정의에 없는 이름도 LLM 자신의 카테고리마다 (`other`, `all`) 칸이 된다. 다만 규칙 칸이 팀 능력을 주면 그 칸이 대신한다.
+  - 웹(C4 규칙 2): 이 이름은 `byTech`·`detectable`에 없으므로 그 칸의 값은 「모름」이다. relation이 `example`일 때만 같은 종류의 값(`byKind[kind].lv`)이 후보가 된다. 그래서 그 카테고리는 카테고리 LV 전체(규칙 5)로 점수를 내지 않는다.
+  - 점검 숫자: `unknownTeamNames`가 이런 이름을 센다. 이번 실행에서 분류한 줄의 정의에 없던 팀 기술·능력 이름 수이고, 칸 없이 센 이름(모르는 능력, 보안 일반 줄의 기술)도 들어간다. LLM이 낸 이름은 세지 않는다. `topNames`에는 넣지 않는다(기술 이름이 아니다).
+- `mappedAt`: 그 기록을 쓴 시각(UTC).
+
+### status·reason·cause·attempts
+
+- `status`
+  - `mapped`: 카테고리가 하나 이상이다.
+  - `excluded`: 카테고리가 없고 `reason`이 `qsh`(코드 품질·테스트·보안·임베디드만) 또는 `none`(카테고리 변수에 해당하지 못함)이다.
+  - `undecided`: 규칙이 정하지 못했고 LLM을 쓸 수 없었다.
+  - `failed`: 규칙이 정하지 못했고 LLM에 보냈지만 답을 쓰지 못했다.
+  - `reason`은 `excluded`일 때만 있고 다른 상태에서는 null이다. `mapped`가 아니면 categories·names·kinds·branches는 []이고 aiTool은 거짓이다.
+- `cause`
+  - null: 규칙이나 LLM이 정했다.
+  - LLM을 쓸 수 없던 까닭(UNAVAILABLE): `llm_off`(LLM 스위치 `LV_LLM_ENABLED`가 `on`이 아님) · `no_key`(키 없음) · `no_sdk`(`anthropic`을 불러오지 못함) · `cap_reached`(누계 $10에 닿음, 또는 비용 기록을 읽거나 쓰지 못해 누계를 모름) · `key_rejected`(키가 거절됨, 401·403).
+  - LLM에 보냈는데 답을 쓰지 못한 까닭(FAILED, 한 실행 안에서 다시 부른 뒤): `api_error`(호출 실패) · `bad_output`(쓸 수 없는 답) · `refusal`(Haiku까지 거절).
+- 일관성: `undecided` ⇒ cause가 UNAVAILABLE, `failed` ⇒ cause가 FAILED, `source: llm` ⇒ cause null, `failed`·FAILED 원인·`source: llm`이면 attempts ≥ 1. `mapped`·`excluded`인데 cause가 있으면 LLM 대신 규칙의 대체 답(예: 화면 말 → F)을 쓴 줄이다. 웹은 그 줄을 버리지 않고 그대로 점수에 쓴다.
+- `attempts`: 이 mapVersion에서 이 줄을 LLM에 보낸 실행 수다. 답을 받았거나 FAILED 원인으로 끝난 실행만 1씩 센다. 규칙만으로 정한 줄, UNAVAILABLE 원인(`cap_reached`·`key_rejected` 포함)으로 남은 줄, 실행이 끊겨 기록하지 못한 줄은 늘지 않는다. mapVersion이 바뀌면 0부터 다시 센다. 점수와는 무관하다.
+- 다시 보내기(작업자 시작마다, 그리고 `--map-postings`): 기록이 없거나 mapVersion이 다른 줄, cause가 UNAVAILABLE인 줄(LLM을 쓸 수 있게 됐을 때. 시도 수와 무관), cause가 FAILED이고 attempts가 3(설계 5.2 '줄마다 최대 3번', `mapping.MAX_ATTEMPTS`) 미만인 줄(LLM을 쓸 수 있을 때)을 다시 분류한다. 그 밖의 줄은 공고를 다른 줄 때문에 다시 받아도 그대로 둔다. 서버 손 실행 `--retry-failed`는 3번을 다 쓴 FAILED 줄도 보낸다. 주기 확인은 없다.
+
+### 공고 색인 `lines/postings.json`
+
+```json
+{"schema": "lv-stat-postings/1", "updatedAt": "<ISO 8601 Z>",
+ "postings": {"<postingId>": {"jobId": "be:<postingId>", "lineKeys": ["<64 hex>", "..."], "mappedAt": "<ISO 8601 Z>"}}}
+```
+
+- 공고 번호는 숫자 글이고, 공고마다 칸은 `jobId`·`lineKeys`·`mappedAt`뿐이다.
+- `lineKeys`: 그 공고의 필수·우대 줄(모든 모집 단위)의 서로 다른 키를 정렬한 것이다(겹친 줄은 한 번). 줄이 없는 공고는 `[]`이다.
+- 색인은 없는 기록을 가리키지 않는다. 공고는 그 공고의 모든 키에 기록이 생긴 뒤에만 들어간다.
+- 상세가 404인 공고(닫힌 공고)는 뺀다. 목록에 없는 공고는 목록을 끝까지 받았고, 남은 공고가 없고, 실행이 끊기지 않았을 때만 지운다. 목록 첫 쪽을 받지 못하면 색인 파일을 다시 쓰지 않는다.
+- 공고 25개(「Claude 임시값」)를 넣을 때마다, 그리고 실행 끝에 쓴다.
+
+### 점검 숫자 `lines/report.json`
+
+수뿐이고 글은 없다. 실행 끝마다(끊겨도) 쓴다. 색인의 서로 다른 키마다 기록을 읽어 센다.
+
+```json
+{"schema": "lv-stat-report/1", "updatedAt": "<ISO 8601 Z>", "mapVersion": "<dictVersion>/<rulesVersion>",
+ "listed": 0, "listComplete": true, "postings": 0, "postingsFailed": 0, "postingsPending": 0, "lines": 0,
+ "byStatus": {"mapped": 0, "excluded_qsh": 0, "excluded_none": 0, "undecided": 0, "failed": 0},
+ "bySource": {"team": 0, "rule": 0, "llm": 0},
+ "byCategory": {"L": 0, "O": 0, "B": 0, "E": 0, "D": 0, "F": 0, "A": 0},
+ "topNames": [["Java", 0]],
+ "byCause": {"llm_off": 0, "no_key": 0, "no_sdk": 0, "cap_reached": 0, "key_rejected": 0, "api_error": 0, "bad_output": 0, "refusal": 0},
+ "unknownTeamNames": 0,
+ "llm": {"calls": 0, "timeouts": 0, "inputTokens": 0, "outputTokens": 0, "cacheWriteTokens": 0, "cacheReadTokens": 0, "usd": 0.0,
+         "byModel": {"<응답 model>": {"calls": 0, "timeouts": 0, "inputTokens": 0, "outputTokens": 0, "cacheWriteTokens": 0, "cacheReadTokens": 0, "usd": 0.0}},
+         "capUsd": 10, "capReached": false, "pendingLines": 0, "estimateUsd": 0.0},
+ "run": {"startedAt": "<ISO 8601 Z>", "finishedAt": "<ISO 8601 Z>", "complete": true}}
+```
+
+- `listed`: 목록의 공고 수(목록을 받지 못하면 0). `listComplete`: 목록을 끝까지 받았는지. `postings`: 색인의 공고 수. `postingsFailed`: 이번에 상세를 받지 못한 공고 수. `postingsPending`: 시간 상한·연속 실패로 이번에 받지 않은 공고 수. `lines`: 색인의 서로 다른 키 수.
+- `byStatus`: 상태마다 줄 수(excluded는 reason으로 나눔). `bySource`·`byCategory`·`topNames`는 `mapped` 줄만 센다. `byCategory`는 그 카테고리가 있는 줄 수다. `topNames`는 이름이 나온 줄 수의 `[이름, 수]` 목록이다. 수가 큰 차례, 같으면 이름(casefold) 차례로 20개(「Claude 임시값」)이고, 예약 이름은 넣지 않는다. `byCause`: 원인 8가지마다 줄 수(상태와 무관).
+- `unknownTeamNames`·`mapVersion`은 작업자만 쓰는 칸이다(웹은 옮기지 않는다).
+- `llm`: 비용 기록의 누계(`calls`는 답을 받은 호출, `timeouts`는 답이 없는 클라이언트 시간 초과, `usd`는 누계 금액, `byModel`은 응답 model마다)와 `capUsd`(10), `capReached`(LLM을 쓸 수 없는 원인이 `cap_reached`인지. 이번 실행에서 비용 기록을 쓰지 못했어도 참)다.
+  - `pendingLines`: 다음 실행이 LLM을 쓸 수 있을 때 보낼 줄 수(cause가 UNAVAILABLE인 줄 + cause가 FAILED이고 attempts < 3인 줄). 3번을 다 쓴 줄은 `byStatus`·`byCause`에만 보인다.
+  - `estimateUsd`: 그 줄을 지금 누계에서 보낼 때의 추정 금액(「Claude 임시값」, `llm.estimate_usd`. Sonnet은 누계 $5까지, 그 뒤 Haiku, $10에서 멈춤). 키 없이 처음 배포한 뒤 사용자에게 알릴 금액이다.
+- `run`: `finishedAt`은 매 실행 끝에 쓴다(끊겨도). `complete`는 목록을 끝까지 받았고, 남은 공고·상세를 받지 못한 공고가 없고, 끊기지 않았을 때만 참이다.
+
+### 비용 기록 `llm-spend.json`
+
+```json
+{"schema": "lv-stat-spend/1", "totalUsd": 0.0,
+ "byModel": {"<model>": {"calls": 0, "timeouts": 0, "inputTokens": 0, "outputTokens": 0, "cacheWriteTokens": 0, "cacheReadTokens": 0, "usd": 0.0}},
+ "days": {"YYYY-MM-DD": {"calls": 0, "timeouts": 0, "inputTokens": 0, "outputTokens": 0, "cacheWriteTokens": 0, "cacheReadTokens": 0, "usd": 0.0}}}
+```
+
+- LLM 모듈(`llm.py`)만 쓴다. 쌓을 때마다 파일 전체를 바꿔 쓴다. 답을 받은 호출은 응답의 `model`과 `usage`로, 클라이언트 시간 초과는 그 호출의 상한으로 값을 매긴다. `days`의 날짜는 UTC다. 값표와 모델 고르기는 `llm.py` 머리 설명에 있다.
+- 파일이 있는데 읽지 못하면 누계를 모르므로 LLM을 부르지 않는다(`cap_reached`). 실행 중에 쓰지 못하면 그 실행은 더 보내지 않는다(아래).
+
+### 매핑 실행
+
+- 작업자가 시작할 때 자식 프로세스로 한 번, 그리고 서버에서 손으로 `--map-postings [--retry-failed]`로 돈다. 매핑 잠금 `.mapping.lock`은 작업자 잠금 `.worker.lock`과 따로다(작업자가 도는 동안 그 자식이 매핑을 돌린다). 다른 매핑이 잠금을 잡고 있으면 돌지 않는다. LLM은 잠금을 잡은 뒤에만 연다(비용 기록은 한 프로세스만 쓴다).
+- 차례: 목록(진행 중 공고)을 받는다 → 받을 공고(새 공고, 그리고 다시 분류할 줄이 있는 공고)의 상세를 목록 차례로 1초 간격으로 받는다 → 줄마다 규칙으로 정하고, 정하지 못한 줄은 LLM 묶음(20줄씩, `llm.BATCH`)으로 보낸다(LLM을 쓸 수 없으면 대체 답이나 `undecided`와 그 원인) → 기록·색인·점검 숫자를 쓴다. 같은 줄은 한 실행에서 한 번만 분류한다.
+- 멈춤: 상세가 5번 연속 실패하거나 실행이 60분을 넘으면 멈추고, 받지 않은 공고는 `postingsPending`이다(「Claude 임시값」 1초·60분·5번·25개). 404는 실패로 세지 않는다. 상세 실패는 `postingsFailed`로 세고 다음 공고로 간다. 분석 요청 대기열은 막지 않는다(작업자와 따로 돈다).
+- 끊김(예외·SIGTERM): 그때까지의 색인·점검 숫자를 쓰고 잠금을 푼 뒤 끝난다. LLM 묶음에 남아 아직 보내지 않은 줄은 기록하지 않고, 그 줄이 있는 공고도 색인에 넣지 않는다(다음 실행이 다시 한다).
+- 비용 기록을 쓰지 못하면(OSError) 이번 실행에서는 LLM에 더 보내지 않는다. 그 묶음과 남은 줄은 대체 답(없으면 `undecided`)과 원인 `cap_reached`로 쓴다(다음 시작이 다시 보낸다). 로그에는 예외 종류만 남긴다.
+- 작업자 로그(수만): `줄 매핑 시작: 목록 N, 받을 공고 M, LLM yes|no(원인)`, `공고 목록 실패: <예외 종류>`, `공고 상세 실패 <번호>: <예외 종류>`, `줄 매핑 끝: 공고 a/목록 b, 줄 c, 매핑 d, 뺌 e, 못 정함 f, 실패 g(시도를 다 쓴 줄 j), 공고 실패 h, 남은 공고 i`(j는 attempts 3을 다 쓴 `failed` 줄).
