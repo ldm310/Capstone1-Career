@@ -1,4 +1,5 @@
 import { expect, test as base } from "@playwright/test";
+import fs from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
@@ -689,5 +690,32 @@ test("작업자와 웹이 조건별 사실·단위·SDK 동작을 같은 계약�
       },
     };
     expect((await call("decisions", "", cmd)).status, operation).toBe(expected);
+  }
+});
+
+test("파일을 발행하는 동안 같은 요청 ID가 다른 명령으로 처리되면 409를 돌려준다", async () => {
+  const { fx, owner } = await currentObservation();
+  const receipt = {
+    ...fx.http.receipt,
+    ...owner,
+    requestId,
+    commandDigest: "0".repeat(64),
+    state: "queued",
+  };
+  const realLink = fs.link;
+  fs.link = async (from, to) => {
+    // 첫 조회 뒤, 파일을 배타적으로 발행하기 직전에 다른 worker가 원장을 확정하고 파일을 지운 시점.
+    await put(path.join(relativeReview, "ledger.json"), {
+      schema: "lv-review-ledger/1",
+      revision: 0,
+      decisions: [],
+      receipts: { [requestId]: receipt },
+    });
+    return realLink(from, to);
+  };
+  try {
+    expect((await call("decisions", "", reanalyse)).status).toBe(409);
+  } finally {
+    fs.link = realLink;
   }
 });

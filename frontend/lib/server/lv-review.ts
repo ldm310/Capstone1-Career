@@ -422,9 +422,8 @@ async function writeRequest(ns: string, actor: string, command: Command) {
     } finally {
       await folder.close();
     }
-    return true;
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return;
     throw new ReviewError(503);
   } finally {
     await file?.close();
@@ -1372,7 +1371,7 @@ async function submit(ns: string, actor: string, cmd: Command) {
     demand(event, 404);
     demand(event.canRevoke, 409);
   }
-  if (await writeRequest(ns, actor, cmd)) return received(cmd);
+  await writeRequest(ns, actor, cmd);
   const raced = await lookup(ns, cmd.requestId, { actor, command: cmd });
   demand(raced, 503);
   return raced;
