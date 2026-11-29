@@ -1,4 +1,5 @@
-"""CD·CI 워크플로 글 시험: LV 작업자 배포·시험이 언제 도는지 글로 본다(test_web_lv_switch.py 와 같은 방식)."""
+"""CD·CI 워크플로 글 시험: LV 작업자 배포·시험이 언제 도는지 글로 본다(test_web_lv_switch.py 와 같은 방식).
+배포 README 의 손으로 돌리는 명령(매핑만 돌리기·되돌리기)도 글로 읽어 작업자 유닛·순서와 맞는지 본다."""
 from pathlib import Path
 import re
 import subprocess
@@ -7,6 +8,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 CD, CI = ROOT / '.github/workflows/cd.yml', ROOT / '.github/workflows/ci.yml'
+README, SCRIPT = ROOT / 'deploy/lv-stat/README.md', ROOT / 'deploy/lv-stat/deploy_worker.sh'
+# 작업자 유닛의 자원 한도·보호 설정(이름). 손으로 돌리는 매핑(systemd-run)도 같은 값을 -p 로 받는다
+UNIT_LIMITS = ('Nice', 'IOSchedulingClass', 'CPUQuota', 'MemoryHigh', 'MemoryMax', 'NoNewPrivileges', 'PrivateTmp',
+               'ProtectSystem', 'UMask')
 
 
 def diff_step(text):
@@ -32,6 +37,18 @@ def fallback(step):
 
 def runs(patterns, files):
     return any(re.search(p, f) for p in patterns for f in files if f)
+
+
+def section(text, heading):
+    """마크다운 '## <heading>' 절의 글(다음 '## ' 앞까지)."""
+    start = text.index(f'\n## {heading}\n')
+    end = text.find('\n## ', start + 1)
+    return text[start:end if end != -1 else len(text)]
+
+
+def commands_in(text):
+    """마크다운 글의 코드 울타리(```) 안의 줄만, 적힌 차례로."""
+    return [l for i, part in enumerate(text.split('```')) if i % 2 for l in part.splitlines() if l.strip()]
 
 
 def job_block(text, name):
@@ -145,6 +162,30 @@ class WorkflowWiringTest(unittest.TestCase):
                     cut = drop_flag(text, gone)
                     self.assertNotEqual(cut, text)
                     self.assertNotEqual(pip_flags(cut), want)
+
+
+class ReadmeTest(unittest.TestCase):
+    def setUp(self):
+        self.readme = README.read_text(encoding='utf-8')
+
+    def test_manual_mapping_run_has_the_worker_units_limits_and_hardening(self):
+        unit = {l.split('=', 1)[0]: l for l in SCRIPT.read_text(encoding='utf-8').splitlines()
+                if l.split('=', 1)[0] in UNIT_LIMITS}
+        self.assertEqual(sorted(unit), sorted(UNIT_LIMITS))                  # 유닛 글에 모두 있다(이 시험이 비지 않게)
+        block = section(self.readme, '서버에서 매핑만 손으로 돌리기')
+        start = block.index('sudo systemd-run')
+        run = block[start:block.index('--map-postings', start)]   # 명령 하나(설명 글의 --map-postings 는 그 앞에 있다)
+        for name, line in unit.items():
+            with self.subTest(name=name):
+                self.assertIn(f'-p {line} ', run)
+
+    def test_rollback_fixes_the_service_file_before_the_restart(self):
+        # venv 가 없는 판으로 되돌릴 때 서비스 파일의 ExecStart 를 바꾸고 daemon-reload 한 뒤에 다시 켠다(먼저 켜면 없는 venv 로 켬)
+        commands = '\n'.join(commands_in(section(self.readme, '되돌리기')))   # 설명 글 말고 명령 줄만, 적힌 차례로
+        at = [commands.index(cmd) for cmd in ('ln -sfn', 'sudo sed -i', 'sudo systemctl daemon-reload',
+                                             'sudo systemctl restart career-lv-worker-staging')]
+        self.assertEqual(at, sorted(at))
+        self.assertEqual(commands.count('sudo systemctl restart career-lv-worker-staging'), 1)
 
 
 if __name__ == '__main__':

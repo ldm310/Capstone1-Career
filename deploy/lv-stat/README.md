@@ -85,12 +85,13 @@ sudo systemd-run --unit=career-lv-map-staging --uid="$(id -un)" --wait --collect
   -p WorkingDirectory="$HOME/lv-stat/staging/current" -p EnvironmentFile=-"$HOME/career-data-staging/lv-worker.env" \
   -p UnsetEnvironment=LV_GITHUB_TOKEN -p Environment=LANG=C.UTF-8 -p Environment=LV_BACKEND_URL=http://127.0.0.1:18081 \
   -p Nice=10 -p IOSchedulingClass=idle -p CPUQuota=100% -p MemoryHigh=400M -p MemoryMax=512M -p UMask=0077 \
+  -p NoNewPrivileges=true -p PrivateTmp=true -p ProtectSystem=full \
   "$HOME/lv-stat/staging/current/venv/bin/python3" -I -u "$HOME/lv-stat/staging/current/service/worker.py" \
   --data-dir "$HOME/career-data-staging/lv-stat" --map-postings
 sudo systemctl start career-lv-worker-staging
 ```
 
-venv가 없는 판(`current/venv/.lv-ready` 없음)이면 python3 자리에 시스템 `python3`(`$(command -v python3)`)를 쓴다(그때는 LLM 없이 규칙만). 매핑 로그는 `journalctl -u career-lv-map-staging -n 50 --no-pager`로 본다. 한도 값은 작업자 유닛(`deploy_worker.sh`의 유닛 글)과 같게 둔다.
+venv가 없는 판(`current/venv/.lv-ready` 없음)이면 python3 자리에 시스템 `python3`(`$(command -v python3)`)를 쓴다(그때는 LLM 없이 규칙만). 매핑 로그는 `journalctl -u career-lv-map-staging -n 50 --no-pager`로 본다. 한도·보호 값(`Nice`·`IOSchedulingClass`·`CPUQuota`·`MemoryHigh`·`MemoryMax`·`UMask`·`NoNewPrivileges`·`PrivateTmp`·`ProtectSystem`)은 작업자 유닛(`deploy_worker.sh`의 유닛 글)과 같게 둔다(`test_workflow_wiring.py`가 본다).
 
 ## 로그·상태
 
@@ -102,19 +103,24 @@ readlink -f ~/lv-stat/staging/current            # 지금 판(커밋)
 
 ## 되돌리기
 
-배포가 실패하면 자동으로 되돌린다. 성공한 판을 손으로 되돌리려면 EC2에서 다음을 실행한다.
+배포가 실패하면 자동으로 되돌린다. 성공한 판을 손으로 되돌리려면 EC2에서 아래 차례로 실행한다. 먼저 `current`를 그 판으로 바꾼다.
 
 ```
 ls -1t ~/lv-stat/staging/releases                # 남아 있는 판(최근 순)
 cd ~/lv-stat/staging && ln -sfn "$PWD/releases/<되돌릴 커밋 40자>" current.new && mv -Tf current.new current
-sudo systemctl restart career-lv-worker-staging
 ```
 
-venv가 없는 판(1판, 또는 venv를 만들지 못한 판: `releases/<커밋>/venv/.lv-ready`가 없음)으로 되돌릴 때는 위 restart 전에 서비스 파일의 `ExecStart`를 시스템 `python3`으로 바꾸고 `sudo systemctl daemon-reload`를 먼저 한다. 마지막 배포가 venv를 만들었으면 서비스 파일이 `current/venv/bin/python3`로 작업자를 돌리는데, 그 판에는 venv가 없어 작업자가 켜지지 않기 때문이다(이미 시스템 `python3`이면 아래 명령은 아무것도 바꾸지 않는다). 다음 배포가 서비스 파일을 다시 쓴다.
+venv가 없는 판(1판, 또는 venv를 만들지 못한 판: `releases/<커밋>/venv/.lv-ready`가 없음)으로 되돌릴 때는 다시 켜기 전에 서비스 파일의 `ExecStart`를 시스템 `python3`으로 바꾸고 `sudo systemctl daemon-reload`를 한다. 마지막 배포가 venv를 만들었으면 서비스 파일이 `current/venv/bin/python3`로 작업자를 돌리는데, 그 판에는 venv가 없어 작업자가 켜지지 않기 때문이다(이미 시스템 `python3`이면 아래 명령은 아무것도 바꾸지 않는다). 다음 배포가 서비스 파일을 다시 쓴다.
 
 ```
 sudo sed -i "s#^ExecStart=$HOME/lv-stat/staging/current/venv/bin/python3 #ExecStart=$(command -v python3) #" /etc/systemd/system/career-lv-worker-staging.service
 sudo systemctl daemon-reload
+```
+
+마지막으로 작업자를 다시 켠다.
+
+```
+sudo systemctl restart career-lv-worker-staging
 ```
 
 잠깐 멈추려면 `sudo systemctl stop career-lv-worker-staging`를 실행한다. 작업자는 SIGTERM을 받으면 하던 분석의 자식 프로세스(git·색인)를 끝내고 받은 레포(`work/<요청 id>`)를 지운 뒤 종료 코드 143으로 끝난다. 서비스 설정의 `SuccessExitStatus=143`이 이 코드를 성공으로 보므로, 멈춘 서비스는 `failed`가 아니라 `inactive`로 남는다. 그 요청은 다음에 켤 때 `작업자가 다시 시작되어 중단됐습니다. 다시 요청해 주세요.`로 닫힌다. 다음 배포 때 다시 켜진다.
@@ -126,9 +132,9 @@ bash -n deploy/lv-stat/deploy_worker.sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s deploy/lv-stat/tests -v
 ```
 
-시험은 가짜 HOME, sudo, systemctl, journalctl만 쓰고 실제 서비스·EC2·GitHub에는 닿지 않는다. 스크립트가 PATH로 부르는 명령은 기록용 껍데기를 거친다. 그래서 돌릴 때마다 비밀값(토큰·키)이 출력, 명령 인자, 자식 환경에 없는지 본다(절대 경로로 부르는 명령은 못 봄). `test_web_lv_switch.py`는 팀 웹 배포 스크립트 `deploy/web/deploy.sh`를 돌리지 않고 글로 읽는다(팀이 다른 단계를 고쳐도 깨지지 않게). `staging` 갈래는 `on`, `production` 갈래는 `off`를 주고, 웹 서비스 파일 글의 `Environment=CAREER_LV_STAT=` 줄이 그 갈래가 정한 변수를 쓰는지 본다. 확인하는 것은 운영 거부, 서비스 파일(메모리 한도 줄, `SuccessExitStatus=143`, `LV_BACKEND_URL`), 작업자 환경 파일(권한 600, 줄 차례, 빈 Secret이면 그 줄의 서버 값을 둠, 키는 이 파일에만 들어감, 형식이 틀린 키는 아무것도 바꾸지 않고 멈춤), LLM 스위치(기본 `off`, `on`·`off`가 아니면 아무것도 바꾸지 않고 멈춤, 서비스 파일에는 넣지 않음, 성공한 배포만 `LLM 스위치:` 줄을 한 번 찍음, 키 없이 `on`이면 경고), 부르는 쪽이 비밀을 담는 셸 이름(`token`·`key`·`t`·`k`·`old_t`·`old_k`·`rest`·`line`)을 export해도 비밀값이 자식 환경에 없는 것, 데이터 폴더 권한(700), 토큰을 바꾼 뒤 옛 사본이 남지 않는 것, 같은 커밋 재실행(판을 다시 복사하지 않음), 되돌리기(판·서비스 설정·작업자 환경 파일. 옛 키와 스위치 포함), 확인하는 사이 다시 켜진 판의 되돌리기(`NRestarts` 증가), CI 로그에 작업자 로그와 git 판이 없는 것(자체 점검의 로그는 서버 파일, 권한 600), 판 5개 유지(지금 판·바로 전 판은 오래돼도 남김), 실패한 판(자체 점검 실패·되돌림)이 판 자리를 차지하지 않고 같은 커밋이면 새로 복사하는 것(도는 판은 표시를 지우지 않음), LLM venv(lock으로 만든 venv의 python3로 작업자와 자체 점검이 도는 것, pip 출력은 서버 파일(권한 600)에만 남는 것, 해시가 틀리거나 빠진 lock·sdist만 있는 꾸러미·`import anthropic`이 안 되는 venv·ensurepip이 없는 서버·lock 없음이면 venv 없이 경고 한 줄을 남기고 시스템 python3로 도는 것, 같은 커밋이면 다 만든 venv를 다시 쓰고 못 만든 것은 다시 만드는 것)이다. venv 시험은 진짜 SDK가 아닌 합성 꾸러미(`anthropic 0.0.1`의 wheel·sdist)와 `LV_PIP_FIND_LINKS`(pip이 `--no-index --find-links <폴더>`로 그 폴더만 봄)를 쓰고 네트워크를 쓰지 않는다. 그래서 시험을 돌리는 PATH의 `python3`에 `python3 -m venv`(ensurepip)가 있어야 한다. CI의 `lv-stat` 잡이 Python 3.10으로 같은 시험을 돌린다. `PYTHONDONTWRITEBYTECODE=1`을 붙이면 `__pycache__`가 생기지 않는다(`deploy/lv-stat/.gitignore`에도 넣었다).
+시험은 가짜 HOME, sudo, systemctl, journalctl만 쓰고 실제 서비스·EC2·GitHub에는 닿지 않는다. 스크립트가 PATH로 부르는 명령은 기록용 껍데기를 거친다. 그래서 돌릴 때마다 비밀값(토큰·키)이 출력, 명령 인자, 자식 환경에 없는지 본다(절대 경로로 부르는 명령은 못 봄). `test_web_lv_switch.py`는 팀 웹 배포 스크립트 `deploy/web/deploy.sh`를 돌리지 않고 글로 읽는다(팀이 다른 단계를 고쳐도 깨지지 않게). `staging` 갈래는 `on`, `production` 갈래는 `off`를 주고, 웹 서비스 파일 글의 `Environment=CAREER_LV_STAT=` 줄이 그 갈래가 정한 변수를 쓰는지 본다. 확인하는 것은 운영 거부, 서비스 파일(메모리 한도 줄, `SuccessExitStatus=143`, `LV_BACKEND_URL`), 작업자 환경 파일(권한 600, 줄 차례, 빈 Secret이면 그 줄의 서버 값을 둠, 키는 이 파일에만 들어감, 형식이 틀린 키는 아무것도 바꾸지 않고 멈춤), LLM 스위치(기본 `off`, `on`·`off`가 아니면 아무것도 바꾸지 않고 멈춤, 서비스 파일에는 넣지 않음, 성공한 배포만 `LLM 스위치:` 줄을 한 번 찍음, 키 없이 `on`이면 경고), 부르는 쪽이 비밀을 담는 셸 이름(`token`·`key`·`t`·`k`·`old_t`·`old_k`·`rest`·`line`)을 export하거나 allexport를 물려줘도(`SHELLOPTS`, 스크립트가 첫머리에서 `set +a`) 비밀값이 자식 환경에 없는 것, 스크립트가 PATH의 `python3`를 부르는 곳이 모두 `-I`인 것, 데이터 폴더 권한(700), 토큰을 바꾼 뒤 옛 사본이 남지 않는 것, 같은 커밋 재실행(판을 다시 복사하지 않음), 되돌리기(판·서비스 설정·작업자 환경 파일. 옛 키와 스위치 포함), 확인하는 사이 다시 켜진 판의 되돌리기(`NRestarts` 증가), CI 로그에 작업자 로그와 git 판이 없는 것(자체 점검의 로그는 서버 파일, 권한 600), 판 5개 유지(지금 판·바로 전 판은 오래돼도 남김), 실패한 판(자체 점검 실패·되돌림)이 판 자리를 차지하지 않고 같은 커밋이면 새로 복사하는 것(도는 판은 표시를 지우지 않음), LLM venv(lock으로 만든 venv의 python3로 작업자와 자체 점검이 도는 것, pip 출력은 서버 파일(권한 600)에만 남는 것, 해시가 틀리거나 빠진 lock·sdist만 있는 꾸러미·`import anthropic`이 안 되는 venv·ensurepip이 없는 서버·lock 없음이면 venv 없이 경고 한 줄을 남기고 시스템 python3로 도는 것, 같은 커밋이면 다 만든 venv를 다시 쓰고 못 만든 것은 다시 만드는 것)이다. venv 시험은 진짜 SDK가 아닌 합성 꾸러미(`anthropic 0.0.1`의 wheel·sdist)와 `LV_PIP_FIND_LINKS`(pip이 `--no-index --find-links <폴더>`로 그 폴더만 봄)를 쓰고 네트워크를 쓰지 않는다. 그래서 시험을 돌리는 PATH의 `python3`에 `python3 -m venv`(ensurepip)가 있어야 한다. CI의 `lv-stat` 잡이 Python 3.10으로 같은 시험을 돌린다. `PYTHONDONTWRITEBYTECODE=1`을 붙이면 `__pycache__`가 생기지 않는다(`deploy/lv-stat/.gitignore`에도 넣었다).
 
-`test_workflow_wiring.py`는 CD·CI 워크플로(`.github/workflows/cd.yml`·`ci.yml`)를 돌리지 않고 글로 읽는다. 작업자 배포가 어느 경로에서 도는지(develop만), 배포 잡이 Secret·변수를 이름으로 받는지, CI `lv-stat` 잡이 두 워크플로가 바뀔 때도 도는지, 그 잡이 LLM venv를 이 스크립트와 같은 pip 플래그(`--isolated`·`--no-input`·`--disable-pip-version-check`·`--require-hashes`·`--only-binary=:all:`·`--no-deps`)로 만들고 LLM 모듈 시험을 엄격하게 돌리는지 본다. lock에는 sdist 해시도 있으므로 wheel만 받는 것은 `--only-binary=:all:`에 달렸다. 엄격하게 돌린다는 것은 이렇다: 하나도 안 돌았거나(`Ran 0`) 건너뛴 시험이 있으면(`skipped=`) 단계가 실패한다. 시험은 그 단계의 두 검사 줄을 합성 로그 세 개(0개·모두 건너뜀·정상)에 돌려 본다.
+`test_workflow_wiring.py`는 CD·CI 워크플로(`.github/workflows/cd.yml`·`ci.yml`)와 이 README를 돌리지 않고 글로 읽는다. README는 '서버에서 매핑만 손으로 돌리기'의 `systemd-run`이 작업자 유닛의 한도·보호 값을 모두 `-p`로 받는지, '되돌리기'가 서비스 파일을 고치고 `daemon-reload`한 뒤에 다시 켜는지 본다. 작업자 배포가 어느 경로에서 도는지(develop만), 배포 잡이 Secret·변수를 이름으로 받는지, CI `lv-stat` 잡이 두 워크플로가 바뀔 때도 도는지, 그 잡이 LLM venv를 이 스크립트와 같은 pip 플래그(`--isolated`·`--no-input`·`--disable-pip-version-check`·`--require-hashes`·`--only-binary=:all:`·`--no-deps`)로 만들고 LLM 모듈 시험을 엄격하게 돌리는지 본다. lock에는 sdist 해시도 있으므로 wheel만 받는 것은 `--only-binary=:all:`에 달렸다. 엄격하게 돌린다는 것은 이렇다: 하나도 안 돌았거나(`Ran 0`) 건너뛴 시험이 있으면(`skipped=`) 단계가 실패한다. 시험은 그 단계의 두 검사 줄을 합성 로그 세 개(0개·모두 건너뜀·정상)에 돌려 본다.
 
 LLM 모듈 시험(`lv-stat/service/tests/test_llm_*.py`)은 진짜 `anthropic` SDK가 있어야 돈다. 표준 라이브러리만 있는 python3로 `discover -s lv-stat/service/tests`를 돌리면 건너뛰고, `LV_REQUIRE_LLM=1`이면 건너뛰지 않고 실패한다. 로컬에서는 lock으로 venv를 만들어(배포·CI와 같은 pip 플래그, 네트워크로 PyPI에서 받음) 돌린다. lock에 wheel이 있는 Python 3.10·3.12 × Linux x86_64·macOS arm64에서만 된다. CI는 잡의 Python 3.10으로 `$RUNNER_TEMP/lv-llm`에 같은 venv를 만든다(pip은 도는 판으로 표식을 풀므로 3.11 미만 전용 `exceptiongroup`은 3.10 venv에만 들어간다).
 
