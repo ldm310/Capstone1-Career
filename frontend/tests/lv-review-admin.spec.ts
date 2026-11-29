@@ -110,7 +110,7 @@ const owner = (member = first) => ({
 });
 const front = fx.http.itemDetail;
 function evidence(
-  category: "B" | "A",
+  category: "B" | "A" | "D",
   variableId: string,
   optionId: string,
   kind: string,
@@ -567,4 +567,56 @@ test("BaaS 요청은 선택한 관측과 SDK 대상의 실제 동작으로 저�
       ],
     },
   });
+});
+
+test("DB 깊이 관측은 데이터베이스 원래 규칙의 단위와 필요 근거를 안내한다", async ({
+  page,
+}) => {
+  const d = evidence("D", "database.depth", "db.depth.unruled", "db_operation");
+  const variable = fx.catalog.categories
+    .find((c) => c.code === "D")!
+    .variables.find((v) => v.id === "database.depth")!;
+  await screen(page, { details: [d] });
+  await page.getByRole("button", { name: first.label, exact: true }).click();
+  await page.getByRole("button", { name: d.title, exact: true }).click();
+  const panel = page.getByRole("region", { name: "근거 상세" });
+  await expect(panel.getByLabel("연결할 규칙").locator("option")).toHaveText(
+    variable.label + " · " + d.title,
+  );
+  await expect(panel).toContainText(variable.description);
+  await expect(panel).toContainText(variable.unit);
+  await expect(panel).toContainText("필요 근거 · DB 동작");
+});
+
+test("재분석 대기 중 다른 근거를 저장하고 활성 판정을 취소하며 각 영수증을 추적한다", async ({
+  page,
+}) => {
+  const ui = await screen(page);
+  await page.route("**/review/decisions?memberId=*", (r) =>
+    r.fulfill({ json: fx.http.historyPage }),
+  );
+  await page.getByRole("button", { name: first.label, exact: true }).click();
+  await page.getByRole("button", { name: front.title, exact: true }).click();
+  await page.getByLabel("판정 결과").selectOption("needs_evidence");
+  await page.getByRole("button", { name: "판정 저장" }).click();
+  ui.state("queued");
+  await expect(
+    page.getByRole("status").filter({ hasText: "재분석 대기" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "판정 저장" })).toBeDisabled();
+  await page.getByRole("button", { name: back.title, exact: true }).click();
+  await page.getByLabel("판정 결과").selectOption("needs_evidence");
+  await page.getByRole("button", { name: "판정 저장" }).click();
+  await page.getByRole("button", { name: "판정 취소", exact: true }).click();
+  await page.getByRole("button", { name: "재분석 요청" }).click();
+  await expect
+    .poll(() => ui.commands.map((c) => c.action))
+    .toEqual(["link", "link", "revoke", "reanalyse"]);
+  await expect(
+    page.getByRole("status").filter({ hasText: "재분석 대기" }),
+  ).toHaveCount(4);
+  ui.state("applied");
+  await expect(
+    page.getByRole("status").filter({ hasText: "적용 완료" }),
+  ).toHaveCount(4);
 });

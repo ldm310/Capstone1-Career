@@ -305,16 +305,23 @@ const pending = (a?: Attempt) =>
   !!a && a.phase !== "done" && a.phase !== "rejected";
 const running = (s: ReviewState) =>
   s === "received" || s === "saved" || s === "queued";
+function targetOf(command: ReviewCommand) {
+  if (command.action === "link") return command.itemId;
+  if (command.action === "revoke") return command.decisionId;
+  return "";
+}
 function useCommands(selected: string, refresh: () => void) {
   // 회원을 바꿔도 응답 유실 시 처음 보낸 명령과 requestId를 그대로 복구한다.
   const live = useRef<Record<string, Attempt>>({});
   const [all, setAll] = useState<Record<string, Attempt>>({});
   const put = useCallback((a: Attempt) => {
-    const next = { ...live.current, [a.command.memberId]: a };
+    const next = { ...live.current, [a.command.requestId]: a };
     live.current = next;
     setAll(next);
   }, []);
-  const attempt = all[selected];
+  const attempts = Object.values(all).filter(
+    (a) => a.command.memberId === selected,
+  );
   const accept = useCallback(
     (command: ReviewCommand, r: ReviewReceipt) => {
       if (
@@ -333,12 +340,18 @@ function useCommands(selected: string, refresh: () => void) {
   );
   const send = useCallback(
     async (command: ReviewCommand, retry = false) => {
-      const previous = live.current[command.memberId];
+      const previous = Object.values(live.current).find(
+        (a) =>
+          pending(a) &&
+          sameOwner(a.command, command) &&
+          a.command.action === command.action &&
+          targetOf(a.command) === targetOf(command),
+      );
       if (
         pending(previous) &&
         !(
           retry &&
-          previous.phase === "retryPost" &&
+          previous?.phase === "retryPost" &&
           previous.command === command
         )
       )
@@ -364,40 +377,36 @@ function useCommands(selected: string, refresh: () => void) {
     },
     [put, accept, refresh],
   );
-  useEffect(() => {
-    if (attempt?.phase !== "polling") return;
-    const { command } = attempt,
-      abort = new AbortController();
-    const timer = window.setTimeout(async () => {
+  const poll = useCallback(
+    async (attempt: Attempt, signal: AbortSignal) => {
+      const { command } = attempt;
       try {
         const receipt = await request<ReviewReceipt>(
           query("decisions", { requestId: command.requestId }),
-          { signal: abort.signal },
+          { signal },
         );
-        if (abort.signal.aborted) return;
+        if (signal.aborted) return;
         accept(command, receipt);
         if (receipt.state !== attempt.receipt?.state) refresh();
       } catch {
-        if (!abort.signal.aborted)
+        if (!signal.aborted)
           put({
             ...attempt,
             phase: "retryPoll",
             error: "처리 상태를 조회하지 못했습니다.",
           });
       }
-    }, 1200);
-    return () => {
-      abort.abort();
-      window.clearTimeout(timer);
-    };
-  }, [attempt, put, accept, refresh]);
+    },
+    [put, accept, refresh],
+  );
   return {
-    attempt,
+    attempts,
     send,
-    retry: () => {
-      if (attempt?.phase === "retryPost") void send(attempt.command, true);
-      else if (attempt?.phase === "retryPoll")
-        put({ ...attempt, phase: "polling", error: undefined });
+    poll,
+    retry: (a: Attempt) => {
+      if (a.phase === "retryPost") void send(a.command, true);
+      else if (a.phase === "retryPoll")
+        put({ ...a, phase: "polling", error: undefined });
     },
   };
 }
@@ -602,11 +611,13 @@ function History({
   events,
   catalog,
   canAct,
+  revoking,
   revoke,
 }: {
   events: ReviewHistoryEvent[];
   catalog: ReviewCatalog;
   canAct: boolean;
+  revoking?: (id: string) => boolean;
   revoke?: (id: string) => void;
 }) {
   if (!events.length) return <p>판정 이력이 없습니다.</p>;
@@ -645,7 +656,7 @@ function History({
               <button
                 type="button"
                 className={secondary}
-                disabled={!canAct}
+                disabled={!canAct || revoking?.(event.decisionId)}
                 onClick={() => revoke(event.decisionId)}
               >
                 판정 취소
@@ -1033,10 +1044,16 @@ function LinkForm({
   send: (cmd: ReviewCommand) => void;
 }) {
   const [chosen, setChoice] = useState(0);
+  const variables =
+    catalog.categories.find((c) => c.code === detail.category)?.variables ?? [];
+  const rule = (choice: ReviewChoice) =>
+    variables.find(
+      (v) =>
+        v.id === choice.variableId &&
+        v.options.some((o) => o.id === choice.optionId),
+    );
   const choice = detail.choices[chosen],
-    variable = catalog.categories
-      .flatMap((c) => c.variables)
-      .find((v) => v.id === choice?.variableId);
+    variable = choice && rule(choice);
   if (!choice || !variable)
     return (
       <p>연결할 수 있는 변수 규칙이 없습니다. 근거를 다시 수집해 주세요.</p>
@@ -1051,9 +1068,7 @@ function LinkForm({
           onChange={(e) => setChoice(Number(e.target.value))}
         >
           {detail.choices.map((c, i) => {
-            const v = catalog.categories
-              .flatMap((cat) => cat.variables)
-              .find((v) => v.id === c.variableId);
+            const v = rule(c);
             return (
               <option key={c.variableId + "/" + c.optionId} value={i}>
                 {v?.label} ·{" "}
@@ -1290,12 +1305,40 @@ function Detail({
 function Receipt({
   attempt,
   retry,
+  poll,
   jobId,
+  catalog,
 }: {
+  catalog?: ReviewCatalog;
+  poll: (a: Attempt, signal: AbortSignal) => Promise<void>;
   attempt: Attempt;
   retry: () => void;
   jobId: string;
 }) {
+  useEffect(() => {
+    if (attempt.phase !== "polling") return;
+    const abort = new AbortController();
+    const timer = window.setTimeout(
+      () => void poll(attempt, abort.signal),
+      1200,
+    );
+    return () => {
+      abort.abort();
+      window.clearTimeout(timer);
+    };
+  }, [attempt, poll]);
+  const cmd = attempt.command;
+  const option =
+    cmd.action === "link"
+      ? catalog?.categories
+          .flatMap((c) => c.variables)
+          .find(
+            (v) =>
+              v.id === cmd.variableId &&
+              v.options.some((o) => o.id === cmd.optionId),
+          )
+          ?.options.find((o) => o.id === cmd.optionId)
+      : undefined;
   const r = attempt.receipt;
   const action = { link: "판정", revoke: "판정 취소", reanalyse: "재분석" }[
     attempt.command.action
@@ -1306,6 +1349,7 @@ function Receipt({
     <div className="review-policy grid gap-2" role="status" aria-live="polite">
       <strong>
         {attempt.command.jobId !== jobId ? "이전 분석의 " : ""}
+        {option ? option.label + " · " : ""}
         {action} {title}
       </strong>
       {r?.code && <span>{receiptCodes[r.code]}</span>}
@@ -1328,11 +1372,13 @@ function Member({
   catalog,
   version,
   refresh,
+  attempts,
   blocked,
   send,
 }: {
   member: ReviewMember;
   catalog?: ReviewCatalog;
+  attempts: Attempt[];
   version: number;
   refresh: () => void;
   blocked: boolean;
@@ -1367,6 +1413,14 @@ function Member({
   );
   const history = log.data && sameOwner(log.data, owner) ? log.data : undefined;
   const lock = blocked || list.loading || !!list.error;
+  const busy = (action: ReviewCommand["action"], target = "") =>
+    attempts.some(
+      (a) =>
+        pending(a) &&
+        sameOwner(a.command, member) &&
+        a.command.action === action &&
+        targetOf(a.command) === target,
+    );
   const categoryName = (code: string) =>
     catalog?.categories.find((c) => c.code === code)?.label ?? code;
   return (
@@ -1435,7 +1489,7 @@ function Member({
             )}
             <button
               className={secondary + " justify-self-start"}
-              disabled={lock}
+              disabled={lock || busy("reanalyse")}
               onClick={() =>
                 send({
                   ...owner,
@@ -1463,7 +1517,7 @@ function Member({
               ].join("/")}
               detail={current}
               catalog={catalog}
-              blocked={lock || detail.loading}
+              blocked={lock || detail.loading || busy("link", current.itemId)}
               send={send}
             />
           ) : detail.data && !detail.loading && !detail.error ? (
@@ -1485,6 +1539,7 @@ function Member({
               events={history.events}
               catalog={catalog}
               canAct={!lock && !log.loading && !!page}
+              revoking={(id) => busy("revoke", id)}
               revoke={(decisionId) => {
                 if (page)
                   send({
@@ -1513,7 +1568,7 @@ export function LvReviewBoard() {
     version,
   );
   const catalog = useRead<ReviewCatalog>("variables", version);
-  const { attempt, send, retry } = useCommands(selected, refresh);
+  const { attempts, send, retry, poll } = useCommands(selected, refresh);
   const member = members.data?.members.find((m) => m.memberId === selected);
   useEffect(() => {
     const focus = () => refresh();
@@ -1587,9 +1642,16 @@ export function LvReviewBoard() {
       </div>
       {member && (
         <>
-          {attempt && (
-            <Receipt attempt={attempt} jobId={member.jobId} retry={retry} />
-          )}
+          {attempts.map((attempt) => (
+            <Receipt
+              key={attempt.command.requestId}
+              catalog={catalog.data}
+              attempt={attempt}
+              jobId={member.jobId}
+              retry={() => retry(attempt)}
+              poll={poll}
+            />
+          ))}
           <Notice {...catalog} retry={refresh} />
           <Member
             key={member.memberId + "/" + member.jobId}
@@ -1597,12 +1659,8 @@ export function LvReviewBoard() {
             catalog={catalog.data}
             version={version}
             refresh={refresh}
-            blocked={
-              pending(attempt) ||
-              members.loading ||
-              !!members.error ||
-              catalog.loading
-            }
+            attempts={attempts}
+            blocked={members.loading || !!members.error || catalog.loading}
             send={send}
           />
         </>
