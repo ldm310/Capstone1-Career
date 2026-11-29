@@ -625,6 +625,121 @@ test("다른 프로젝트의 단위와 민감한 경로는 확인 가능한 판�
     (await call("items", itemsQuery + "&itemId=" + item.itemId)).body.sources,
   ).toEqual([]);
 });
+test("참고 자료는 고정 링크로 열 수 있고 판정 선택에서는 제외된다", async () => {
+  const { fx, ob, owner } = await currentObservation();
+  const item = ob.items[0];
+  const material = {
+    ...item.facts[0],
+    id: "material",
+    kind: "source",
+    role: "material",
+  };
+  Object.assign(item, {
+    scope: "unavailable",
+    facts: [material],
+    localUnits: [],
+  });
+  await put(
+    path.join(relativeReview, "members", memberId, jobId + ".json"),
+    ob,
+  );
+  const detail = (await call("items", itemsQuery + "&itemId=" + item.itemId))
+    .body;
+  expect(detail.facts.map((f: { id: string }) => f.id)).toEqual([material.id]);
+  expect(detail.sources[0].url).toContain(
+    "/blob/" + item.sourceRefs[0].commit + "/",
+  );
+  expect(detail.choices[0]).toMatchObject({
+    availability: "needsEvidence",
+    factIds: [],
+  });
+  const requestId = randomUUID();
+  expect(
+    (
+      await call("decisions", "", {
+        ...fx.request.command,
+        ...owner,
+        requestId,
+        verdict: "needs_evidence",
+        selectedFactIds: [material.id],
+        semantic: {},
+      })
+    ).status,
+  ).toBe(422);
+});
+
+test("문자열 중간의 발급자 표식은 링크와 의미 입력에서 거절한다", async () => {
+  const { fx, ob, owner } = await currentObservation();
+  const item = ob.items[0],
+    ref = item.sourceRefs[0],
+    original = ref.path;
+  const file = path.join(relativeReview, "members", memberId, jobId + ".json");
+  const route = fx.request.command.semantic.routes[0];
+  for (const issuer of ["ghp_", "github_pat_", "sk-ant-", "sk-proj-", "AKIA"]) {
+    const value = "prefix" + issuer + "X".repeat(16);
+    for (const semantic of [
+      { routes: [{ ...route, path: "/" + value }] },
+      {
+        baas: [
+          {
+            anchorFactId: route.anchorFactId,
+            sdk: "firebase",
+            collection: value,
+            operation: "getDoc",
+          },
+        ],
+      },
+    ]) {
+      const requestId = randomUUID();
+      expect(
+        (
+          await call("decisions", "", {
+            ...fx.request.command,
+            ...owner,
+            requestId,
+            semantic,
+          })
+        ).status,
+      ).toBe(422);
+      await expect(
+        stat(
+          path.join(
+            dir,
+            "lv-stat",
+            relativeReview,
+            "requests",
+            requestId + ".json",
+          ),
+        ),
+      ).rejects.toMatchObject({ code: "ENOENT" });
+    }
+    ref.path = "src/" + value + ".ts";
+    await put(file, ob);
+    expect(
+      (await call("items", itemsQuery + "&itemId=" + item.itemId)).body.sources,
+    ).toEqual([]);
+    ref.path = original;
+    await put(file, ob);
+  }
+  for (const value of ["task-list", "flask-app"]) {
+    ref.path = "src/" + value + ".ts";
+    await put(file, ob);
+    expect(
+      (await call("items", itemsQuery + "&itemId=" + item.itemId)).body.sources,
+    ).toHaveLength(1);
+    expect(
+      (
+        await call("decisions", "", {
+          ...fx.request.command,
+          ...owner,
+          requestId: randomUUID(),
+          semantic: { routes: [{ ...route, path: "/" + value }] },
+        })
+      ).status,
+    ).toBe(202);
+  }
+});
+
 test("판정 이력의 실행과 개인 자동 반영은 해당 회원의 근거에서만 읽는다", async () => {
   const { fx, owner, ob } = await currentObservation();
   const otherJob = "30000000-0000-4000-8000-000000000007";

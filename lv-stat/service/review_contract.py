@@ -11,7 +11,8 @@ UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,47}")
 SEGMENT = re.compile(r"(?:[a-zA-Z][a-zA-Z0-9_-]{0,47}|\{x\})")
 SENSITIVE = re.compile(r"(?:^|[-_.])(?:password|passwd|secret|credentials?|tokens?|api[-_]?keys?|private[-_]?keys?)(?:$|[-_.])"
-                       r"|^(?:gh[pousr]_|github_pat_|sk[-_]|AKIA[0-9A-Z])", re.I)
+                       r"|gh[pousr]_|github_pat_|AKIA[0-9A-Z]|^sk[-_]"
+                       r"|(?:sk-(?:ant|proj)-|(?<![a-z0-9])sk-)[a-z0-9_-]{12,}", re.I)
 LINK_KEYS = set("requestId action memberId jobId itemId expectedItemRevision expectedRuleRevision "
                 "catalogRevision variableId optionId verdict selectedFactIds semantic".split())
 CONTEXT_KEYS = set("template meterRevision definitionRevision evidenceRevision authorship analysisScope "
@@ -277,6 +278,10 @@ def validate_link(item, command, catalog):
     _require(isinstance(semantic, dict), "invalid_semantic")
     selected = _selected(item, command["selectedFactIds"])
     if verdict == "needs_evidence":
+        allowed = set(option["requiredFactKinds"]) | {"counterexample", "scope_coverage"}
+        for kinds in option.get("conditionalFactKinds", {}).values():
+            allowed.update(kinds)
+        _require(all(f["kind"] in allowed for f in selected.values()), "invalid_selection")
         _require(not semantic, "invalid_semantic")
         return {}
     _require(item.get("scope") in ("individual", "common") and selected, "insufficient_evidence")

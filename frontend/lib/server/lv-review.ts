@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { sensitiveReviewPart as sensitive } from "../lv-review-sensitive";
 import { demoAccount } from "@/lib/server/demo-account";
 import {
   refuse,
@@ -478,6 +479,7 @@ const receiptStates: ReviewState[] = [
   "failed",
 ];
 const receiptCodes: ReviewReceiptCode[] = [
+  "common_rule_conflict",
   "stale_rule_revision",
   "stale_observation",
   "stale_catalog",
@@ -632,8 +634,6 @@ function optionFor(cat: ReviewCatalog, item: Row) {
     ?.variables.find((v) => v.id === item.observedVariable)
     ?.options.find((o) => o.id === item.optionId);
 }
-const sensitive =
-  /(?:^|[-_.])(?:password|passwd|secret|credentials?|tokens?|api[-_]?keys?|private[-_]?keys?)(?:$|[-_.])|^(?:gh[pousr]_|github_pat_|sk[-_]|AKIA[0-9A-Z])/i;
 function safeSource(ref: Row) {
   if (
     !idOk(ref.id) ||
@@ -768,7 +768,9 @@ function itemView(
   const app = appFor(ob, item, log);
   const state: ReviewItem["state"] =
     app?.effect === "applied"
-      ? "applied"
+      ? item.hasRemainingCandidates === true
+        ? "open"
+        : "applied"
       : app?.effect === "needsEvidence" || status === "needsEvidence"
         ? "needsEvidence"
         : status === "needsReanalysis"
@@ -828,15 +830,46 @@ function memberView(m: Member, ob: Row | null, log: Ledger): ReviewMember {
   };
 }
 
-function evidence(item: Row, option?: ReviewOption) {
-  const allowed = new Set([
+const referenceLabels = new Map(
+  Object.entries({
+    source: "참고 자료",
+    definition: "정의",
+    sdk_import: "SDK 가져오기",
+    sdk_client: "SDK 클라이언트",
+    client: "클라이언트 설정",
+    handler: "요청 처리기",
+    data_access: "데이터 조회",
+    stack: "기술 스택",
+    db_access: "DB 접근",
+    authored_backend: "본인 작성 백엔드",
+    model_declaration: "모델 선언",
+    auth_library: "인증 라이브러리",
+    registration: "등록",
+    element: "화면 요소",
+    selector: "요소 선택",
+    training: "학습",
+    implementation: "구현",
+    configuration: "설정",
+    activation: "활성 설정",
+    import: "모듈 가져오기",
+    db_write: "DB 쓰기",
+  }),
+);
+function selectableKinds(option?: ReviewOption) {
+  return new Set([
     ...(option?.requiredFactKinds ?? []),
     ...Object.values(option?.conditionalFactKinds ?? {}).flat(),
     "counterexample",
     "scope_coverage",
   ]);
-  const observations = selectedFacts(item).filter((f) =>
-    allowed.has(String(f.kind)),
+}
+function evidence(item: Row, option?: ReviewOption) {
+  const allowed = selectableKinds(option);
+  const observations = selectedFacts(item).filter(
+    (f) =>
+      allowed.has(String(f.kind)) ||
+      (referenceLabels.has(String(f.kind)) &&
+        (f.kind !== "source" || f.role === "material")),
   );
   const cited = new Set(
     observations.flatMap((f) => f.sourceRefIds as string[]),
@@ -847,7 +880,11 @@ function evidence(item: Row, option?: ReviewOption) {
     if (url && idOk(ref.id) && cited.has(ref.id))
       sources.push({
         id: ref.id,
-        label: option?.requiredFactKinds.includes("request")
+        label: observations.some(
+          (f) =>
+            f.kind === "request" &&
+            (f.sourceRefIds as string[]).includes(ref.id as string),
+        )
           ? "고정 커밋의 요청 근거"
           : "고정 커밋의 근거 " + (sources.length + 1),
         url,
@@ -856,7 +893,10 @@ function evidence(item: Row, option?: ReviewOption) {
   const facts: ReviewItemDetail["facts"] = observations.map((f, i) => ({
     id: f.id as string,
     kind: f.kind as string,
-    label: f.kind === "request" ? "요청 호출" : "근거 " + (i + 1),
+    label:
+      f.kind === "request"
+        ? "요청 호출"
+        : (referenceLabels.get(String(f.kind)) ?? "근거 " + (i + 1)),
     sourceRefIds: (f.sourceRefIds as string[]).filter((id) =>
       sources.some((s) => s.id === id),
     ),
@@ -879,12 +919,14 @@ function choices(
   details: ReturnType<typeof evidence>,
 ): ReviewChoice[] {
   if (!option || !idOk(item.observedVariable)) return [];
-  const kinds = new Set(details.facts.map((f) => f.kind));
+  const allowed = selectableKinds(option);
+  const selectable = details.facts.filter((f) => allowed.has(f.kind));
+  const kinds = new Set(selectable.map((f) => f.kind));
   const available =
     item.scope !== "unavailable" &&
     option.requiredFactKinds.every((k) => kinds.has(k)) &&
     rows(item.localUnits).some(
-      (u) => details.facts.some((f) => f.id === u.factId) && validLocal(u),
+      (u) => selectable.some((f) => f.id === u.factId) && validLocal(u),
     );
   return [
     {
@@ -899,7 +941,7 @@ function choices(
           available,
       ),
       semanticFields: option.semanticFields,
-      factIds: details.facts.map((f) => f.id),
+      factIds: selectable.map((f) => f.id),
     },
   ];
 }
@@ -1205,7 +1247,8 @@ function checkLink(item: Row, cmd: LinkCommand, cat: ReviewCatalog) {
     422,
   );
   demand(indexed(item.facts, "id") && indexed(item.sourceRefs, "id"), 422);
-  const all = selectedFacts(item);
+  const allowed = selectableKinds(opt);
+  const all = selectedFacts(item).filter((f) => allowed.has(String(f.kind)));
   const selected = cmd.selectedFactIds.map((id) => {
     const f = all.find((f) => f.id === id);
     demand(f, 422);

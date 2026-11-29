@@ -37,6 +37,9 @@ def files():
     frontend["src/selection.js"] = "const url = ['/items'][0];\nfetch(url);\n"
     frontend["model.py"] = ("from openai import OpenAI\nclient = OpenAI()\n"
                             "getattr(client.responses, 'create')(input='fixture')\n")
+    frontend["dags/flows.py"] = ("from airflow import DAG\nNAMES = (\n    'daily',\n    'weekly',\n)\n"
+                                "for name in NAMES:\n    globals()[name] = DAG(dag_id=name)\n")
+    frontend["src/unresolved.js"] = "export function load(path) { return fetch(path); }\n"
     return frontend
 
 
@@ -281,6 +284,55 @@ class IntegrationTest(unittest.TestCase):
             self.assertEqual(service.process(changed, change=True)["status"], "done")
             self.assertEqual(service.observation(changed)["applications"], [])
 
+
+    def test_foreign_matching_common_rule_conflicts_without_disabling_rebinding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = LocalWorker(tmp)
+            first = service.job()
+            service.process(first)
+            original = service.link(first, "F", 0)
+            first_again = read(service.root / "jobs" / (original["targetJobId"] + ".json"))
+            service.process(first_again)
+            second = service.job("second", "tester-two")
+            service.process(second)
+            conflict = service.link(second, "F", 1)
+            self.assertEqual((conflict["state"], conflict["code"]), ("conflict", "common_rule_conflict"))
+            self.assertIsNone(conflict["targetJobId"])
+            for subject, login, source in (("first", "tester", "admin"), ("second", "tester-two", "auto")):
+                job = service.job(subject, login)
+                service.process(job)
+                app, = service.observation(job)["applications"]
+                self.assertEqual((app["decisionId"], app["source"], app["effect"]),
+                                 (original["decisionId"], source, "applied"))
+            ledger = read(service.store / "ledger.json")
+            self.assertEqual([d["decisionId"] for d in ledger["decisions"]], [original["decisionId"]])
+            revoke = service.submit(job, "revoke", decisionId=original["decisionId"], expectedRuleRevision=1)
+            self.assertEqual(revoke["state"], "queued")
+            self.assertEqual(read(service.store / "ledger.json")["decisions"][-1]["supersedes"], original["decisionId"])
+
+    def test_partial_dag_observation_keeps_real_remaining_target_and_applied_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            service = LocalWorker(tmp)
+            job = service.job()
+            service.process(job)
+            for n in (1, 2):
+                ob = service.observation(job)
+                item, = [i for i in ob["items"] if i["optionId"] == "de.dag_count" and i["scope"] == "common"]
+                ids = [u["factId"] for u in item["localUnits"]][:n]
+                self.assertEqual(len(ids), n)
+                req = service.submit(job, "link", itemId=item["itemId"], expectedItemRevision=item["itemRevision"],
+                                     expectedRuleRevision=ob["ruleRevision"], catalogRevision=ob["catalogRevision"],
+                                     verdict="accept", variableId=item["observedVariable"], optionId=item["optionId"],
+                                     selectedFactIds=ids, semantic=dict(dags=[dict(anchorFactId=f) for f in ids]))
+                job = read(service.root / "jobs" / (req["targetJobId"] + ".json"))
+                service.process(job)
+                service.drain()
+                current = service.observation(job)
+                app, = current["applications"]
+                observed = next(i for i in current["items"] if i["itemId"] == app["itemId"])
+                self.assertEqual(observed.get("hasRemainingCandidates", False), n == 1)
+                self.assertEqual(service.profile(job)["categories"]["E"]["variables"]["dataeng.dags"]["value"], n)
+                self.assertEqual((app["effect"], service.receipt(req["requestId"])["state"]), ("applied", "applied"))
 
     def test_real_source_omissions_extraction_failure_and_phase2_time_cut(self):
         import cat_ai

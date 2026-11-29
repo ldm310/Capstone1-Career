@@ -524,6 +524,16 @@ def _same_context(left, right):
     return canonical(left) == canonical(right)
 
 
+def same_common_scope(item, decision):
+    """정상 재결속과 저장 충돌 검사가 같은 전체 공통 문맥을 사용한다."""
+    matcher = decision.get("matcher")
+    if (item.get("scope") != "common" or decision.get("scope") != "common" or not isinstance(matcher, dict)
+            or decision.get("optionId") != item["optionId"] or decision.get("variableId") != item["observedVariable"]):
+        return False
+    key = context_key(item["context"])
+    return bool(key and key == matcher.get("contextKey") and _same_context(matcher["context"], item["context"]))
+
+
 def _bind_one(item, dec):
     matcher = dec.get("matcher")
     if (dec.get("active") is not True or dec.get("verdict") not in ("accept", "fail", "exempt")
@@ -532,13 +542,10 @@ def _bind_one(item, dec):
             or dec.get("optionId") != item["optionId"] or dec.get("variableId") != item["observedVariable"]):
         return None
     if dec["scope"] == "common":
-        key = context_key(item["context"])
-        if item["scope"] != "common" or not key or matcher.get("contextKey") != key:
+        if not same_common_scope(item, dec):
             return None
     elif (dec["memberId"] != item["memberId"] or matcher["accountKey"] != item["accountKey"]
-          or matcher["pinnedSources"] != _pinned(item)):
-        return None
-    if not _same_context(matcher["context"], item["context"]):
+          or matcher["pinnedSources"] != _pinned(item) or not _same_context(matcher["context"], item["context"])):
         return None
     return _apply_anchors(item, dec, matcher)
 

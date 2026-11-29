@@ -332,6 +332,30 @@ class ReviewWorkerTest(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(read(self.root / "profiles" / (self.member + ".json")), original_profile)
 
+    def test_embedded_issuer_material_never_creates_a_decision(self):
+        route = self.req["semantic"]["routes"][0]
+        for prefix in ("ghp_", "github_pat_", "sk-ant-", "sk-proj-", "AKIA"):
+            value = "prefix" + prefix + "X" * 16
+            for semantic in ({"routes": [dict(route, path="/" + value)]},
+                             {"baas": [dict(anchorFactId=route["anchorFactId"], sdk="firebase",
+                                            collection=value, operation="getDoc")]}):
+                rid = self.send(dict(self.req, requestId=uuid4(), semantic=semantic))
+                self.assertEqual(self.receipt(rid)["code"], "invalid_semantic")
+            item = self.ob["items"][0]
+            ref = item["sourceRefs"][0]
+            old = ref["path"]
+            ref["path"] = "src/" + value + ".ts"
+            self.profile(self.original, self.ob)
+            rid = self.send(dict(self.req, requestId=uuid4()))
+            self.assertEqual(self.receipt(rid)["code"], "invalid_evidence")
+            ref["path"] = old
+            self.profile(self.original, self.ob)
+        self.assertEqual(self.drain()["decisions"], [])
+        for value in ("task-list", "flask-app"):
+            rid = self.send(dict(self.req, requestId=uuid4(), expectedRuleRevision=self.drain()["revision"],
+                                 semantic={"routes": [dict(route, path="/" + value)]}))
+            self.assertEqual(self.receipt(rid)["state"], "queued")
+
     def test_invalid_typed_selection_and_null_ledger_fail_closed(self):
         self.send(dict(self.req, semantic={"routes": [{"anchorFactId": "bad", "method": "GET", "path": "/items"}]}))
         self.assertEqual(self.receipt()["code"], "invalid_selection")

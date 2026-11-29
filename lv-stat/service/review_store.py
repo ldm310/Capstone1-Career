@@ -10,7 +10,7 @@ import uuid
 from lines import now_iso, write_json
 import review_queue as queue
 from review_contract import DIGEST, ID, LINK_KEYS, UUID4, ReviewError, catalog, validate_link
-from review_evidence import make_matcher
+from review_evidence import make_matcher, same_common_scope
 
 log = logging.getLogger("worker.review")
 MEMBER = re.compile("[a-f0-9]{32}")
@@ -231,6 +231,10 @@ def _decide(folder, cmd, record, ledger, group, source, ob):
         except (KeyError, TypeError, ValueError):
             raise ReviewError("invalid_evidence") from None
         _check(matcher or cmd["verdict"] == "needs_evidence", "insufficient_evidence")
+        if matcher and item["scope"] == "common":
+            # 같은 대상에 두 판정이 결속되면 어느 것도 적용되지 않는다. 기존 결정을 이력에서 취소할 수 있다.
+            _check(not any(d["memberId"] != member and same_common_scope(item, d) for d in active),
+                   "common_rule_conflict")
         previous = next((d for d in active if d["memberId"] == member and (
             (d["jobId"] == cmd["jobId"] and d["itemId"] == cmd["itemId"])
             or any(a.get("itemId") == cmd["itemId"] and a.get("decisionId") == d["decisionId"]
@@ -279,7 +283,7 @@ def _receive(dirs, folder, key, record, ledger, jobs):
             _write(folder / "ledger.json", ledger)
             return
     except ReviewError as error:
-        conflict = error.code in ("job_changed", "account_changed", "decision_inactive",
+        conflict = error.code in ("common_rule_conflict", "job_changed", "account_changed", "decision_inactive",
                                   "stale_catalog", "stale_observation", "stale_rule_revision")
         receipt.update(state="conflict" if conflict else "failed", code=error.code)
     ledger["receipts"][cmd["requestId"]] = receipt

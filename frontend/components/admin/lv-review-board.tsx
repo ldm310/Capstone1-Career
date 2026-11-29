@@ -1,5 +1,7 @@
 "use client";
 
+import { sensitiveReviewPart } from "@/lib/lv-review-sensitive";
+
 import {
   useCallback,
   useEffect,
@@ -74,6 +76,8 @@ const scopes = {
   unavailable: "귀속 또는 출처 근거 필요",
 };
 const receiptCodes: Record<ReviewReceiptCode, string> = {
+  common_rule_conflict:
+    "같은 근거에 공통 판정이 있습니다. 새로 판정하려면 기존 판정을 먼저 취소해 주세요.",
   stale_rule_revision: "다른 관리자가 규칙을 변경했습니다.",
   stale_observation: "선택한 근거가 변경됐습니다.",
   stale_catalog: "변수 규칙이 변경됐습니다.",
@@ -597,9 +601,7 @@ function safeUrl(raw: string) {
           part,
         ) &&
         !/\.(?:pem|key|p12|pfx|jks|keystore)$/i.test(part) &&
-        !/(?:^|[-_.])(?:password|passwd|secret|credentials?|tokens?|api[-_]?keys?|private[-_]?keys?)(?:$|[-_.])/i.test(
-          part,
-        )
+        !sensitiveReviewPart.test(part)
       );
     });
   } catch {

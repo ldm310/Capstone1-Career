@@ -214,6 +214,30 @@ test("실제 관리자 HTTP 연결과 작업자의 두 분석 단계가 같은 �
     expect((await receipt(refresh.requestId)).state).toBe("applied");
     expect((await members()).members[0].jobId).toBe(first.jobId);
     const catalog = await http<ReviewCatalog>("variables");
+    async function details(owner: Owner) {
+      const result: ReviewItemDetail[] = [];
+      for (let offset = 0; ;) {
+        const page = await http<ReviewItemPage>(
+          "items?" + query(owner) + "&offset=" + offset,
+        );
+        for (const item of page.items) {
+          result.push(
+            await http<ReviewItemDetail>(
+              "items?" + query(owner) + "&itemId=" + item.itemId,
+            ),
+          );
+        }
+        offset += page.pageSize;
+        if (offset >= page.total) return result;
+      }
+    }
+    const initial = await details(first);
+    const material = initial.find(
+      (i) =>
+        i.scope === "unavailable" && i.facts.some((f) => f.kind === "source"),
+    );
+    expect(material?.sources.length).toBeGreaterThan(0);
+    expect(material?.choices.flatMap((c) => c.factIds)).toEqual([]);
     const requests: ReviewReceipt[] = [];
     for (const [code, optionId, kind] of [
       ["B", "API4.response_shape", "response"],
@@ -251,6 +275,23 @@ test("실제 관리자 HTTP 연결과 작업자의 두 분석 단계가 같은 �
       expect(detail, optionId).toBeDefined();
       const d = detail!;
       const fact = d.facts.find((f) => f.kind === kind)!;
+      const referenceKinds =
+        code === "B"
+          ? ["handler", "data_access"]
+          : code === "F"
+            ? ["definition"]
+            : ["sdk_import", "client"];
+      for (const kind of referenceKinds) {
+        const reference = d.facts.find((f) => f.kind === kind)!;
+        expect(reference, kind).toBeDefined();
+        expect(
+          d.sources.some(
+            (s) =>
+              reference.sourceRefIds.includes(s.id) && s.url.includes("/blob/"),
+          ),
+        ).toBe(true);
+        expect(d.choices[0].factIds).not.toContain(reference.id);
+      }
       const semantic: ReviewSemantic =
         code === "B"
           ? { shape: "fields" }
@@ -301,6 +342,40 @@ test("실제 관리자 HTTP 연결과 작업자의 두 분석 단계가 같은 �
         (e) => e.action === "apply" && e.source === "auto",
       ),
     ).toHaveLength(3);
+    const shared = (await details(second)).find(
+      (i) =>
+        i.choices.some((choice) => choice.optionId === "fe.api_url") &&
+        i.history.some((e) => e.source === "auto" && e.canRevoke),
+    )!;
+    expect(shared.state).toBe("applied");
+    const anchor = shared.facts.find((f) => f.kind === "request")!;
+    const duplicate = await http<ReviewReceipt>("decisions", {
+      action: "link",
+      ...second,
+      requestId: randomUUID(),
+      itemId: shared.itemId,
+      expectedItemRevision: shared.itemRevision,
+      expectedRuleRevision: shared.ruleRevision,
+      catalogRevision: catalog.catalogRevision,
+      optionId: shared.choices[0].optionId,
+      variableId: shared.choices[0].variableId,
+      verdict: "accept",
+      selectedFactIds: [anchor.id],
+      semantic: {
+        routes: [{ anchorFactId: anchor.id, method: "GET", path: "/items" }],
+      },
+    });
+    await worker("drain");
+    expect(await receipt(duplicate.requestId)).toMatchObject({
+      state: "conflict",
+      code: "common_rule_conflict",
+      targetJobId: null,
+    });
+    expect(
+      (await history(second)).events.filter(
+        (e) => e.category === "F" && e.canRevoke,
+      ),
+    ).toHaveLength(1);
     const interrupted = await worker("seed", "interrupted", "interrupt");
     const interruptedProfile = path.join(
       store,
@@ -333,13 +408,57 @@ test("실제 관리자 HTTP 연결과 작업자의 두 분석 단계가 같은 �
       (e) => e.jobId === undone.jobId && e.action === "apply",
     );
     expect(lastEvents.map((e) => e.category).sort()).toEqual(["A", "B"]);
+    let owner = undone;
+    let partialOpen = 0;
+    for (const n of [1, 2]) {
+      const dag = (await details(owner)).find(
+        (i) =>
+          i.choices.some((c) => c.optionId === "de.dag_count") &&
+          i.scope === "common",
+      )!;
+      const choice = dag.choices[0];
+      const ids = dag.facts
+        .filter((f) => f.kind === "dag")
+        .slice(0, n)
+        .map((f) => f.id);
+      expect(ids).toHaveLength(n);
+      const accepted = await http<ReviewReceipt>("decisions", {
+        action: "link",
+        ...owner,
+        requestId: randomUUID(),
+        itemId: dag.itemId,
+        expectedItemRevision: dag.itemRevision,
+        expectedRuleRevision: dag.ruleRevision,
+        catalogRevision: catalog.catalogRevision,
+        variableId: choice.variableId,
+        optionId: choice.optionId,
+        verdict: "accept",
+        selectedFactIds: ids,
+        semantic: { dags: ids.map((anchorFactId) => ({ anchorFactId })) },
+      });
+      await worker("drain");
+      owner = await worker("process");
+      const done = await receipt(accepted.requestId);
+      expect(done.state).toBe("applied");
+      const current = (await details(owner)).find((i) =>
+        i.history.some(
+          (e) => e.decisionId === done.decisionId && e.action === "apply",
+        ),
+      )!;
+      expect(current.state).toBe(n === 1 ? "open" : "applied");
+      const open = (await members()).members.find(
+        (m) => m.memberId === owner.memberId,
+      )!.counts.open!;
+      if (n === 1) partialOpen = open;
+      else expect(open).toBe(partialOpen - 1);
+    }
     session.subject = "first";
     const publicData = await http<{
       job: { id: string };
       profile: { jobId: string };
     }>("analysis");
-    expect(publicData.profile.jobId).toBe(undone.jobId);
-    expect(publicData.job.id).toBe(undone.jobId);
+    expect(publicData.profile.jobId).toBe(owner.jobId);
+    expect(publicData.job.id).toBe(owner.jobId);
     expect(JSON.stringify(publicData)).not.toMatch(
       /ruleRevision|reviewSnapshot|reviewObservation|selectedFactIds|decisionId|catalogRevision|sourceRefs/,
     );

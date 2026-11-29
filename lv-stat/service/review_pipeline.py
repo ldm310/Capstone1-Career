@@ -60,13 +60,17 @@ class Finalizer:
         if key == "backend_a":
             self.backend_a = final
         # 각 모듈이 마무리한 적용만 사용한다. 같은 실행에서도 targetId의 이름공간은 모듈별이다.
-        by_target = {i["targetId"]: i["itemId"] for i in items}
+        by_target = {i["targetId"]: i for i in items}
+        remaining = {t["target_id"] for t in final.get("s5_targets", [])}
         applications = []
         for app in final.get("reviewApplications", []):
             tid = app["targetId"]
             if tid not in by_target or tid not in accepted:
                 raise ValueError("관측과 결속하지 않은 판정 결과")
-            row = dict(itemId=by_target[tid], **{k: app[k] for k in ("decisionId", "revision", "source", "effect")})
+            item = by_target[tid]
+            if app["effect"] == "applied" and tid in remaining:
+                item["hasRemainingCandidates"] = True
+            row = dict(itemId=item["itemId"], **{k: app[k] for k in ("decisionId", "revision", "source", "effect")})
             if self.full_items is not None and "fullItemId" in accepted[tid]:
                 row["fullItemId"] = accepted[tid]["fullItemId"]
             applications.append(row)

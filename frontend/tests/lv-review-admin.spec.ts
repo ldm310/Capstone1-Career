@@ -47,6 +47,7 @@ test.beforeAll(async () => {
     );
   try {
     await transpile("app/(features)/admin/page.tsx", "admin.js");
+    await transpile("lib/lv-review-sensitive.ts", "sensitive.js");
     const board = path.join(work, "board.js");
     await transpile("components/admin/lv-review-board.tsx", "board.js");
     await writeFile(
@@ -69,7 +70,10 @@ test.beforeAll(async () => {
           output: { path: work, filename: "bundle.js" },
           resolve: {
             modules: [path.resolve("node_modules")],
-            alias: { "@/components/admin/lv-review-board": board },
+            alias: {
+              "@/components/admin/lv-review-board": board,
+              "@/lib/lv-review-sensitive": path.join(work, "sensitive.js"),
+            },
           },
           externals: [
             (
@@ -407,9 +411,25 @@ test("공개 고정 출처만 표시하고 기준에 필요한 목록·여부를
       original.url.replace("github.com", "example.invalid"),
       original.url.replace(/\/blob\/[a-f0-9]{40}\//, "/blob/main/"),
       original.url.replace("src/client.ts", ".env"),
+      original.url.replace(
+        "src/client.ts",
+        "src/fake" + "sk-proj-" + "X".repeat(16) + ".ts",
+      ),
     ].map((url, i) => ({ id: "other" + i, url, label: "허용되지 않은 출처" })),
   );
   detail.facts[0].sourceRefIds = detail.sources.map((s) => s.id);
+  detail.sources.push({
+    ...original,
+    id: "ref-context",
+    label: "응답 처리기 소스",
+    url: original.url.replace("src/client.ts", "src/handler.ts"),
+  });
+  detail.facts.push({
+    id: "context",
+    kind: "handler",
+    label: "요청 처리기",
+    sourceRefIds: ["ref-context"],
+  });
   detail.choices[0].semanticFields = [
     {
       key: "proofTypes",
@@ -428,6 +448,12 @@ test("공개 고정 출처만 표시하고 기준에 필요한 목록·여부를
   await page.getByRole("button", { name: first.label, exact: true }).click();
   await page.getByRole("button", { name: detail.title, exact: true }).click();
   await expect(page.getByRole("link", { name: original.label })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "응답 처리기 소스" }),
+  ).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /요청 처리기/ })).toHaveCount(
+    0,
+  );
   await expect(
     page.getByRole("link", { name: "허용되지 않은 출처" }),
   ).toHaveCount(0);

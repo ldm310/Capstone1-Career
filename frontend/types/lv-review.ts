@@ -14,7 +14,7 @@ export type ReviewReason =
   | "context_incomplete" | "evidence_changed" | "legacy_profile" | "unsupported_template"
   | "sensitive_source";
 export type ReviewReceiptCode =
-  | "stale_rule_revision" | "stale_observation" | "stale_catalog" | "account_changed"
+  | "common_rule_conflict" | "stale_rule_revision" | "stale_observation" | "stale_catalog" | "account_changed"
   | "job_changed" | "queue_full" | "job_failed" | "evidence_changed" | "decision_inactive"
   | "invalid_command" | "invalid_evidence" | "invalid_selection" | "invalid_semantic"
   | "incompatible_option" | "insufficient_evidence" | "unrelated_evidence" | "duplicate_unit"
