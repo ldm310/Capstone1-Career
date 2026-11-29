@@ -719,3 +719,27 @@ test("파일을 발행하는 동안 같은 요청 ID가 다른 명령으로 처�
     fs.link = realLink;
   }
 });
+
+test("프론트 미지원 스택의 고정 출처 다섯 종류를 열고 민감한 이름은 가린다", async () => {
+  const { ob } = await currentObservation();
+  const item = ob.items[0],
+    op = path.join(relativeReview, "members", memberId, jobId + ".json");
+  for (const extension of ["astro", "pug", "jade", "marko", "elm"]) {
+    for (const filename of ["View", "credentials"]) {
+      const source = "src/" + filename + "." + extension;
+      item.sourceRefs[0].path = source;
+      await put(op, ob);
+      const response = await call(
+        "items",
+        itemsQuery + "&itemId=" + item.itemId,
+      );
+      expect(response.status).toBe(200);
+      const sources = response.body.sources as { url: string }[];
+      expect(sources.length).toBe(filename === "View" ? 1 : 0);
+      if (filename === "View")
+        expect(sources[0].url).toContain(
+          "/blob/" + item.sourceRefs[0].commit + "/" + source + "#L",
+        );
+    }
+  }
+});
