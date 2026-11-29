@@ -1456,8 +1456,10 @@ def _review_transfer(cx, item, workflows):
     diagnostic = re.fullmatch(r'ssh [\w.-]+ (?:uptime|whoami)', command)
     if not transfer and not diagnostic:
         return None
+    script_commit = cx.tip[path].get('commit')
     for wf in workflows:
-        if not R.safe_path(wf):
+        # 여러 분석 브랜치를 합친 색인에서 서로 공존하지 않았던 파일을 연결하지 않는다.
+        if not script_commit or cx.tip[wf].get('commit') != script_commit or not R.safe_path(wf):
             continue
         text = cx.text(wf)
         if not R.safe_text(wf, text):

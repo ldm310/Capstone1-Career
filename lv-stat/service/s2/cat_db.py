@@ -994,7 +994,7 @@ def _review_tx(repo, target):
     # 외부 주입·재정의·조건문은 범위를 증명하지 못하므로 단순한 한 파일 흐름만 지원한다.
     header = [s.strip() for s in lines[:start-1] if s.strip()]
     if (len(header) != 3 or not re.fullmatch(r"""import\s*\{\s*DataSource\s*\}\s*from\s*['"]typeorm['"];?""", header[0])
-            or not re.fullmatch(r"""const (\w+) = new DataSource\(\{\s*type:\s*['"]sqlite['"],\s*database:\s*['"]:memory:['"]\s*\}\);?""", header[1])):
+            or not re.fullmatch(r"""const (\w+) = new DataSource\(\{\s*type:\s*['"]sqlite['"],\s*database:\s*['"](?::memory:|[\w-][\w.-]*\.(?:db|sqlite3?))['"]\s*\}\);?""", header[1])):
         return None
     db = header[1].split()[1]
     if header[2].rstrip(';') != 'await ' + db + '.initialize()':

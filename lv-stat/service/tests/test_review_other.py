@@ -178,11 +178,11 @@ class OtherReviewTests(unittest.TestCase):
         self.assertEqual(result["reviewApplications"], [])
 
 
-    def isolated(self, key, files, extra=()):
+    def isolated(self, key, files, extra=(), later=()):
         import s2lib
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        home = Path(build_person(tmp.name, [("case", [(OWN, "synthetic tests", files, "2026-01-01")]), *extra]))
+        home = Path(build_person(tmp.name, [("case", [(OWN, "synthetic tests", files, "2026-01-01"), *later]), *extra]))
         repos = [s2lib.Repo("P01", json.loads(p.read_text())) for p in sorted((home/"index/P01").glob("0*.json"))]
         self.person = SimpleNamespace(pid="P01", login="tester", repos=repos)
         self.index = dict(self.index, jobId=str(uuid.uuid4()), repos={r.key:dict(repoId=n, public=True) for n, r in enumerate(repos, 1)})
@@ -191,6 +191,23 @@ class OtherReviewTests(unittest.TestCase):
             data = data[key]
         data["s5_targets"] = [t for t in data["s5_targets"] if t["trace"] != "no_trace"]
         self.data = {key:data}
+
+    def test_script_and_activation_on_disjoint_commits_cannot_prove_deployment(self):
+        import s2_index
+        import s2lib
+        wf = ".github/workflows/publish.yml"
+        self.isolated("deploy", {wf:WORKFLOW}, later=[(OWN, "replace workflow", {wf:None, "release.sh":SCRIPT}, "2026-01-02")])
+        repo, = self.person.repos
+        old = min(repo.commits, key=lambda c:c["date"])["sha"]
+        refs = repo.refs + [dict(ref="refs/remotes/origin/develop", name="develop", sha=old)]
+        files = s2_index.snapshot(repo.dir, refs)
+        for f in files:
+            f["my_ranges"], f["lines"] = s2_index.blame(repo.dir, f, {c["sha"] for c in repo.commits})
+            f["my_lines"] = sum(b-a+1 for a,b in f["my_ranges"])
+        self.person.repos = [s2lib.Repo("P01", dict(repo.meta, refs=refs, files=files))]
+        data = self.modules["deploy"].extract(self.person)["deploy"]
+        items = review_evidence.observe(self.person, "deploy", data, self.index)
+        self.assertEqual([(i["optionId"], i["scope"]) for i in items], [("deploy.step@1", "unavailable")])
 
     def test_an_authored_diagnostic_command_confirms_zero_without_closing_other_pending_candidates(self):
         self.isolated("deploy", {".github/workflows/publish.yml":WORKFLOW, "release.sh":"ssh fixture uptime\n"})
@@ -239,7 +256,7 @@ class OtherReviewTests(unittest.TestCase):
 
     def test_db_transaction_requires_its_own_manager_write_and_tuning_requires_scope(self):
         self.isolated("db", {"write.ts":"""import { DataSource } from 'typeorm';
-const source = new DataSource({type: 'sqlite', database: ':memory:'});
+const source = new DataSource({type: 'sqlite', database: 'records.sqlite'});
 await source.initialize();
 await source.transaction(async (manager) => {
   const tx = manager;
