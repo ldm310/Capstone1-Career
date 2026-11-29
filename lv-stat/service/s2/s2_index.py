@@ -335,7 +335,7 @@ def commits_of(d, refs, own, login, partial=None):
 def snapshot(d, refs):
     files, seen = [], set()
     for r in refs:
-        rc, out = L.git(d, 'ls-tree', '-r', '-z', r['ref'], timeout=300)
+        rc, out = L.git(d, 'ls-tree', '-r', '-z', r['sha'], timeout=300)
         for rec in out.split(b'\0'):
             if b'\t' not in rec:
                 continue
@@ -347,7 +347,8 @@ def snapshot(d, refs):
             if p in seen:
                 continue
             seen.add(p)
-            files.append(dict(path=p, sha=parts[2].decode(), ref=r['ref'], **L.classify(p)))
+            files.append(dict(path=p, sha=parts[2].decode(), commit=r['sha'], mode=parts[0].decode(),
+                              ref=r['ref'], **L.classify(p)))
     if files:
         rc, out = L.git(d, 'cat-file', '--batch-check=%(objectname) %(objectsize)', inp=('\n'.join(f['sha'] for f in files) + '\n').encode(), timeout=300)
         size = {}
@@ -361,7 +362,7 @@ def snapshot(d, refs):
 
 
 def blame(d, f, own):
-    rc, out = L.git(d, 'blame', '--porcelain', f['ref'], '--', f['path'], timeout=300)
+    rc, out = L.git(d, 'blame', '--porcelain', f['commit'], '--', f['path'], timeout=300)
     if rc != 0:
         return None, None
     lines, mine, cur = 0, [], None
