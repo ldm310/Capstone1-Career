@@ -5631,3 +5631,38 @@ for v in 3.10 3.12; do py=$(uv python find $v) && "$py" -m venv "$SCRATCH/lv-llm
 16. **다시 보내기(R28):** 매핑은 작업자가 시작할 때만 돈다(A10 `start_mapping`: 작업자와 같은 python3로 `worker.py --data-dir <dir> --map-postings` 자식 하나). 시작마다 새 공고, LLM을 쓸 수 있게 되면 `cause`가 LLM을 쓸 수 없던 원인 중 하나인 줄(A9의 UNAVAILABLE 묶음: `llm_off`·`no_key`·`no_sdk`·`cap_reached`·`key_rejected`), 시도가 3번 안 된 `failed` 줄(줄 기록 `attempts`, 줄마다 모두 3번까지)을 다시 한다. 손 GitHub 워크플로는 없다. 서버에 들어갈 수 있는 사람은 CLI `--map-postings [--retry-failed]`(A10)를 쓸 수 있다(D6 README, 작업자를 먼저 멈춤). 실행의 끝 판단은 `run.finishedAt`이 그 시작(작업자를 다시 켠 배포 잡의 시작)보다 늦고 `run.complete`가 참인 것이다.
 17. **작업자 다시 켜기(R29):** 변수·Secret을 바꾼 뒤나 매핑을 이어 돌릴 때: develop의 최신 CD 실행(끝남, `headSha` = develop 끝, `staging-lv-worker`가 건너뜀이 아님)의 그 잡만 `gh run rerun <run-id> --job <job-id>`로 다시 돌린다(같은 커밋, 배포 스크립트는 늘 서비스를 다시 켠다). 배포 로그의 `LLM 스위치: on|off`로 변수 값을 받았는지 본다. 옛 값이거나 고를 실행이 없으면 `lv-stat/service/` 아래 문서만 바꾼 커밋을 develop에 병합해 새 작업자 배포를 부른다. `workflow_dispatch`는 쓰지 않는다(R28).
 18. **D8이 읽는 report 칸(A9가 쓰고, 웹은 C2 `readMappingReport`로 읽어 C8 `GET /api/lv-stat/mapping`으로 준다):** `run{startedAt, finishedAt, complete}`, `listed`, `listComplete`, `postings`, `postingsFailed`, `postingsPending`, `lines`, `byStatus`, `bySource{team, rule, llm}`, `byCategory`, `topNames`, `byCause`, `llm{calls, timeouts, cacheWriteTokens, cacheReadTokens, usd, capUsd, capReached, byModel{<모델>: {calls, timeouts, inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens, usd}}, pendingLines, estimateUsd}`. 세 칸 `timeouts`·`cacheWriteTokens`·`cacheReadTokens`는 `llm`과 `byModel`의 모든 항목에 있다(0 이상 정수, R44). `bySource`·`byCategory`·`topNames`는 D8-C3·D8-E1이 적고, `llm.cacheReadTokens > 0`인지와 `llm.timeouts`는 D8-D2가 적는다.
+
+## 진행 기록
+
+### 2026-11-29 스테이징 2판 검증
+
+PR #32의 제품 코드 `8f05368`을 develop `f0ebe86`에 병합해 스테이징에 배포했다.
+
+| 확인 항목 | 결과 |
+| --- | --- |
+| 서비스 시험 | Python 3.12(294.593초)와 CI 3.10(257.374초)에서 각각 635개 중 627개 통과. 건너뛴 SDK 시험은 두 판의 별도 환경에서 각각 8/8 통과 |
+| 나머지 시험 | CI 7/7개 잡 성공. 파이프라인 97/97, 배포 시험 57/57, 웹 API 163/163(DB 시험 2개 포함), 브라우저 E2E 73/73 통과 |
+| 배포·운영 | 스테이징 작업자 SDK 1.17.0. 운영 분석·매핑 API는 모두 HTTP 404. 운영 응답 중앙값은 배포 전 0.149449초, 배포 뒤 0.161524초(각 5회, 1.08배). 작업자 CPUQuota 변경 0건 |
+| 호환성·대기 | 기존 1판 프로필은 매핑된 공고에서 수치 축 2개와 모름 11줄, 재분석 안내를 표시했다. 첫 매핑 중 보낸 분석 요청의 대기는 약 1.5초였다. |
+| 실제 공고 레이더 | 같은 사람의 5개 공고에서 점수가 있는 축은 각각 6·4·5·4·7개, 모름 줄 합계는 0·2·3·1·6줄이었다. 공고마다 축 구성과 점수가 달랐고, 줄로 재계산한 점수가 5/5개 공고의 모든 축과 일치했다. Q·S·H 축 0개, 화면 오류 0건. |
+| 기술 이름별 점수 | 단일 언어 줄의 SQL 0점, Python 74점, PHP 0점이 각 언어의 분석값과 일치했다(100점 척도). |
+
+분류 대상은 전체 줄에서 Q·S·H 및 그 밖의 제외 줄을 뺀 수다. LLM을 끈 재시도에서 최초 상세 조회 실패 4건을 모두 복구했다.
+
+| 매핑 집계 | LLM 끔(재시도 후) | LLM 켬(승인 후) |
+| --- | ---: | ---: |
+| 대상 공고 중 처리한 공고 | 681/681 | 681/681 |
+| 전체 줄 | 6,908 | 6,908 |
+| 제외 줄(Q·S·H / 그 밖) | 190 / 1,860 | 183 / 2,862 |
+| 분류 대상 중 매핑한 줄 | 3,839/4,858 (79.02%) | 3,863/3,863 (100%) |
+| 매핑 출처(팀 / 규칙 / LLM) | 3,796 / 43 / 0 | 3,649 / 30 / 184 |
+| 미결정 줄 / 실패 줄 | 1,019 / 0 | 0 / 0 |
+| LLM 재분류 대기 줄 / 예상 잔여 비용 | 1,397 / 3.371415달러 | 0 / 0달러 |
+
+최종 카테고리별 매핑 수는 L 951, O 531, B 1,729, E 319, D 788, F 391, A 502줄이다. 한 줄이 여러 카테고리에 들어갈 수 있다. 사람 판정과 비교한 분류 정확도는 N/A다.
+
+승인 후 작업자가 기록한 비용은 Sonnet 70회 0.8775526달러, Haiku 0회 0달러다. 캐시 쓰기 6,629토큰, 읽기 457,401토큰, 시간초과 0회였다. 일반 회원의 관리자 줄 목록 요청은 HTTP 403이었다. 관리자 화면의 비용 표시와 Console 청구액 대조는 남아 있다.
+
+2판 프로필 4개 모두 기술별 계산을 마쳤다(`phase2=done`). 백엔드(B) LV는 4명 모두 0, 모름 항목 0개였고 판정 불가인 사람은 0명이었다. 운영 배포(O)는 M0가 LV 1.5·모름 0개, 나머지 3명은 각각 LV 0·모름 1개였다. 이 세 프로필은 각자 발견한 레포 40개 중 각각 4·40·4개를 분석했고 분석 실패는 0건이었다.
+
+같은 공고를 다른 회원 2명이 저장했을 때는 경쟁자 수와 비교선이 숨겨졌다. 3명이 저장하자 M0에게 보인 3인 평균은 프로그래밍 33점·데이터베이스 0점·AI 0점이었다. M0도 저장한 뒤 M1에게 보인 본인 제외 3인 평균은 각각 58·2·8점이었다. 두 경우 모두 직접 계산한 정수 평균과 화면의 비교선 좌표가 일치했다. 응답에 노출된 다른 회원의 식별자와 개별 점수는 0건이었다. 시험용 별 4개를 모두 해제하고 네 회원의 저장 목록을 확인했다. 캐시 만료 뒤 비교선이 사라졌고 브라우저 오류는 0건이었다.
