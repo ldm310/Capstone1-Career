@@ -261,3 +261,30 @@ class AiReviewTests(unittest.TestCase):
         v = final["variables"]["ai.features"]
         self.assertEqual((v["value"], v["by_repo"]), (1, {"01-sample": 1}))
         self.assertEqual(v["s5_waiting"], 1)
+
+    def test_example_calls_never_become_review_candidates(self):
+        files = {p: CALL for p in ("examples/model.py", "samples/use.py", "app.sample.py", "com/example/model.py")}
+        person, data, items = self.collect([("demo", [(OWN, "paths", files, "2026-01-01")])])
+        candidates = [i for i in items if i["optionId"] == "ai.integration"]
+        self.assertEqual([{s["path"] for s in i["sourceRefs"]} for i in candidates], [{"com/example/model.py"}])
+        rule = self.decision(candidates[0], "ai_call", "integrations", {"provider": "OpenAI", "kind": "chat"})
+        result = ai.apply_reviews(person, data, evidence.bind(items, [rule]))
+        self.assertEqual(result["variables"]["ai.integrations"]["value"], 1)
+        self.assertEqual(result["variables"]["ai.integrations"]["s5_waiting"], 0)
+
+    def test_adapter_rejects_old_example_candidate_with_a_bound_call(self):
+        person, data, _ = self.collect([("demo", [(OWN, "paths", {"examples/model.py": CALL}, "2026-01-01")])])
+        # 구판 자료는 호출 단위를 판독할 수 있어도 예제 경로를 S5 대상으로 남겼다.
+        target = dict(target_id="P01.ai.integrations.1", var="integrations", repo="01-demo",
+                      template="ai.integration", trace="has_trace",
+                      material=dict(files=[dict(path="examples/model.py", start=1, end=120)], commits=[]))
+        data["s5_targets"] = [target]
+        index = dict(memberId="a" * 32, jobId=str(uuid.uuid4()), analysisScope="full", accountKey="a" * 64,
+                     repos={"01-demo": dict(repoId=123, public=True)})
+        items = evidence.observe(person, "ai", data, index)
+        rule = self.decision(items[0], "ai_call", "integrations", {"provider": "OpenAI", "kind": "chat"})
+        bound = evidence.bind(items, [rule])
+        self.assertEqual(len(bound), 1)
+        result = ai.apply_reviews(person, data, bound)
+        self.assertEqual(result["reviewApplications"][0]["effect"], "needsEvidence")
+        self.assertFalse(result["variables"]["ai.integrations"]["parts"]["pairs"])

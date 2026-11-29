@@ -245,7 +245,7 @@ def _options():
             for v in c["variables"] for o in v["options"]}
 
 
-def _validated(target, choice, projects):
+def _validated(target, choice, projects, is_example):
     vid = "ai." + target["var"]
     option = _options().get((vid, target.get("template")))
     verdict = choice.get("verdict")
@@ -253,6 +253,12 @@ def _validated(target, choice, projects):
             or verdict not in option["verdicts"] or verdict == "needs_evidence" or target.get("truncated")
             or target.get("material", {}).get("commits")):
         return None
+    # 구판 S5에는 예제의 실제 SDK 호출도 들어갈 수 있다. 결속 뒤에도 원래 측정 범위를 적용한다.
+    if vid == "ai.integrations":
+        files = target.get("material", {}).get("files")
+        if not files or any(not isinstance(f, dict) or not isinstance(f.get("path"), str)
+                            or is_example(f["path"]) for f in files):
+            return None
     proof = target.get("review") or {}
     if proof.get("truncated") or proof.get("dynamic"):
         return None
@@ -351,7 +357,7 @@ def _apply_positive(vid, rec, target, rows):
     return True
 
 
-def reviewed(data, accepted, finalize, person, limits):
+def reviewed(data, accepted, finalize, person, limits, is_example):
     targets = [t for t in data.get("s5_targets", []) if t.get("trace") != "no_trace"]
     out = finalize(person, dict(data, s5_targets=targets), {})
     targets = out["s5_targets"]
@@ -367,7 +373,7 @@ def reviewed(data, accepted, finalize, person, limits):
             pending.append(t)
             continue
         rec = variables.get(vid)
-        rows = _validated(t, choice, projects) if counts[tid] == 1 and rec is not None else None
+        rows = _validated(t, choice, projects, is_example) if counts[tid] == 1 and rec is not None else None
         applied = rows is not None and (not rows or _apply_positive(vid, rec, t, rows))
         out["reviewApplications"].append(dict(targetId=tid, decisionId=choice["decisionId"], revision=choice["revision"],
                                               source=choice["source"], effect="applied" if applied else "needsEvidence"))

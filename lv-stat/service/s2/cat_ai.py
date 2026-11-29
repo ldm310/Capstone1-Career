@@ -1111,7 +1111,7 @@ def extract(person):
                     add_ev('integrations', rs, path=lp, line=ln, rule=f"ai.integrations.{s['rule']}@1", note=f"{s['prov']}/{s['kind']}")
                 site_list.append((rs, path, sc, s, fn))
             # 흔적: AI SDK import는 있는데 내 호출을 못 찾음
-            if imp_ai and not found_mine:
+            if imp_ai and not found_mine and not exm:
                 own_ai_lines = []
                 txt = rs.texts.get(path, '')
                 for i, l in enumerate(txt.split('\n'), 1):
@@ -1122,19 +1122,21 @@ def extract(person):
                     unresolved_int.append((rs, path, None, (max(1, first - 30), first + 120), 'import-no-call'))
         for p in rs.parse_err:
             t = rs.texts.get(p, '')
-            if R.KW_AI.search(t) and rs.own.has_mine(p, reblame=True):
+            if not is_example(p) and R.KW_AI.search(t) and rs.own.has_mine(p, reblame=True):
                 unresolved_int.append((rs, p, None, (1, 200), 'parse-error'))
         for nt in rs.norule_trace:
-            unresolved_int.append((rs, nt['path'], None, (max(1, nt['lines'][0] - 30), nt['lines'][0] + 120), 'no-rule-language'))
+            if not is_example(nt['path']):
+                unresolved_int.append((rs, nt['path'], None, (max(1, nt['lines'][0] - 30), nt['lines'][0] + 120), 'no-rule-language'))
         by_repo_int[rs.repo.key] = len(rp)
         pairs_repo[rs.repo.key] = rp
     # 의존성만 있는 레포(코드에 AI 흔적 없음)
     for repo, rs in reps:
         if rs is None:
             continue
-        ai_deps = [d for d in rs.dep_traces if not d['ml']]
+        ai_deps = [d for d in rs.dep_traces if not d['ml'] and not is_example(d['path'])]
         if ai_deps and not by_repo_int.get(rs.repo.key) and not any(u[0] is rs for u in unresolved_int):
-            mine_code = sorted(((f.get('my_lines') or 0), f['path']) for f in rs.repo.files if rs.kinds.get(f['path']) == 'code')
+            mine_code = sorted(((f.get('my_lines') or 0), f['path']) for f in rs.repo.files
+                               if rs.kinds.get(f['path']) == 'code' and not is_example(f['path']))
             if mine_code and mine_code[-1][0] > 0:
                 d = ai_deps[0]
                 unresolved_int.append((rs, d['path'], None, (max(1, d['line'] - 20), d['line'] + 20), 'dependency-only:' + mine_code[-1][1]))
@@ -1679,7 +1681,7 @@ def apply_reviews(person, data, accepted):
     """관측기가 이번 실행에 다시 연결한 판정을 사용해 종전 단계식용 자료를 마무리한다."""
     limits = {'ai.integrations': CAP_INT, 'ai.techniques': CAP_TECH_PER, 'ai.features': CAP_FEAT,
               'ai.verified_prs': CAP_PR, 'ai.tool_trace': CAP_TOOL}
-    return review_ai.reviewed(data, accepted, finalize, person, limits)
+    return review_ai.reviewed(data, accepted, finalize, person, limits, is_example)
 
 
 def finalize(person, data, answers):
