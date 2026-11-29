@@ -1064,6 +1064,99 @@ test.describe("analysis screen", () => {
     await expect(block.getByRole("alert")).toHaveCount(0);
   });
 
+  // 작업자는 다시 켤 때마다 기술별 계산 중(running)이던 결과를 skipped로 닫는다(배포마다 다시 켜짐). 그런 결과와
+  // 시간 상한에 닿은 결과(cut)에도 왜 이름 줄이 모름인지 안내한다.
+  const cutHint = "시간 상한에 닿아 일부 기술은 모름입니다";
+  for (const { phase2, hint, not } of [
+    {
+      phase2: "skipped" as const,
+      hint: "다시 분석하면 기술별 역량이 나옵니다",
+      not: cutHint,
+    },
+    {
+      phase2: "cut" as const,
+      hint: cutHint,
+      not: "다시 분석하면 기술별 역량이 나옵니다",
+    },
+  ])
+    test(`a v2 result whose phase 2 is ${phase2} shows its hint under the summary`, async ({
+      page,
+    }) => {
+      await account(page, true);
+      const api = await analysisApi(page);
+      api.answerGet(reading({ status: "done", stage: "끝" }, inPhase2(phase2)));
+      await page.goto("/analysis");
+      const block = page.getByRole("region", { name: title });
+      await expect(block.getByRole("listitem")).toHaveCount(7);
+      await expect(block.locator(".github-lv-hint")).toHaveText([hint]);
+      await expect(block).not.toContainText(not);
+      await expect(block).not.toContainText("기술별 계산 중");
+      await expect(block).not.toContainText(refresh);
+    });
+
+  // 기술별 계산 중인 2판 결과를 보이는데 다시 읽지 않는 때(마지막 요청이 실패했거나 요청이 없음)에도 새로 고침 안내를 더한다.
+  for (const { what, reply } of [
+    {
+      what: "a failed latest job",
+      reply: reading(
+        { status: "failed", stage: "실패", error: "합성 실패 글" },
+        v2Profile("screen-member", (p) => {
+          p.phase2 = "running";
+        }),
+      ),
+    },
+    {
+      what: "no job",
+      reply: {
+        status: 200,
+        json: { job: null, profile: inPhase2("running") },
+      },
+    },
+  ])
+    test(`${what} over a v2 result still in phase 2 shows 기술별 계산 중 with the refresh hint and does not read again`, async ({
+      page,
+    }) => {
+      await account(page, true);
+      const api = await analysisApi(page);
+      api.answerGet(reply);
+      await page.clock.install({ time: loaded });
+      await page.goto("/analysis");
+      const block = page.getByRole("region", { name: title });
+      await expect(block.getByRole("listitem")).toHaveCount(7);
+      await expect(block.locator(".github-lv-hint")).toHaveText([
+        "기술별 계산 중",
+        refresh,
+      ]);
+      await page.clock.pauseAt(paused);
+      const first = api.calls.get;
+      await page.clock.runFor(120000);
+      await settle(page);
+      expect(api.calls.get).toBe(first);
+    });
+
+  test("while a new job is being read, an older v2 result in phase 2 shows 기술별 계산 중 without the refresh hint", async ({
+    page,
+  }) => {
+    const { api, block, start, readAgain } = await started(page);
+    api.answerGet(
+      reading(
+        { status: "running", stage: "레포 받기" },
+        v2Profile("screen-member", (p) => {
+          p.phase2 = "running";
+        }),
+      ),
+    );
+    await start.click();
+    await expect(block.getByRole("status")).toHaveText("대기");
+    await readAgain(1);
+    await expect(block.getByRole("status")).toHaveText("레포 받기");
+    await expect(block.locator(".github-lv-hint")).toHaveText([
+      "기술별 계산 중",
+    ]);
+    await readAgain(2); // 5초마다 다시 읽는 중이다
+    await expect(block).not.toContainText(refresh);
+  });
+
   for (const { answer, what, error } of [
     {
       answer: { status: 500, json: { error: "합성 서버 오류" } } as Answer,
@@ -1505,6 +1598,36 @@ test.describe("analysis screen", () => {
     answer({ status: 200, json: lvAnswer({ phase2: "running" }) });
     await page.reload();
     await expect(card).toContainText("기술별 계산 중");
+    await expect(card).not.toContainText(
+      "다시 분석하면 기술별 역량이 나옵니다",
+    );
+  });
+
+  test("a v2 result whose phase 2 was skipped shows the re-analyse hint, and one cut by the time limit says so", async ({
+    page,
+  }) => {
+    // 작업자가 다시 켜지며 기술별 계산을 닫은 결과(skipped)는 이름 줄이 모름이라 다시 분석을 권한다.
+    const { answer } = await analyzedMemberOn(page, [], {
+      status: 200,
+      json: lvAnswer({ phase2: "skipped" }),
+    });
+    await page.goto(postingStats);
+    const card = page.locator(".saved-level-radar");
+    const cutHint = "시간 상한에 닿아 일부 기술은 모름입니다";
+    await expect(card).toContainText("다시 분석하면 기술별 역량이 나옵니다");
+    await expect(card).not.toContainText(cutHint);
+    await expect(card).not.toContainText("기술별 계산 중");
+    answer({ status: 200, json: lvAnswer({ phase2: "cut" }) });
+    await page.reload();
+    await expect(card).toContainText(cutHint);
+    await expect(card).not.toContainText(
+      "다시 분석하면 기술별 역량이 나옵니다",
+    );
+    await expect(card).not.toContainText("기술별 계산 중");
+    answer({ status: 200, json: lvAnswer({ phase2: "done" }) });
+    await page.reload();
+    await expect(card).toContainText(labelLine);
+    await expect(card).not.toContainText(cutHint);
     await expect(card).not.toContainText(
       "다시 분석하면 기술별 역량이 나옵니다",
     );

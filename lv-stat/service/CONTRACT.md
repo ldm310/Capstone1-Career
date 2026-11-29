@@ -242,9 +242,10 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 - `판정 불가` — 요약 목록(github-lv-analysis.tsx) · 그 카테고리의 `lv`가 null일 때 `LV {n.n}` 자리에
 - `모름 {n}개` — 요약 목록(github-lv-analysis.tsx) · 그 카테고리의 `unknown`이 1 이상일 때 그 줄 끝에 가운뎃점 뒤로
 - `2단계 규칙 · LLM 보충 끔 · 제안 기준 · 본인 확인 안 됨` — 라벨 줄(analyze.py `LABELS`) · 결과가 있을 때 요약 끝에. 분석 칸은 프로필 `labels`를 가운뎃점으로 이어 보인다
-- `다시 분석하면 기술별 역량이 나옵니다` — `lvProfileHints.reanalyse`(saved-level-radar.tsx) · 결과가 1판(`lv-stat-profile/1`)일 때 요약의 라벨 줄 아래에(github-lv-analysis.tsx `profileHints`)
+- `다시 분석하면 기술별 역량이 나옵니다` — `lvProfileHints.reanalyse`(saved-level-radar.tsx) · 결과가 1판(`lv-stat-profile/1`)이거나, 2판인데 `phase2`가 `skipped`(작업자가 다시 켜지며 기술별 계산을 닫음. 배포마다 다시 켜진다)일 때 요약의 라벨 줄 아래에(github-lv-analysis.tsx `profileHints`)
+- `시간 상한에 닿아 일부 기술은 모름입니다` — `lvProfileHints.cut`(saved-level-radar.tsx) · 결과가 2판이고 `phase2`가 `cut`(기술별 계산이 시간 상한에 닿아 끊김)일 때 요약의 라벨 줄 아래에(`profileHints`)
 - `기술별 계산 중` — `lvProfileHints.computing`(saved-level-radar.tsx) · 결과가 2판이고 `phase2`가 `running`일 때 요약의 라벨 줄 아래에(`profileHints`). 30초마다 다시 읽는 동안과 읽기를 멈춘 뒤 모두 보인다
-- `새로 고치면 다시 확인합니다` — `refreshHint`(github-lv-analysis.tsx) · 그 요청의 2판 결과를 24번(「Claude 임시값」 `phase2Reads`) 더 읽어도 `phase2`가 `running`이라 읽기를 멈췄을 때 `기술별 계산 중` 아래에
+- `새로 고치면 다시 확인합니다` — `refreshHint`(github-lv-analysis.tsx) · `기술별 계산 중`을 보이는데 다시 읽지 않을 때 그 아래에: 그 요청의 2판 결과를 24번(「Claude 임시값」 `phase2Reads`) 더 읽어도 `phase2`가 `running`이라 읽기를 멈췄을 때, 또는 2단계를 기다린 적이 없고 진행 중인 요청도 없을 때(마지막 요청이 실패했거나 요청이 없음). 진행 중인 요청을 5초마다 읽는 동안과 2단계를 30초마다 읽는 동안에는 보이지 않는다
 - `연결을 확인해 주세요.` — `offline`(github-lv-analysis.tsx) · 분석 요청(POST)이 끊겼을 때, 결과나 2단계(기술별 계산)를 기다리는 중 GET이 끊겼을 때, 답에 오류 글(`error`)이 없을 때, GET 200의 모양이 맞지 않을 때(JSON이 아님 등)
 - `분석 결과를 불러오지 못했어요.` — `resultLost`(github-lv-analysis.tsx) · 요청이 done인데 3번(「Claude 임시값」 `extraReads`) 더 읽어도 그 요청의 결과가 오지 않고 마지막 답이 실패가 아닐 때. GET 500의 글과 같다
 - `실패` — 요청 실패 글 자리(github-lv-analysis.tsx) · 요청이 `failed`인데 `error`가 없을 때
@@ -307,8 +308,9 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 - `경쟁자 평균` — 파란 선의 점 이름(saved-level-radar.tsx `competitorLabel`) · 파란 선이 있을 때. 점의 글(툴팁)은 `경쟁자 평균 LV {n}`
 - `경쟁자가 3명 이상이면 비교선이 보입니다` — `noCompetitors`(saved-level-radar.tsx) · 축이 하나 이상인데 파란 선이 없을 때
 - `모름: <축 이름> {n}줄 · …` — 모름 줄(saved-level-radar.tsx) · 축의 `unknownLines`가 1 이상이거나 `unknownAxes`에 카테고리가 있을 때. 카테고리 차례로 한 줄에 둔다. 빈 차트에도 보인다
-- `다시 분석하면 기술별 역량이 나옵니다` — `lvProfileHints.reanalyse`(saved-level-radar.tsx) · 답의 `profileVersion`이 1일 때 라벨 줄 아래에(personal-job-comparison.tsx `levelHints`). 빈 차트에도 보인다
+- `다시 분석하면 기술별 역량이 나옵니다` — `lvProfileHints.reanalyse`(saved-level-radar.tsx) · 답의 `profileVersion`이 1이거나 `phase2`가 `skipped`일 때 라벨 줄 아래에(personal-job-comparison.tsx `levelHints`). 빈 차트에도 보인다
 - `기술별 계산 중` — `lvProfileHints.computing`(saved-level-radar.tsx) · 답의 `phase2`가 `running`일 때 라벨 줄 아래에(`levelHints`). 빈 차트에도 보인다
+- `시간 상한에 닿아 일부 기술은 모름입니다` — `lvProfileHints.cut`(saved-level-radar.tsx) · 답의 `phase2`가 `cut`일 때 라벨 줄 아래에(`levelHints`). 빈 차트에도 보인다
 - `이 공고의 요건 줄은 아직 매핑 전이에요.` — `notMappedYet`(personal-job-comparison.tsx) · 답의 `mapping.status`가 `not_mapped_yet`일 때 라벨 줄 아래에(`levelHints`). 행·축이 없어 빈 차트와 함께 보인다
 - `, 경쟁자 평균 LV {n.n}` — 레이더 설명(saved-level-radar.tsx `description`, svg의 aria-label·desc) · 파란 선이 있을 때 축마다 `<축 이름>: 내 LV {n.n}` 뒤에
 - `, 모름 {n}줄` — 레이더 설명(saved-level-radar.tsx `description`) · 그 축의 `unknownLines`가 1 이상일 때 그 축 설명 끝에

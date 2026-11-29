@@ -13,10 +13,13 @@ import { RadarPoint } from "./radar-point";
 // 분석 결과(프로필)의 판·기술별 계산 상태를 알리는 글(lv-stat/service/CONTRACT.md '사용자에게 보이는 글'). 이 글을
 // 보이는 화면(공고 화면은 PersonalJobComparison이 hints로 넘김, 분석 칸)은 글을 따로 쓰지 않고 이 상수를 쓴다.
 export const lvProfileHints = {
-  // 1판 결과: 이름·갈래·종류·AI 도구가 적힌 줄은 모름이고, 다시 분석하면 2판 값이 나온다.
+  // 1판 결과, 또는 기술별 계산(phase2)이 작업자가 다시 켜져 닫힌 2판 결과(skipped): 이름·갈래·종류·AI 도구가 적힌 줄은
+  // 모름이고, 다시 분석하면 2판 값이 나온다.
   reanalyse: "다시 분석하면 기술별 역량이 나옵니다",
   // 2판 결과의 기술별 계산(phase2)이 아직 도는 중.
   computing: "기술별 계산 중",
+  // 2판 결과의 기술별 계산이 시간 상한에 닿아 끊김(cut): 일부 기술·종류·갈래 값이 모름이다.
+  cut: "시간 상한에 닿아 일부 기술은 모름입니다",
 } as const;
 // 2판 답의 파란 선: 그 공고를 ★한 다른 회원(3명 이상)의 축마다 평균(약속 C5). 3명이 안 되면 답에 없다.
 const competitorLabel = "경쟁자 평균";

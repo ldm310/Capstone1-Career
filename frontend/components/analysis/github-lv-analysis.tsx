@@ -33,7 +33,8 @@ const resultLost = "분석 결과를 불러오지 못했어요.";
 // 읽기를 멈추고 refreshHint를 보인다.
 const phase2PollMs = 30000;
 const phase2Reads = 24;
-// 2단계를 기다리다 읽기를 멈췄는데 결과가 아직 기술별 계산 중일 때 그 글 아래에 보인다(새로 고치면 첫 읽기부터 다시 기다린다).
+// 결과가 기술별 계산 중인데 다시 읽지 않을 때(2단계를 기다리다 읽기를 멈췄거나, 마지막 요청이 실패했거나 요청이 없음) 그 글
+// 아래에 보인다(새로 고치면 첫 읽기부터 다시 기다린다).
 const refreshHint = "새로 고치면 다시 확인합니다";
 // 요약에 보이는 카테고리 순서(lv-stat 카테고리 7개).
 const order: LvCategoryCode[] = ["L", "O", "B", "E", "D", "F", "A"];
@@ -189,10 +190,13 @@ function progressText(job: LvJob) {
     : stage;
 }
 
-// 요약 끝(라벨 줄 아래)의 안내 줄: 1판 결과는 다시 분석 안내, 2판 결과는 기술별 계산(phase2)이 아직 돌 때만 그 글이다.
-// stopped(2단계를 기다리다 읽기를 멈춤)면 그 글 아래에 새로 고침 안내를 더한다.
+// 요약 끝(라벨 줄 아래)의 안내 줄: 1판 결과와 기술별 계산(phase2)이 닫힌 2판 결과(skipped)는 다시 분석 안내, 시간 상한에
+// 닿은 2판 결과(cut)는 그 안내, 기술별 계산이 아직 도는 2판 결과(running)는 그 글이다. running인데 stopped(다시 읽지
+// 않음)면 그 글 아래에 새로 고침 안내를 더한다.
 function profileHints(profile: LvAnyProfile, stopped: boolean): string[] {
   if (profile.schema === "lv-stat-profile/1") return [lvProfileHints.reanalyse];
+  if (profile.phase2 === "skipped") return [lvProfileHints.reanalyse];
+  if (profile.phase2 === "cut") return [lvProfileHints.cut];
   if (profile.phase2 !== "running") return [];
   return stopped
     ? [lvProfileHints.computing, refreshHint]
@@ -223,6 +227,10 @@ export function GithubLvAnalysis() {
   const settling = state.stale > 0 && state.stale <= extraReads;
   // done인 요청의 2판 결과가 아직 기술별 계산 중: phase2Reads번까지 더 읽는다.
   const computing = state.computing > 0 && state.computing <= phase2Reads;
+  // 보이는 결과의 기술별 계산 중을 다시 읽지 않음: 2단계 기다림을 다 썼거나(phase2Reads번 더 읽음), 기다린 적이 없고 진행 중인
+  // 요청도 없을 때(마지막 요청이 실패했거나 요청이 없음). 그때 기술별 계산 중 아래에 새로 고침 안내를 더한다.
+  const stopped =
+    !running && (state.computing === 0 || state.computing > phase2Reads);
 
   // 처음 한 번 바로 읽고, 그 뒤로는 대기·진행 중이거나 결과를 기다릴 때만 5초마다, 2판 결과의 기술별 계산을 기다릴 때만
   // 30초마다 읽는다. 끝·실패면 멈추고, 화면을 떠나면 잡아 둔 읽기와 보낸 요청을 모두 거둔다.
@@ -394,7 +402,7 @@ export function GithubLvAnalysis() {
             })}
           </ul>
           <p className="github-lv-labels">{profile.labels.join(" · ")}</p>
-          {profileHints(profile, state.computing > phase2Reads).map((hint) => (
+          {profileHints(profile, stopped).map((hint) => (
             <p className="github-lv-hint" key={hint}>
               {hint}
             </p>
