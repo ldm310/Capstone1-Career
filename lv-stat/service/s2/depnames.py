@@ -129,7 +129,8 @@ def _requirements(text):
     return out
 
 
-_TOML_HEADER = re.compile(r'\s*\[\[?\s*([^\[\]]+?)\s*\]\]?\s*(?:#.*)?$')
+# 앞뒤 빈칸을 뗀 줄에 맞추고 이름의 빈칸은 나중에 뗀다(괄호 안에서 빈칸 수량자 둘이 붙으면 긴 빈칸 줄에서 세제곱으로 는다)
+_TOML_HEADER = re.compile(r'\[\[?([^\[\]]+)\]\]?\s*(?:#.*)?$')
 _TOML_KEY = re.compile(r'''\s*(?:"([^"\n]+)"|'([^'\n]+)'|([A-Za-z0-9_-]+))\s*=\s*''')
 _POETRY_TABLE = re.compile(r'tool\.poetry\.(?:dependencies|dev-dependencies|group\.[^.]+\.dependencies)')
 
@@ -165,9 +166,9 @@ def _toml(text, key_table, array_key):
         if depth:
             depth = _toml_array(line, depth, collect, no, out)
             continue
-        m = _TOML_HEADER.match(line)
-        if m:
-            table = re.sub(r'\s*\.\s*', '.', m.group(1)).replace('"', '').replace("'", '')
+        m = _TOML_HEADER.match(line.strip())
+        if m:                                          # 'a . b' → 'a.b'(re.sub('\s*\.\s*')는 긴 빈칸에서 제곱으로 는다)
+            table = '.'.join(part.strip() for part in m.group(1).split('.')).replace('"', '').replace("'", '')
             continue
         m = _TOML_KEY.match(line)
         if not m:
@@ -218,8 +219,9 @@ def _setup_py(text):
     return _lines_of(text, found)
 
 
-# 닫지 않은 주석·CDATA는 파일 끝까지 간다. 태그 안에는 '<'가 없다. 그래서 깨진 파일도 길이에 비례해 읽는다.
-_XML = re.compile(r'<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)|<[?!][^<>]*>|<(/?)([\w.:-]+)[^<>]*?(/?)>', re.S)
+# 닫지 않은 주석·CDATA는 파일 끝까지 간다. 태그 안에는 '<'가 없다. 태그 이름은 끝까지 읽는다((?!…): 뒤의 [^<>]*?와
+# 글자를 나눠 갖지 않음). 그래서 깨진 파일·긴 이름도 길이에 비례해 읽는다.
+_XML = re.compile(r'<!--.*?(?:-->|\Z)|<!\[CDATA\[.*?(?:\]\]>|\Z)|<[?!][^<>]*>|<(/?)([\w.:-]+)(?![\w.:-])[^<>]*?(/?)>', re.S)
 _POM_BLOCKS = ('parent', 'dependency', 'plugin')
 _POM_IDS = ('groupId', 'artifactId')
 
@@ -255,7 +257,9 @@ def _pom(text):
 
 _GRADLE_CONFIGS = ('implementation', 'api', 'compileOnly', 'runtimeOnly', 'testImplementation', 'testRuntimeOnly',
                    'annotationProcessor', 'kapt', 'ksp', 'developmentOnly', 'classpath', 'compile', 'testCompile')
-_GRADLE_DEP = re.compile(r'''\b(?:%s)\b\s*\(?\s*(?:platform\s*\(\s*)?(["'])([^"'\s:]+:[^"'\s:]+)(?::[^"'\n]*)?\1'''
+# 설정 이름 뒤 빈칸은 한 수량자만 받는다('\s*\(?\s*'는 '('가 없을 때 빈칸 수량자 둘이 붙어 긴 빈칸에서 제곱으로 는다.
+# 주석을 빈칸으로 바꾸므로 큰 주석 뒤에서 생긴다)
+_GRADLE_DEP = re.compile(r'''\b(?:%s)\b\s*(?:\(\s*)?(?:platform\s*\(\s*)?(["'])([^"'\s:]+:[^"'\s:]+)(?::[^"'\n]*)?\1'''
                          % '|'.join(_GRADLE_CONFIGS))
 _C_COMMENT = re.compile(r'''"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|//[^\n]*|/\*.*?(?:\*/|\Z)''', re.S)
 
@@ -326,7 +330,10 @@ def _dep_file(path):
 
 # ---------------- 소스 import
 _PY_IMPORT = re.compile(r'\s*import\s+(.*)')
-_PY_FROM = re.compile(r'\s*from\b\s*(\.*)\s*([\w.]*)\s+import\b\s*(.*)')
+# from 꼴 셋을 갈래로 나눠 빈칸·점 수량자가 서로 붙지 않게 한다(붙으면 긴 빈칸·점 줄에서 세제곱·제곱으로 는다).
+#   'from 점들 [이름] import'(상대. 점은 끝까지 읽음), 'from 이름 import', 'from import'(이름 없음).
+# group(1)은 절대 import의 이름(상대·이름 없음은 None), group(2)는 import 뒤 글이다.
+_PY_FROM = re.compile(r'\s*from\b(?:\s*\.+(?!\.)(?:\s*[\w.]+)?|\s+(\w[\w.]*))?\s+import\b\s*(.*)')
 _PY_DOTTED = re.compile(r'\s*(\w+(?:\.\w+)*)(?:\s+as\s+\w+)?\s*')
 _PY_NAME = re.compile(r'\s*(\w+)(?:\s+as\s+\w+)?\s*')
 _NB_LINE = re.compile(r'^\s*"(.*)",?\s*$')
@@ -358,9 +365,7 @@ def _python(lines):
         for stmt in code.split(';'):
             m = _PY_FROM.match(stmt)
             if m:
-                dots, mod, rest = m.groups()
-                if dots:                               # 상대 import는 읽지 않는다(이은 줄도)
-                    mod = ''
+                mod, rest = m.group(1) or '', m.group(2)   # 상대 import는 이름이 없어 읽지 않는다(이은 줄도)
                 rest = rest.strip()
                 body, closer = _py_cut(rest[1:], ')') if rest.startswith('(') else _py_cut(rest, '\\')
                 if mod:
@@ -405,9 +410,10 @@ def _java(text):
 # [type] [기본 이름,] (* [as 이름] | {…} | 이름). {…}는 여러 줄일 수 있고 // · /* */ 주석을 넘는다. 꼴로만 읽으므로
 # 따옴표·';' 없는 긴 파일(export const … 줄들)에서도 시도마다 이름 하나·{…} 하나에서 끝난다(줄 수에 비례).
 # {…} 안의 // 주석은 줄 끝까지 가야 한다(주석 글을 다른 글자로 나눠 읽는 길이 없어 닫지 않은 {에서도 한 번에 끝난다).
+# from 앞의 빈칸은 갈래마다 한 수량자만 받는다('* [as 이름]' 뒤에 빈칸 수량자 둘이 붙으면 긴 빈칸에서 제곱으로 는다).
 _JS_BRACES = r'''\{(?:[^{}'";/]|//[^\n]*(?![^\n])|/\*(?:[^*]|\*(?!/))*\*/)*\}'''
 _JS_FROM = re.compile(r'''(?m)(?:^|;)[ \t]*(?:import|export)\b(?:\s+type)?(?:\s*[\w$]+\s*,)?\s*'''
-                      r'''(?:\*\s*(?:as\s+[\w$]+)?|''' + _JS_BRACES + r'''|[\w$]+)\s*\bfrom\s*(['"])([^'"\n]+)\1''')
+                      r'''(?:\*\s*(?:as\s+[\w$]+\s*)?|(?:''' + _JS_BRACES + r'''|[\w$]+)\s*)\bfrom\s*(['"])([^'"\n]+)\1''')
 _JS_BARE = re.compile(r'''(?m)(?:^|;)[ \t]*import\s*(['"])([^'"\n]+)\1''')
 _JS_CALL = re.compile(r'''\b(?:require|import)\s*\(\s*(['"])([^'"\n]+)\1\s*\)''')
 

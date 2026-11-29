@@ -213,6 +213,16 @@ class DepNamesTest(unittest.TestCase):
             ("pom.xml", "<!x\n" * 40000, []),                                                     # 닫지 않은 <!…>
             ("pom.xml", "<a b\n" * 10000, []),                                                    # 닫지 않은 태그
             ("pom.xml", "<a>" * 12000 + "</b>" * 12000, []),                                      # 열지 않은 태그를 닫음
+            # 긴 빈칸·점·이름 줄: 같은 글자를 받는 두 수량자가 붙어 있으면 고치기 전에는 세제곱(앞 셋)·제곱으로 늘었다
+            ("pyproject.toml", "[" + " " * 2500, []),                                             # 표 머리 [ 뒤 빈칸
+            ("a.py", "from" + " " * 2500 + "x\n", []),                                            # from 뒤 빈칸
+            ("n.ipynb", '"from' + " " * 2500 + 'x",\n', []),                                      # 노트북 줄의 같은 글
+            ("pyproject.toml", "[a" + " " * 40000 + "b]\n[tool.poetry.dependencies]\nredis = 1\n", [("redis", 3)]),   # 표 이름 속 빈칸
+            ("a.py", "from " + "." * 30000 + "x\n", []),                                          # 상대 import의 긴 점
+            ("a.py", "from ." + " " * 80000 + "x\n", []),                                         # 점 뒤 빈칸
+            ("build.gradle", "dependencies {\n  implementation /*" + " " * 20000 + "*/ libs.spring\n}\n", []),   # 설정 이름 뒤 큰 주석(빈칸이 됨)
+            ("a.ts", "import *" + " " * 40000 + "x\n", []),                                       # import * 뒤 빈칸
+            ("pom.xml", "<" + "a" * 20000, []),                                                   # 닫지 않은 긴 태그 이름
         ]
         for path, text, want in cases:
             with self.subTest(path=path, head=text[:16]):
