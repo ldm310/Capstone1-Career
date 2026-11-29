@@ -1770,6 +1770,8 @@ def build(person, raw, info, gate_targets, answers):
             rec['detail_by_repo'] = extra
         if iid == 'SEC4' and f:
             rec['sec4'] = dict(keep=f.get('sec4'), drop=f.get('sec4_drop'))
+            if reviewed and f.get('pending'):
+                rec['s5'] = dict(status='대기', waiting=f['pending'])
         return rec
     for iid, nm, pts in LOGIN_ITEMS:
         V[f'backend.login.{iid}'] = item_rec('login', iid, nm, pts, finals.get(iid))

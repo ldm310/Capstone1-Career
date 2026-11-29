@@ -143,9 +143,16 @@ def finish(data, out, accepted, used):
     out["reviewApplications"] = applications
     out["s5_targets"] = [t for t in out.get("s5_targets", ()) if t["target_id"] not in used]
     st = out.setdefault("stats", {})
-    omitted = sum(v.get("omitted", 0) for v in out["variables"].values() if v.get("value") is None)
-    st["s5_waiting"] = len(out["s5_targets"]) + omitted
-    st["complete"] = not st["s5_waiting"]
+    waiting = Counter(t["var"] for t in out["s5_targets"])
+    coverage_known = True
+    for vid, v in out["variables"].items():
+        measured = (v.get("s5") or {}).get("waiting", 0)
+        if isinstance(measured, int):
+            waiting[vid] = max(waiting[vid], measured)
+        if "candidate_coverage_unknown" in v.get("reviewReasons", {}).values():
+            coverage_known = False
+    st["s5_waiting"] = sum(waiting.values())
+    st["complete"] = not st["s5_waiting"] and coverage_known
     return out
 
 

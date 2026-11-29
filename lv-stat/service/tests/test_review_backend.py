@@ -285,3 +285,32 @@ class BackendReviewTests(unittest.TestCase):
         ctx = dict(texts={"app.js":"\n".join(lines)}, file_fw={"app.js":["express"]},
                    routes=[dict(file="app.js", line=8, verb="GET", fw="express")])
         self.assertIsNone(review_backend.express_gate_proof(repo, ctx, [("app.js", 8, 9)]))
+
+    def test_failing_the_last_visible_cap_keeps_unpublished_sites_pending_by_repo(self):
+        d = b_data(("one",))
+        for vid, oid, by_repo in (("backend.api.API-C1", "API-C1.password_response", "unclear"),
+                                  ("backend.log.LOG-C1", "LOG-C1.secret_log", {"certain":0, "unclear":3})):
+            with self.subTest(vid=vid):
+                data = copy.deepcopy(d)
+                t = target(vid, oid, "one", "visible")
+                data["variables"][vid].update(by_repo={"one":by_repo}, omittedByRepo={"one":2})
+                data["s5_targets"] = [t]
+                out = apply(B, None, data, {t["target_id"]:bound(t, {}, "fail")})
+                cap = out["variables"][vid]
+                self.assertEqual(cap.get("s5", {}).get("waiting", 0), 2)
+                self.assertFalse(out["stats"]["complete"])
+                self.assertEqual(out["stats"]["s5_waiting"], 2)
+                self.assertEqual(cap["by_repo"]["one"], "unclear" if vid.startswith("backend.api") else
+                                 {"certain":0, "unclear":2})
+                self.assertEqual(out["s5_targets"], [])
+
+    def test_ratio_keeps_an_unpublished_unit_pending_after_last_review(self):
+        data = api4_data(("one",))
+        t = data["s5_targets"].pop()
+        unit = data["variables"][t["var"]]["_units"][-1]
+        unit["target"] = None
+        answers = {v["target_id"]:bound(v, {"shape":"model"}, "fail") for v in data["s5_targets"]}
+        out = apply(B, None, data, answers)
+        self.assertEqual(out["variables"][t["var"]]["ratio"]["waiting"], 1)
+        self.assertEqual(out["stats"]["s5_waiting"], 1)
+        self.assertFalse(out["stats"]["complete"])

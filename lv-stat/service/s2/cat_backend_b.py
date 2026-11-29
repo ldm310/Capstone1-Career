@@ -1900,6 +1900,8 @@ def extract(person, gate=None):
                                     by_repo={k: ('certain' if any(r_ == 'certain' for _, r_ in v) else 'unclear') for k, v in c1.items()},
                                     definition='「문서」 비밀번호(해시 포함)가 응답에 나감 → 최대 2. 「제안」 확실할 때만 건다(엔티티·응답 DTO에 비밀번호 칸 + 직렬화 제외 없음, serializer fields·__all__, response_model)',
                                     inst=[inst(a, 'counted' if r_ == 'certain' else 's5', r_) for v in c1.values() for a, r_ in v])
+    V['backend.api.API-C1']['omittedByRepo'] = {
+        rk: max(0, sum(state == 'unclear' for _, state in items) - 3) for rk, items in c1.items()}
 
     # ---------------- 로그
     l1 = {rc.key: log1_repo(rc) for rc in rcs}
@@ -2032,6 +2034,8 @@ def extract(person, gate=None):
                                                '요청 본문 전체 로그는 애매(S5)',
                                     inst=[dict(repo=k, path=p, line=ln, what='certain', status='counted') for k, (c, u) in lc.items() for p, ln in c[:5]] +
                                          [dict(repo=k, path=p, line=ln, what='body', status='s5') for k, (c, u) in lc.items() for p, ln in u[:5]])
+
+    V['backend.log.LOG-C1']['omittedByRepo'] = {rk: max(0, len(unc) - 2) for rk, (_, unc) in lc.items()}
 
     # ---------------- 흔적 없는 0(no_trace) 표본: 변수마다 내 백엔드 줄이 많은 레포 3개
     big = sorted(rcs, key=lambda rc: -(rc.g.get('my_backend_lines') or 0))[:3]
@@ -2257,6 +2261,8 @@ def compute(data, answers, reviewing=False):
                 v.update(value=None, state='unknown_pending')
     # API8
     v8 = V['backend.api.API8']
+    if reviewing:
+        v8.pop('s5', None)
     for t in data['s5_targets']:
         if t['var'] == 'backend.api.API8':
             a = answers.get(t['target_id'])
@@ -2279,6 +2285,8 @@ def compute(data, answers, reviewing=False):
                 cap_api[t['repo']] = 'llm'
     # LOG6
     v6 = V['backend.log.LOG6']
+    if reviewing:
+        v6.pop('s5', None)
     t6 = [t for t in data['s5_targets'] if t['var'] == 'backend.log.LOG6']
     if t6:
         ans6 = [answers.get(t['target_id']) for t in t6]
@@ -2372,18 +2380,28 @@ def compute(data, answers, reviewing=False):
             for t in data['s5_targets']:
                 if t['var'] == vid:
                     per_repo[t['repo']].append(answers.get(t['target_id']))
+            hidden = cap_rec.get('omittedByRepo', {})
             for rk, local in per_repo.items():
                 confirmed = [a['source'] for a in local if a and a['decision'] == 'yes']
                 previous = cap_rec['by_repo'].get(rk)
+                omitted = hidden.get(rk, 0)
                 if isinstance(previous, dict):
+                    if rk not in hidden:
+                        omitted = max(0, previous.get('unclear', 0) - len(local))
+                        hidden[rk] = omitted
                     if confirmed:
                         previous['reviewSource'] = 'admin' if 'admin' in confirmed else 'auto'
-                    previous['unclear'] = sum(1 for a in local if not a)
+                    previous['unclear'] = omitted + sum(1 for a in local if not a)
                 elif previous != 'certain':
                     if confirmed:
                         cap_rec['by_repo'][rk] = 'admin' if 'admin' in confirmed else 'auto'
-                    elif all(local):
+                    elif rk not in hidden and len(local) >= 3:
+                        cap_rec.setdefault('reviewReasons', {})[rk] = 'candidate_coverage_unknown'
+                    elif all(local) and not omitted:
                         cap_rec['by_repo'][rk] = 'clear'
+            waiting = sum(hidden.values()) + sum(not a for local in per_repo.values() for a in local)
+            if waiting:
+                cap_rec['s5'] = dict(status='대기', waiting=waiting)
     for vid, nm, r, caps in (('backend.api', 'API·외부 API·캐시', ra, api_caps), ('backend.log', '로그', rl, log_caps)):
         st = 'value_llm' if any(V[i]['state'] == 'value_llm' for i in (api_items if vid == 'backend.api' else log_items)) else 'value_rule'
         if r['B']['lv'] is None:
