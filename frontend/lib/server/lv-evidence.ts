@@ -7,6 +7,7 @@ import {
   rules,
   sourceDescriptions,
   techniqueThresholds,
+  type Aggregation,
   type Metric,
 } from "@/lib/lv-stat/evidence-rules";
 import { isRecord } from "@/lib/server/lv-stat";
@@ -85,19 +86,50 @@ const repoLink = (name: string) => ({
   name,
   href: "https://github.com/" + name,
 });
+// 일부 내역에서는 남은 저장소로 달라질 수 있는 전체 합·최댓값·평균을 단정할 수 없다.
+function matchesSourceAggregate(
+  aggregation: Aggregation,
+  values: number[],
+  total: number,
+  complete: boolean,
+) {
+  const sum = values.reduce((a, b) => a + b, 0);
+  const highest = Math.max(0, ...values);
+  switch (aggregation) {
+    case "average":
+      if (!complete) return true;
+      if (!Number.isSafeInteger(sum)) return false;
+      return (values.length ? pythonRound1(sum / values.length) : 0) === total;
+    case "maximum":
+      return complete ? highest === total : highest <= total;
+    case "union":
+      return highest <= total && (!complete || total <= sum);
+    case "period":
+      // 저장소 사이 활동일이 이어지면 전체 기간이 개별 기간 합보다도 길 수 있다.
+      return highest <= total;
+    case "sum":
+    case "gate":
+      return complete ? sum === total : sum <= total;
+    case "score":
+      return false;
+  }
+}
+
 function readSources(
   item: LvEvidenceItem,
   id: Metric,
   snap: Record<string, unknown>,
 ) {
-  const rule = rules[id];
+  const { aggregation } = rules[id];
   if (
-    rule.aggregation === "score" ||
+    item.value === null ||
+    aggregation === "score" ||
     snap.availability === "unavailable" ||
     !Array.isArray(snap.repositories)
   )
     return;
   const raw = snap.repositories;
+  const sources: LvEvidenceItem["sources"] = [];
   const seen = new Set<string>();
   for (const row of raw.slice(0, maxRepositories)) {
     if (
@@ -109,34 +141,25 @@ function readSources(
       continue;
     if ((id === "backend.gate" || id === "deploy.repos") && row.value > 1)
       continue;
-    if (
-      rule.aggregation !== "average" &&
-      item.value !== null &&
-      row.value > item.value
-    )
-      continue;
     if (id === "database.depth" && !stage(row.value)) continue;
     seen.add(row.name.toLowerCase());
-    item.sources.push({
-      ...repoLink(row.name),
-      value: row.value,
-      unit: item.unit,
-    });
+    sources.push({ ...repoLink(row.name), value: row.value, unit: item.unit });
   }
-  // 단순 합은 완전한 명세에서만 전체와 같다. 기간과 집합은 중복될 수 있다.
-  const additive = rule.aggregation === "sum" || rule.aggregation === "gate";
-  const sum = item.sources.reduce((total, source) => total + source.value, 0);
-  if (additive && item.value !== null && sum > item.value) {
-    item.sources = [];
+  const complete =
+    snap.availability === "available" && sources.length === raw.length;
+  if (
+    !matchesSourceAggregate(
+      aggregation,
+      sources.map((row) => row.value),
+      item.value,
+      complete,
+    )
+  )
     return;
-  }
-  const partial =
-    snap.availability === "partial" ||
-    item.sources.length !== raw.length ||
-    (additive && sum !== item.value);
-  item.sourceNote =
-    (partial ? "일부 저장소 내역입니다. " : "") +
-    sourceDescriptions[rule.aggregation];
+  item.sources = sources;
+  item.sourceNote = complete
+    ? sourceDescriptions[aggregation]
+    : "전체 분석 대상 중 일부 저장소의 내역을 표시합니다.";
 }
 
 function techniqueParts(item: LvEvidenceItem, data: unknown) {
@@ -157,13 +180,7 @@ function techniqueParts(item: LvEvidenceItem, data: unknown) {
 }
 
 // Python round(x,1)은 정확한 중간값(.25·.75)에서 짝수 쪽을 쓴다. 나머지는 실제 이진 부동소수 값의 최근접 십분위다.
-function componentScore(
-  earned: number,
-  max: number,
-  cap: number | null,
-  ownZero: boolean | null,
-) {
-  const raw = Math.min(ownZero ? 0 : (earned / max) * 5, cap ?? 5);
+function pythonRound1(raw: number) {
   if (Number.isInteger(raw * 4) && (raw * 4) % 2 === 1)
     return Math.round(raw * 5) / 5;
   return Number(raw.toFixed(1));
@@ -189,13 +206,14 @@ function backendDetails(
     max === 0 ||
     max > maximum ||
     earned > max ||
-    !(cap === null || level(cap)) ||
+    !(cap === null || cap === 2 || (id === "backend.login" && cap === 1)) ||
     !(ownPointsZero === null || typeof ownPointsZero === "boolean") ||
     !Array.isArray(raw.checks)
   )
     return;
   if (
-    componentScore(earned, max, cap, ownPointsZero) !== item.value &&
+    pythonRound1(Math.min(ownPointsZero ? 0 : (earned / max) * 5, cap ?? 5)) !==
+      item.value &&
     !(ownPointsZero === null && item.value === 0)
   )
     return;

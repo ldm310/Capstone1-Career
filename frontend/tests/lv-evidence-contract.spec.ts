@@ -594,3 +594,102 @@ test("저장소별 값이 측정 전체나 개별 단위를 넘으면 해당 출
   expect((await category(p, "B")).items[0].sources).toEqual([]);
   expect((await category(p, "L")).items[0].sources).toEqual([]);
 });
+
+const repoValues = (...values: number[]) =>
+  values.map((value, i) => ({ name: "synthetic-owner/dataset-" + i, value }));
+
+test("완전한 저장소 평균·최댓값·합집합 범위가 모순이면 측정값만 보관한다", async () => {
+  const p = profile();
+  for (const [code, id, aggregation, rows, total] of [
+    ["O", "deploy.period", "average", [100], 7.5],
+    ["D", "database.depth", "maximum", [1], 2],
+    ["F", "api_calls", "union", [3, 4], 10],
+    ["F", "api_calls", "union", [11, 3], 10],
+  ] as const) {
+    p.memberEvidence = snapshot(p, {
+      [id]: source(aggregation, repoValues(...rows)),
+    });
+    const row = (await category(p, code)).items.find((i) => i.id === id)!;
+    expect(row.value).toBe(total);
+    expect(row.sources).toEqual([]);
+    expect(row.sourceNote).not.toMatch(/평균|가장 높은|중복|겹치/);
+  }
+});
+
+test("완전한 배포 기간은 Python 반올림을 쓰고 합집합과 기간은 단순 합을 요구하지 않는다", async () => {
+  const p = profile();
+  p.categories.O.variables = { "deploy.period": cell(1.2, 1) };
+  p.memberEvidence = snapshot(p, {
+    "deploy.period": source("average", repoValues(1, 1, 1, 2)), // 1.25 → 1.2
+    "database.depth": source("maximum", repoValues(0, 2)),
+    api_calls: source("union", repoValues(7, 9)), // 중복 6개, 전체 10개
+    "prog.period:Python": source("period", repoValues(2, 5)), // 활동일이 연결되면 전체 기간이 길 수 있다.
+  });
+  for (const [code, id, length] of [
+    ["O", "deploy.period", 4],
+    ["D", "database.depth", 2],
+    ["F", "api_calls", 2],
+    ["L", "prog.period:Python", 2],
+  ] as const) {
+    expect(
+      (await category(p, code)).items.find((i) => i.id === id)!.sources,
+    ).toHaveLength(length);
+  }
+  p.categories.O.variables = { "deploy.period": cell(1.3, 1) };
+  expect(
+    (await category(p, "O")).items.find((i) => i.id === "deploy.period")!
+      .sources,
+  ).toEqual([]);
+});
+
+test("일부 저장소만 있는 평균·최댓값·합집합은 전체와 표시 대상의 차이를 설명한다", async () => {
+  const p = profile();
+  for (const [code, id, agg, value] of [
+    ["O", "deploy.period", "average", 10],
+    ["D", "database.depth", "maximum", 1],
+    ["F", "api_calls", "union", 3],
+  ] as const) {
+    p.memberEvidence = snapshot(p, {
+      [id]: { ...source(agg, repoValues(value)), availability: "partial" },
+    });
+    const row = (await category(p, code)).items.find((i) => i.id === id)!;
+    expect(row.sources.map((s) => s.value)).toEqual([value]);
+    expect(row.sourceNote).toContain("일부");
+    expect(row.sourceNote).toContain("전체 분석 대상");
+    expect(row.sourceNote).not.toContain("이 기간들의 평균");
+  }
+});
+
+test("백엔드 성분별 실제 상한만 제공한다", async () => {
+  for (const [id, cap, allowed] of [
+    ["backend.api", 4.9, false],
+    ["backend.was", 1, false],
+    ["backend.log", 1, false],
+    ["backend.login", 3, false],
+    ["backend.login", 1, true],
+    ["backend.login", 2, true],
+    ["backend.was", 2, true],
+    ["backend.api", 2, true],
+    ["backend.log", 2, true],
+    ["backend.api", null, true],
+  ] as const) {
+    const p = profile();
+    const value = Math.min(2.5, cap ?? 5);
+    p.categories.B.variables = {
+      "backend.gate": cell(1, null),
+      [id]: cell(value, null),
+    };
+    p.memberEvidence = snapshot(p, {
+      [id]: {
+        ...source("score"),
+        score: { earned: 2, max: 4, cap, ownPointsZero: false, checks: [] },
+      },
+    });
+    const row = (await category(p, "B")).items.find((i) => i.id === id)!;
+    expect(row.value).toBe(value);
+    expect(row.details.some((d) => d.label === "득점 / 만점")).toBe(allowed);
+    expect(row.details.some((d) => d.label === "적용 상한")).toBe(
+      allowed && cap !== null,
+    );
+  }
+});
