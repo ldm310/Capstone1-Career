@@ -799,6 +799,18 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual([(f, b) for f, b, _ in clone.calls], [("tester/demo", False)])
         self.assertFalse(os.path.exists(self.home(job)))  # 작업 폴더를 지웠다
 
+    def test_analyze_member_evidence_requires_public_visibility_at_discovery(self):
+        owned, internal = self.account(["tester/visible", "tester/internal-example"])
+        owned.update(id=17, private=False, visibility="public")
+        internal.update(id=18, private=False, visibility="internal")
+        clone = LocalClone({owned["full_name"]: self.make_src("visible", PY_COMMITS),
+                            internal["full_name"]: self.make_src("internal", GO_COMMITS)}, self.genv)
+        p = self.run_analyze(new_job(), clone)
+        snapshot = p["memberEvidence"]
+        self.assertEqual(snapshot["variables"]["prog.commits:Python"]["repositories"],
+                         [{"name": owned["full_name"], "value": 3}])
+        self.assertNotIn(internal["full_name"], json.dumps(snapshot))
+
     def test_analyze_member_evidence_failure_keeps_levels_and_logs_only_error_type(self):
         self.account(["tester/demo"])
         clone = LocalClone({"tester/demo": self.make_src("demo", PY_COMMITS)}, self.genv)

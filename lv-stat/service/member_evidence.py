@@ -22,9 +22,8 @@ MODULES = {
     'backend_a': ('B', 'backend_a', {'backend.gate': 'gate', 'backend.login': 'score', 'backend.was': 'score'}),
     'backend_b': ('B', 'backend_b', {'backend.api': 'score', 'backend.log': 'score'}),
 }
-SET_FIELDS = {'api_calls': ('keys_by_repo', 'mobile_keys_by_repo'), 'data_io': ('keys_by_repo',),
-              'ai.integrations': ('pairs_by_repo',), 'ai.techniques': ('techs_by_repo',),
-              'ai.features': ('features_by_repo',)}
+SET_FIELDS = {'api_calls': 'keys_by_repo', 'data_io': 'keys_by_repo', 'ai.integrations': 'pairs_by_repo',
+              'ai.techniques': 'techs_by_repo', 'ai.features': 'features_by_repo'}
 CHECKS = {'backend.login': ('SEC', (1, 1, 1, 2, 1, 1, 2)), 'backend.was': ('WAS', (1, 1, 1, 1, 2)),
           'backend.api': ('API', (1, 1, 1, 1, 1, 1, 1, 1, 2)), 'backend.log': ('LOG', (1, 1, 1, 1, 2, 2))}
 
@@ -82,34 +81,77 @@ def _languages():
                       if kind == 'programming' and name not in excluded}
 
 
-def _sets(rec, fields, as_dates):
-    local = collections.defaultdict(set)
-    for field in fields:
-        by = rec.get(field)
-        if not isinstance(by, dict):
+def _sets(rec, field, as_dates=False):
+    by = rec.get(field)
+    if not isinstance(by, dict):
+        return None
+    local = {}
+    for key, values in by.items():
+        if not isinstance(values, list) or not all(isinstance(x, str) and x for x in values):
             return None
-        for key, values in by.items():
-            if not isinstance(values, list) or not all(isinstance(x, str) and x for x in values):
+        if as_dates:
+            try:
+                days = [date.fromisoformat(x) for x in values]
+            except ValueError:
                 return None
-            if as_dates:
-                try:
-                    days = [date.fromisoformat(x) for x in values]
-                except ValueError:
-                    return None
-                if any(day.isoformat() != x for day, x in zip(days, values)):
-                    return None
-                local[key].update(days)
-            else:
-                local[key].update(values)
+            if any(day.isoformat() != x for day, x in zip(days, values)):
+                return None
+            local[key] = set(days)
+        else:
+            local[key] = set(values)
     return local
 
 
-def _measure(vid, agg, rec, row):
+def _counts_agree(vid, recorded, observed):
+    """같은 관측에서 생산한 보조 숫자로 전역 중복에 가려진 레포별 누락을 검출한다."""
+    if not isinstance(recorded, dict) or not all(_count(n) for n in recorded.values()):
+        return False
+    if vid in ('database.period', 'dataeng.period'):
+        return recorded == observed  # 같은 레포 키로 일수와 날짜를 함께 기록한다.
+    if vid == 'ai.features':
+        # 사본에서 찾은 같은 기능은 by_repo에서 최초 레포에만 센다. 로컬 관측 수의 하한이다.
+        return all(n <= observed.get(key, 0) for key, n in recorded.items())
+    # 키 목록은 빈 레포를 생략할 수 있고, 수에는 0이 남을 수 있다.
+    return all(recorded.get(key, 0) == observed.get(key, 0) for key in recorded.keys() | observed.keys())
+
+
+def _depths(rec):
+    """규칙 단계와 추가 확정 단계를 합쳐 레포별 최댓값을 복원한다."""
+    by = {}
+    for field in ('stages_by_repo', 'llm_stages_by_repo'):
+        stages = rec.get(field, {})
+        if not isinstance(stages, dict):
+            return None
+        for key, values in stages.items():
+            if not isinstance(values, list) or not all(_count(n) and 1 <= n <= 5 for n in values):
+                return None
+            by[key] = max(by.get(key, 0), max(values, default=0))
+    return by
+
+
+def _measure(vid, agg, fin, row):
     """-> (레포별 수, 검산한 전체 값). 자료가 없거나 잘못됐으면 None."""
+    rec = fin['variables'][vid]
     if agg == 'period' or vid in SET_FIELDS:
-        local = _sets(rec, SET_FIELDS.get(vid, ('dates_by_repo',)), agg == 'period')
+        field = 'dates_by_repo' if agg == 'period' else SET_FIELDS[vid]
+        local = _sets(rec, field, agg == 'period')
         if local is None:
             return None
+        size = len
+        if agg == 'period':
+            from s2lib import duration_days
+            size = duration_days
+        values = {k: size(xs) for k, xs in local.items()}
+        if not vid.startswith('prog.period:') and not _counts_agree(vid, rec.get('by_repo'), values):
+            return None
+        if vid == 'api_calls':
+            # by_repo는 웹 키만 센다. 웹 내역을 검산한 다음 모바일과 합친다.
+            mobile = _sets(rec, 'mobile_keys_by_repo')
+            if mobile is None:
+                return None
+            for key, units in mobile.items():
+                local.setdefault(key, set()).update(units)
+                values[key] = len(local[key])
         global_set = set().union(*local.values())
         if vid == 'ai.techniques':
             from cat_ai_rules import TECH_LLM, TECH_ML
@@ -118,11 +160,6 @@ def _measure(vid, agg, rec, row):
             parts = {k: len(global_set.intersection(ids)) for k, ids in (('llm', TECH_LLM), ('ml', TECH_ML))}
             if parts != row.get('parts'):
                 return None
-        size = len
-        if agg == 'period':
-            from s2lib import duration_days
-            size = duration_days
-        values = {k: size(xs) for k, xs in local.items()}
         return values, sum(values.values()) if agg == 'sum' else size(global_set)
 
     by = rec.get('by_repo')
@@ -137,11 +174,17 @@ def _measure(vid, agg, rec, row):
     if vid == 'deploy.repos' and any(n > 1 for n in by.values()):
         return None
     if agg == 'maximum':
-        if any(n > 5 for n in by.values()):
+        if (any(n > 5 for n in by.values()) or
+                any(k in rec for k in ('stages_by_repo', 'llm_stages_by_repo')) and _depths(rec) != by):
             return None
         return by, max(by.values(), default=0)
-    if agg == 'average' and by:
-        return by, round(sum(by.values()) / len(by), 1)
+    if agg == 'average':
+        stats = fin.get('stats')
+        if isinstance(stats, dict) and 'period_by_repo' in stats:
+            recorded = stats['period_by_repo']
+            if not isinstance(recorded, dict) or not all(_count(n) for n in recorded.values()) or recorded != by:
+                return None
+        return by, round(sum(by.values()) / len(by), 1) if by else 0
     return by, sum(by.values())
 
 
@@ -295,7 +338,7 @@ def _project(vid, agg, fin, cell, names):
             if (isinstance(parts, dict) and all(_count(parts.get(k)) for k in ('llm', 'ml'))
                     and parts['llm'] + parts['ml'] == cell['value']):
                 row['parts'] = {k: parts[k] for k in ('llm', 'ml')}
-        measured = _measure(vid, agg, rec, row)
+        measured = _measure(vid, agg, fin, row)
         if measured is None or measured[1] != cell['value']:
             return row
         by = measured[0]

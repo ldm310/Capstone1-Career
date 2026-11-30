@@ -132,7 +132,8 @@ def _repo(info, owned):
     repo = dict(full_name=info['full_name'], default_branch=info.get('default_branch') or 'main',
                 size=size if isinstance(size, int) else 0, pushed_at=info.get('pushed_at'), owned=owned)
     repo_id = info.get('id')
-    if info.get('private') is False and type(repo_id) is int and repo_id > 0:
+    if (info.get('private') is False and info.get('visibility', 'public') == 'public'
+            and type(repo_id) is int and repo_id > 0):
         repo['repoId'] = repo_id
     return repo
 

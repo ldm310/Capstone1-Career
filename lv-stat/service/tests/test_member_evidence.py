@@ -77,10 +77,10 @@ class SnapshotTest(unittest.TestCase):
                               'deploy.period': record(7.5, by_repo={'x': 15, 'y': 0})})
         days = {'x': ['2026-01-01', '2026-02-01'], 'y': ['2026-02-01', '2026-02-03']}
         self.final('de', {'dataeng.dags': record(5, by_repo={'x': 2, 'y': 3}),
-                          'dataeng.period': record(4, dates_by_repo=days)})
+                          'dataeng.period': record(4, dates_by_repo=days, by_repo={'x': 2, 'y': 3})})
         self.final('db', {'database.depth': record(4, by_repo={'x': 3, 'y': 4}),
                           'database.tables': record(7, by_repo={'x': 5, 'y': 2}),
-                          'database.period': record(4, dates_by_repo=days)})
+                          'database.period': record(4, dates_by_repo=days, by_repo={'x': 2, 'y': 3})})
         vs = self.snapshot()['variables']
         for vid, agg, values in [('deploy.repos', 'sum', (1, 1)), ('deploy.period', 'average', (15, 0)),
                                  ('dataeng.dags', 'sum', (2, 3)), ('dataeng.period', 'period', (2, 3)),
@@ -90,11 +90,11 @@ class SnapshotTest(unittest.TestCase):
 
     def test_web_mobile_and_ai_unions_io_local_and_real_parts(self):
         keys = {'x': [RAW], 'y': [RAW, 'other']}
-        self.final('fe', {'api_calls': record(3, keys_by_repo=keys, mobile_keys_by_repo={'x': [RAW, 'mobile']}),
-                          'data_io': record(3, keys_by_repo=keys), 'events': record(0, by_repo={})})
-        self.final('ai', {'ai.integrations': record(2, pairs_by_repo=keys),
-                          'ai.features': record(2, features_by_repo=keys),
-                          'ai.techniques': record(3, techs_by_repo={'x': ['rag', 'agent'], 'y': ['agent', 'data_split']},
+        self.final('fe', {'api_calls': record(3, keys_by_repo=keys, by_repo={'x': 1, 'y': 2}, mobile_keys_by_repo={'x': [RAW, 'mobile']}),
+                          'data_io': record(3, keys_by_repo=keys, by_repo={'x': 1, 'y': 2}), 'events': record(0, by_repo={})})
+        self.final('ai', {'ai.integrations': record(2, pairs_by_repo=keys, by_repo={'x': 1, 'y': 2, 'empty': 0}),
+                          'ai.features': record(2, features_by_repo=keys, by_repo={'x': 1, 'y': 1}),
+                          'ai.techniques': record(3, by_repo={'x': 2, 'y': 2}, techs_by_repo={'x': ['rag', 'agent'], 'y': ['agent', 'data_split']},
                                                   parts=dict(llm=2, ml=1, llm_list=['rag','agent'], ml_list=['data_split']))})
         vs = self.snapshot()['variables']
         for vid, agg, values in [('api_calls', 'union', (2, 2)), ('data_io', 'sum', (1, 2)),
@@ -105,6 +105,39 @@ class SnapshotTest(unittest.TestCase):
                              (agg, 'available', sources(*values)))
         self.assertEqual(vs['ai.techniques']['parts'], {'llm': 2, 'ml': 1})
         self.assertNotIn(RAW, json.dumps(vs))
+
+    def test_repo_with_same_day_or_same_unit_cannot_disappear_behind_global_total(self):
+        # 같은 날짜/키로 전체 숫자가 이미 맞아도 다른 레포의 내역 누락을 알아볼 수 있다.
+        for module, vid, field, key in [('db', 'database.period', 'dates_by_repo', '2026-01-03'),
+                                        ('de', 'dataeng.period', 'dates_by_repo', '2026-01-03'),
+                                        ('fe', 'api_calls', 'keys_by_repo', 'web'),
+                                        ('ai', 'ai.integrations', 'pairs_by_repo', 'provider/kind'),
+                                        ('ai', 'ai.techniques', 'techs_by_repo', 'agent')]:
+            with self.subTest(vid=vid):
+                extra = {}
+                if vid == 'api_calls':
+                    extra['mobile_keys_by_repo'] = {}
+                if vid == 'ai.techniques':
+                    extra['parts'] = {'llm': 1, 'ml': 0}
+                units = {'x': [key], 'y': [key]}
+                counts = {'x': 1, 'y': 1}
+                for materials, availability in [(units, 'available'), ({'x': [key]}, 'unavailable')]:
+                    self.final(module, {vid: record(1, by_repo=counts, **{field: materials}, **extra)})
+                    row = self.snapshot()['variables'][vid]
+                    self.assertEqual(row['availability'], availability)
+                    self.assertEqual(row['repositories'], sources(1, 1) if availability == 'available' else [])
+
+    def test_repeated_max_depth_and_mean_days_preserve_both_projects(self):
+        for local, expected in [({'x': 4, 'y': 4}, 'available'), ({'x': 4}, 'unavailable')]:
+            # 확정 단계와 검토로 추가한 단계도 같은 레포 단위로 합쳐야 한다.
+            self.final('db', {'database.depth': record(4, by_repo=local, stages_by_repo={'x': [4], 'y': [1]},
+                                                       llm_stages_by_repo={'y': [4]})})
+            self.final('deploy', {'deploy.period': record(4, by_repo=local)}, stats={'period_by_repo': {'x': 4, 'y': 4}})
+            rows = self.snapshot()['variables']
+            for vid in ('deploy.period', 'database.depth'):
+                with self.subTest(vid=vid, local=local):
+                    self.assertEqual(rows[vid]['availability'], expected)
+                    self.assertEqual(rows[vid]['repositories'], sources(4, 4) if expected == 'available' else [])
 
     def test_backend_only_selected_score_and_positive_check_origins(self):
         self.final('backend_a', {'backend.gate': record(2, by_repo={'x': dict(pass_=True), 'y': dict(pass_=True)}),
