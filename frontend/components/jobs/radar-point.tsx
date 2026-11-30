@@ -13,6 +13,9 @@ export function RadarPoint({
   viewWidth = 520,
   kind,
   unit = "LV",
+  onSelect,
+  selected,
+  actionLabel,
 }: {
   x: number;
   y: number;
@@ -23,6 +26,9 @@ export function RadarPoint({
   viewWidth?: number;
   kind?: string;
   unit?: "LV" | "%";
+  onSelect?: () => void;
+  selected?: boolean;
+  actionLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const formatted = Number.isInteger(score) ? score : score.toFixed(1);
@@ -30,23 +36,31 @@ export function RadarPoint({
     unit === "LV" ? `${series} LV ${formatted}` : `${series} ${formatted}%`;
   const left = Math.max(6, Math.min(x - 100, viewWidth - 206));
   const top = Math.max(6, y - 66);
+  const activate = () => {
+    setOpen(onSelect ? true : !open);
+    onSelect?.();
+  };
   return (
     <g
       className="radar-point"
       role="button"
       tabIndex={0}
-      aria-label={`${category}: ${value}`}
+      aria-label={`${category}: ${value}${actionLabel ? `, ${actionLabel}` : ""}`}
       aria-expanded={open}
+      aria-pressed={selected}
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
       onFocus={() => setOpen(true)}
       onBlur={() => setOpen(false)}
-      onClick={() => setOpen(true)}
+      onClick={() => {
+        setOpen(true);
+        onSelect?.();
+      }}
       onKeyDown={(event) => {
         if (event.key === "Escape") setOpen(false);
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          setOpen((value) => !value);
+          activate();
         }
       }}
     >
@@ -55,8 +69,8 @@ export function RadarPoint({
         data-series-point={kind}
         cx={x}
         cy={y}
-        r="4"
-        fill="white"
+        r={selected ? "5.5" : "4"}
+        fill={selected ? color : "white"}
         stroke={color}
         strokeWidth="2.5"
         pointerEvents="none"

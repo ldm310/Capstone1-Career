@@ -19,7 +19,15 @@ export function FeatureShell({ children }: { children: React.ReactNode }) {
     tab = selectedSectionTab(section, params.get("tab"));
   const evidenceParent =
     section === "analysisEvidence"
-      ? { href: "/analysis", title: "분석", back: "분석 결과로" }
+      ? {
+          href:
+            process.env.NODE_ENV === "development" &&
+            params.get("demo") === "radar"
+              ? "/analysis?demo=radar"
+              : "/analysis",
+          title: "분석",
+          back: "분석 결과로",
+        }
       : section === "evidence"
         ? {
             href: comparisonHref(evidenceJobId(params.getAll("job"))),

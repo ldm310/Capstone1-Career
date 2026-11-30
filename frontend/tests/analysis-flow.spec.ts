@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { mockPublicJobs } from "./public-jobs-fixture";
+import { demoMemberEvidence } from "@/mock/analysis-report-demo";
 
 const pdf = {
   name: "resume.pdf",
@@ -15,6 +16,9 @@ async function prepare(page: Page) {
   );
   await page.route("**/api/career", (route) =>
     route.fulfill({ json: { workspace: { runs: [], documents: [] } } }),
+  );
+  await page.route("**/api/lv-stat/evidence", (route) =>
+    route.fulfill({ json: { evidence: null } }),
   );
   await mockPublicJobs(page);
 }
@@ -72,7 +76,7 @@ for (const example of [false, true]) {
   });
 }
 
-test("mixed sources are optional, multiple, submitted once and complete without a standalone LV result", async ({
+test("mixed sources are submitted once and unmeasured LV is preserved on completion", async ({
   page,
 }) => {
   await prepare(page);
@@ -109,15 +113,79 @@ test("mixed sources are optional, multiple, submitted once and complete without 
     "pdf",
     "pdf",
   ]);
-  await expect(page.locator(".analysis-complete")).not.toContainText(
-    /LV|SQL|React/,
-  );
+  const chart = page.getByRole("img", { name: "기본 역량 7각형" });
+  await expect(chart.locator("[data-analysis-axis]")).toHaveCount(7);
+  await expect(chart.locator("[data-analysis-result=complete]")).toHaveCount(0);
   await page.screenshot({ path: "work/analysis-complete.png", fullPage: true });
   await page
-    .getByRole("link", { name: "채용 공고에서 내 역량 확인하기" })
+    .getByRole("link", { name: "채용공고에서 더 자세한 내 역량 확인하기" })
     .click();
   await expect(page).toHaveURL(/\/jobs$/);
   await expect(page.locator(".job-list-row")).toHaveCount(7);
+});
+
+test("the upload completion renders saved category LV and submitted source findings inline", async ({
+  page,
+}) => {
+  await prepare(page);
+  await page.route("**/api/lv-stat/evidence", (route) =>
+    route.fulfill({ json: { evidence: demoMemberEvidence } }),
+  );
+  await page.route("**/api/analyze", (route) =>
+    route.fulfill({
+      json: {
+        workspace: {
+          runs: [
+            {
+              id: "latest-run",
+              title: "example/only-github",
+              at: "2026-12-01T00:00:00Z",
+              findings: [
+                {
+                  id: "latest-finding",
+                  skill: "REST API",
+                  title: "src/api/orders.ts",
+                  quote: "주문 API를 검증한 코드",
+                  url: "https://github.com/example/only-github/blob/main/src/api/orders.ts#L5",
+                },
+              ],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto("/analysis");
+  await addGithub(page, "only-github");
+  await page
+    .getByRole("button", { name: "분석 시작하기", exact: true })
+    .click();
+  const completion = page.getByRole("region", {
+    name: "분석 완료",
+    exact: true,
+  });
+  await expect(
+    completion
+      .getByRole("img", { name: "기본 역량 7각형" })
+      .locator("[data-analysis-result=complete]"),
+  ).toBeVisible();
+  await completion.getByRole("tab", { name: "백엔드 개발" }).click();
+  await expect(
+    completion.getByText("근거 출처 3개", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    completion.getByText("example/only-github", { exact: false }),
+  ).toBeVisible();
+  await expect(
+    completion.getByText("주문 API를 검증한 코드", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    completion.getByRole("link", { name: "src/api/orders.ts", exact: true }),
+  ).toHaveAttribute(
+    "href",
+    "https://github.com/example/only-github/blob/main/src/api/orders.ts#L5",
+  );
+  await expect(page).toHaveURL(/\/analysis$/);
 });
 
 test("a PDF alone is sufficient and unsupported, duplicate and oversized sources are rejected", async ({
