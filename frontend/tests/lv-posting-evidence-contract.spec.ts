@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { mock } from "node:test";
+import { postingEvidenceTechs } from "@/lib/lv-stat/posting-evidence-labels";
 import type { BackendPostingDetail } from "@/lib/server/backend-jobs";
 import type { LvPostingEvidence } from "@/types/lv-posting-evidence";
 import {
@@ -408,6 +409,7 @@ test("기술 정의에 있는 이름은 표시하고 임의의 이름은 공개�
       "utf8",
     ),
   ) as { techs: { name: string }[] };
+  expect(postingEvidenceTechs).toEqual(new Set(defs.techs.map((t) => t.name)));
   const p = v2Profile();
   const keys = [
     ...defs.techs.map((t) => t.name),

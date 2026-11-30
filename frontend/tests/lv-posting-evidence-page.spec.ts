@@ -281,6 +281,34 @@ test("401·403·404·502를 구별하고 읽기 실패 시 같은 공고를 다�
   await expect(detail(page)).toContainText(first.text!);
 });
 
+test("키보드로 재시도한 뒤 같은 오류이면 버튼 초점이 돌아오고 성공하면 이동하지 않는다", async ({
+  page,
+}) => {
+  const failure = { status: 502, json: {} };
+  await page.route(endpoint, (request) => request.fulfill(failure));
+  await openPostingEvidenceHarness(page, harness, route);
+  const retry = page.getByRole("button", { name: "다시 시도" });
+  for (const response of [failure, { status: 200, json: { evidence } }]) {
+    const gate = Promise.withResolvers<void>();
+    await page.route(endpoint, async (request) => {
+      await gate.promise;
+      await request.fulfill(response);
+    });
+    await retry.press("Enter");
+    try {
+      await expect(page.getByRole("status")).toContainText("로딩 중");
+      await expect(retry).toHaveCount(0);
+    } finally {
+      gate.resolve();
+    }
+    if (response.status === 502) await expect(retry).toBeFocused();
+    else {
+      await expect(detail(page)).toContainText(first.text!);
+      await expect(page.locator("body")).toBeFocused();
+    }
+  }
+});
+
 for (const [status, role, name] of [
   [200, "link", "분석 화면으로"],
   [401, "link", "로그인하기"],

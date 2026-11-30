@@ -1,7 +1,7 @@
 import supportedLanguages from "./evidence-languages.json";
 
 // 서비스의 defs/techs.json 정규 이름만 공개한다. 독립 배포용 목록은 계약 시험에서 대조한다.
-const techs = new Set([
+export const postingEvidenceTechs: ReadonlySet<string> = new Set([
   "ActiveMQ",
   "Agile",
   "Amplify",
@@ -277,7 +277,7 @@ const techs = new Set([
 const languages = new Set(supportedLanguages);
 export function nameLabel(key: string, language: boolean) {
   if (language) return languages.has(key) ? key : "기타 언어";
-  return techs.has(key) ? key : "기타 기술";
+  return postingEvidenceTechs.has(key) ? key : "기타 기술";
 }
 
 const kinds: Record<string, string> = {

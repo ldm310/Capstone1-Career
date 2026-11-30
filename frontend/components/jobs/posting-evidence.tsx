@@ -293,7 +293,16 @@ export function PostingEvidence({ jobId }: { jobId: string }) {
   const [attempt, setAttempt] = useState(0);
   const container = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef<string | undefined>(undefined);
-  function retry() {
+  function reload(keepFocus: boolean) {
+    const focused = document.activeElement;
+    if (!keepFocus) {
+      restoreFocus.current = undefined;
+    } else if (
+      focused instanceof HTMLElement &&
+      container.current?.contains(focused)
+    ) {
+      restoreFocus.current = focused.dataset.focusKey;
+    }
     setState({ status: "loading" });
     setAttempt((n) => n + 1);
   }
@@ -334,18 +343,9 @@ export function PostingEvidence({ jobId }: { jobId: string }) {
     }
     function refresh(event: Event) {
       controller.abort();
-      if (event.type === "career:account") {
-        restoreFocus.current = undefined;
-        setSelection({});
-      } else {
-        const focused = document.activeElement;
-        if (
-          focused instanceof HTMLElement &&
-          container.current?.contains(focused)
-        )
-          restoreFocus.current = focused.dataset.focusKey;
-      }
-      retry();
+      const sameAccount = event.type !== "career:account";
+      if (!sameAccount) setSelection({});
+      reload(sameAccount);
     }
     window.addEventListener("focus", refresh);
     window.addEventListener("career:account", refresh);
@@ -365,7 +365,10 @@ export function PostingEvidence({ jobId }: { jobId: string }) {
     const target =
       Array.from(root.querySelectorAll<HTMLElement>("[data-focus-key]")).find(
         (el) => el.dataset.focusKey === key,
-      ) ?? root.querySelector<HTMLElement>('[aria-pressed="true"]');
+      ) ??
+      (key === "retry"
+        ? null
+        : root.querySelector<HTMLElement>('[aria-pressed="true"]'));
     target?.focus();
   }, [state]);
   if (state.status === "loading")
@@ -380,7 +383,7 @@ export function PostingEvidence({ jobId }: { jobId: string }) {
         <ErrorMessage
           httpStatus={state.httpStatus}
           jobId={jobId}
-          retry={retry}
+          retry={() => reload(true)}
         />
       </div>
     );
