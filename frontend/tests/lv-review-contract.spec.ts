@@ -14,7 +14,12 @@ import {
 import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { answer, registerServerOnlyHook } from "./fixtures/contract-hooks";
+import {
+  loadContractModule,
+  loadContractRoute,
+  answer,
+  registerServerOnlyHook,
+} from "./fixtures/contract-hooks";
 import { v2Profile } from "./fixtures/lv-stat-v2";
 
 const root = "app/api/lv-stat/admin/review";
@@ -125,7 +130,7 @@ async function call(
   origin = "http://test.local",
 ) {
   const file = path.resolve(root, route, "route.ts");
-  const handlers = await import(file);
+  const handlers = loadContractRoute(file);
   const method = body === undefined ? "GET" : "POST";
   const request = new Request(
     "http://test.local/api/lv-stat/admin/review/" + route + query,
@@ -161,7 +166,7 @@ test("네 조회와 쓰기는 스위치·세션·역할을 자료와 입력보�
     expect((await request()).status).toBe(401);
     Object.assign(session, { actor: "member", guest: false, role: "MEMBER" });
     expect((await request()).status).toBe(403);
-    const { demoAccount } = await import("../lib/server/demo-account");
+    const { demoAccount } = loadContractModule("@/lib/server/demo-account");
     Object.assign(session, { email: demoAccount.email, role: "ADMIN" });
     expect((await request()).status).toBe(403);
     Object.assign(session, { email: "test@example.invalid" });
