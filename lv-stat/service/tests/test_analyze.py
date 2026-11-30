@@ -423,7 +423,7 @@ class AnalyzeTest(unittest.TestCase):
     # ---------------- 확인
     def check_profile(self, p, job, login="tester"):
         """CONTRACT.md의 profile 2판 모양 그대로인지(웹 readProfile이 받는 모양). 칸 이름·종류·범위를 모두 본다."""
-        self.assertEqual(set(p), {"schema", "method", "labels", "namespace", "subjectId", "login", "jobId",
+        self.assertEqual(set(p) - {"memberEvidence"}, {"schema", "method", "labels", "namespace", "subjectId", "login", "jobId",
                                   "analyzedAt", "repos", "categories", "dictVersion", "phase2", "usedTechs", "detectable",
                                   "aiTool"})
         self.assertEqual((p["schema"], p["method"], p["labels"]), ("lv-stat-profile/2", "lv-stat-s2-20261128", LABELS))
@@ -779,7 +779,8 @@ class AnalyzeTest(unittest.TestCase):
 
     # ---------------- 분석
     def test_analyze_end_to_end_synthetic(self):
-        self.account(["tester/demo"])
+        repos = self.account(["tester/demo"])
+        repos[0]["id"] = 17
         clone = LocalClone({"tester/demo": self.make_src("demo", PY_COMMITS)}, self.genv)
         job = new_job()
         prog = Progress()
@@ -789,10 +790,25 @@ class AnalyzeTest(unittest.TestCase):
         L = p["categories"]["L"]                          # 1판 칸만 본다(2판 칸은 test_profile_v2)
         self.assertEqual({k: L[k] for k in ("name", "lv", "unknown", "languages", "best")},
                          {"name": "프로그래밍 활용", "lv": 1.3, "unknown": 0, "languages": {"Python": 1.3}, "best": "Python"})
+        evidence = p["memberEvidence"]
+        self.assertEqual((evidence["jobId"], evidence["analyzedAt"]), (job["id"], p["analyzedAt"]))
+        self.assertEqual(evidence["variables"]["prog.commits:Python"], {
+            "aggregation": "sum", "availability": "available", "repositories": [{"name": "tester/demo", "value": 3}]})
         self.assertEqual(prog.stages(), STAGES)
         self.assertEqual([prog.last(s) for s in STAGES], [(None, None), (1, 1), (1, 1), (7, 7), (None, None)])
         self.assertEqual([(f, b) for f, b, _ in clone.calls], [("tester/demo", False)])
         self.assertFalse(os.path.exists(self.home(job)))  # 작업 폴더를 지웠다
+
+    def test_analyze_member_evidence_failure_keeps_levels_and_logs_only_error_type(self):
+        self.account(["tester/demo"])
+        clone = LocalClone({"tester/demo": self.make_src("demo", PY_COMMITS)}, self.genv)
+        with mock.patch.object(analyze.member_evidence, "build_member_evidence", side_effect=ValueError("synthetic-private")), \
+                self.assertLogs("analyze", "WARNING") as logs:
+            p = self.run_analyze(new_job(), clone)
+        self.assertEqual(p["categories"]["L"]["lv"], 1.3)
+        self.assertNotIn("memberEvidence", p)
+        self.assertIn("ValueError", str(logs.output))
+        self.assertNotIn("synthetic-private", str(logs.output) + str(p["repos"]["notes"]))
 
     def test_two_jobs_in_one_process_keep_their_own_folders(self):
         # s2 모듈은 불러올 때 작업 폴더를 정한다. 같은 프로세스에서 두 요청을 차례로 분석해도 결과가 섞이지 않아야 한다.

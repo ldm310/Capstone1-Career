@@ -120,6 +120,11 @@
   - `skipped`: 1단계만 돌렸거나, 꼬리표나 값싼 계산이 실패했으면 1단계 값이 남는다. 작업자가 다시 시작하거나 2단계를 자르는 데 실패했으면 그때까지 프로필에 기록한 기술별 칸이 남는다.
 - `usedTechs`(내 줄에서 쓴 기술의 정규 이름)·`detectable`(카테고리마다 작업자가 잴 수 있는 이름)은 2단계 꼬리표가 채운다. 1단계와 `skipped`에서는 `[]`·`{}`다. 1단계는 내 줄의 의존성·import를 아직 읽지 않았기 때문이다.
 - `aiTool`: `prStage`는 검증된 AI PR 수의 단계(0~5 정수, 값이 없으면 0)다. `trace`는 AI 도구 흔적이 있으면 `true`, 없으면 `false`, 작업자가 확인하지 못했으면 `null`이다.
+- `memberEvidence`는 새 2판 분석에서 선택적으로 보관하는 회원 근거다. 1단계의 관리자 보정이 끝난 final을 프로필 측정값과 대조해 쓰며 2단계에도 같은 분석의 내역을 보존한다.
+  - 최상위에는 `schema`(`lv-stat-member-evidence/1`), 해당 프로필의 `jobId`·`analyzedAt`, 허용 변수 id를 키로 하는 `variables`가 있다. 작업과 시각이 모두 같은 프로필에서 읽는다.
+  - 변수마다 `aggregation`(`sum|union|period|average|maximum|score|gate`), `availability`(`available|partial|unavailable`), `repositories`(`[{name,value}]`)를 쓴다. 이름은 공개로 확인된 양의 GitHub 저장소 ID와 같은 메타데이터에 있던 정식 이름이다. 날짜 구간·고유 단위·평균은 저장소 관측값을 전체 집계 방식으로 검산한다. 확인한 0과 보관되지 않은 자료를 구분한다.
+  - AI 기법의 선택적 `parts`는 `{llm,ml}` 개수다. 백엔드 네 점수 성분에는 선택된 B안의 `score`를 보관할 수 있다. `earned`·`max`는 득점과 유효 만점, `cap`은 적용 상한 또는 null, `ownPointsZero`는 생산자가 확인한 본인 점수 0 여부 또는 null이다. 점수가 있는 하위 항목은 `checks: [{id,points,repositories:[{name}]}]`에 둔다. 항목 id는 SEC1~7·WAS1~5·API1~9·LOG1~6에 한정하며 각 항목에 근거가 확인된 저장소만 연결한다.
+  - 이 칸은 없어도 1·2판 프로필의 카테고리와 점수를 읽을 수 있다. 참조 형식은 [회원 역량 근거 설계](../docs/superpowers/specs/2026-11-30-member-evidence-design.md)에 있다.
 - `variables`: 그 카테고리의 변수마다 `{value, stage, unknown}`이다. 키는 추출기 변수 id다(`prog.commits:<언어>`·`prog.lines:<언어>`·`prog.period:<언어>`, `deploy.repos`·`deploy.period`, `backend.gate`·`backend.login`·`backend.was`·`backend.api`·`backend.log`, `dataeng.dags`·`dataeng.period`, `database.depth`·`database.tables`·`database.period`, `api_calls`·`data_io`·`events`, `ai.integrations`·`ai.techniques`·`ai.features`).
   - `value`: 잰 수(기록 그대로). 모르면 `null`이다.
   - `stage`: 0~5 단계. 모르면 `null`이고, 백엔드 성분은 단계가 없어 언제나 `null`이다.
