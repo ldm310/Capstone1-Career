@@ -281,6 +281,43 @@ test("401·403·404·502를 구별하고 읽기 실패 시 같은 공고를 다�
   await expect(detail(page)).toContainText(first.text!);
 });
 
+for (const [status, role, name] of [
+  [200, "link", "분석 화면으로"],
+  [401, "link", "로그인하기"],
+  [404, "link", "공고 선택하기"],
+  [502, "button", "다시 시도"],
+] as const) {
+  test(`같은 응답으로 창 복귀 시 ‘${name}’에 키보드 초점을 복원한다`, async ({
+    page,
+  }) => {
+    const response = {
+      status,
+      json:
+        status === 200
+          ? { evidence: { ...evidence, status: "no_profile", categories: [] } }
+          : {},
+    };
+    await page.route(endpoint, (request) => request.fulfill(response));
+    await openPostingEvidenceHarness(page, harness, route);
+    const action = page.getByRole(role, { name, exact: true });
+    await action.focus();
+    await expect(action).toBeFocused();
+    const gate = Promise.withResolvers<void>();
+    await page.route(endpoint, async (request) => {
+      await gate.promise;
+      await request.fulfill(response);
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    try {
+      await expect(page.getByRole("status")).toContainText("로딩 중");
+      await expect(action).toHaveCount(0);
+    } finally {
+      gate.resolve();
+    }
+    await expect(action).toBeFocused();
+  });
+}
+
 test("창 복귀 시 이전 본문을 숨기고 현재 응답의 선택과 키보드 위치를 복원한다", async ({
   page,
 }) => {

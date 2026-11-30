@@ -259,7 +259,9 @@ function ErrorMessage({
     return (
       <>
         <p role="alert">로그인 후 공고별 역량 근거를 확인해 주세요.</p>
-        <Link href={signInUrl(evidenceHref(jobId))}>로그인하기</Link>
+        <Link href={signInUrl(evidenceHref(jobId))} data-focus-key="login">
+          로그인하기
+        </Link>
       </>
     );
   if (httpStatus === 403)
@@ -270,13 +272,15 @@ function ErrorMessage({
     return (
       <>
         <p role="alert">이 공고를 찾을 수 없습니다.</p>
-        <Link href="/comparison">공고 선택하기</Link>
+        <Link href="/comparison" data-focus-key="comparison">
+          공고 선택하기
+        </Link>
       </>
     );
   return (
     <>
       <p role="alert">공고별 역량 근거를 불러오지 못했습니다.</p>
-      <button type="button" onClick={retry}>
+      <button type="button" data-focus-key="retry" onClick={retry}>
         다시 시도
       </button>
     </>
@@ -372,7 +376,7 @@ export function PostingEvidence({ jobId }: { jobId: string }) {
     );
   if (state.status === "error")
     return (
-      <div className="member-evidence evidence-message">
+      <div ref={container} className="member-evidence evidence-message">
         <ErrorMessage
           httpStatus={state.httpStatus}
           jobId={jobId}
@@ -391,7 +395,9 @@ export function PostingEvidence({ jobId }: { jobId: string }) {
       <div ref={container} className="member-evidence evidence-message">
         <p>{emptyMessages[evidence.status]}</p>
         {evidence.status === "no_profile" ? (
-          <Link href="/analysis">분석 화면으로</Link>
+          <Link href="/analysis" data-focus-key="analysis">
+            분석 화면으로
+          </Link>
         ) : (
           personal
         )}
