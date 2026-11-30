@@ -2062,3 +2062,181 @@ test.describe("mapping view", () => {
       failed: "실패한 줄",
     }));
 });
+
+test("공고별 설명은 이름·예시 종류·분야 우선순위와 동점, 다중 축 점수, 중복과 반올림을 실제 레이더와 공유한다", async () => {
+  const { postingEvidenceCategories } =
+    await import("@/lib/server/lv-posting-evidence");
+  const { lineRow, postingAxes } = await import("@/lib/lv-stat/lines");
+  const p = v2Profile();
+  const same = line(1, {
+    categories: ["B", "L", "F"],
+    names: [
+      name("Spring", "backend_framework", "B", "example"),
+      name("Java", "language", "B"),
+      name("Python", "language", "L"),
+    ],
+    branches: [{ category: "B", branch: "batch" }],
+  });
+  const records = [
+    same,
+    same,
+    ...["async", "batch", "external", "realtime"].map((branch, i) =>
+      line(i + 2, {
+        categories: ["B"],
+        branches: [{ category: "B", branch }],
+        kinds: [{ category: "B", kind: "backend_framework" }],
+      }),
+    ),
+  ];
+  p.categories.B.byBranch.external = sub(1.3);
+  p.categories.B.byBranch.realtime = sub(null);
+  // 2.4, 1.2, 0, 1.3 → (48+24+0+26)/4 = 24.5 → 25.
+  const categories = postingEvidenceCategories(records, p, []);
+  const axes = postingAxes(records, p).axes;
+  expect(categories.map((c) => [c.code, c.score, c.lines])).toEqual([
+    ["L", 70, 1],
+    ["B", 25, 4],
+  ]);
+  for (const c of categories) {
+    expect(axes[c.code]).toMatchObject({ score: c.score, lines: c.lines });
+    for (const item of c.items) {
+      const row = lineRow(
+        records.find((r) => r.lineKey === item.id)!,
+        p,
+      )!;
+      expect([item.score, item.lineScore]).toEqual([
+        row.categoryValues![c.code],
+        row.score,
+      ]);
+    }
+  }
+  const [names, branch] = categories[1].items;
+  expect(names).toMatchObject({
+    rule: "name",
+    level: 2.4,
+    score: 48,
+    lineScore: 59,
+  });
+  expect(names.ruleLabel).toContain("예시");
+  expect(names.inputs.map((x) => [x.lv, x.selected]).sort()).toEqual([
+    [2.2, false],
+    [2.4, true],
+    [2.4, true],
+  ]);
+  expect(names.inputs.map((x) => x.label).join(" ")).toMatch(
+    /Spring.*백엔드 프레임워크|백엔드 프레임워크.*Spring/,
+  );
+  expect(branch).toMatchObject({ rule: "branch", level: 1.2 });
+  expect(branch.inputs).toHaveLength(1);
+});
+
+test("설명은 모름·없는 항목·1판·AI 규칙의 0과 하위 최고를 점수 그대로 보존하고 비공개 이름은 가린다", async () => {
+  const { postingEvidenceCategories } =
+    await import("@/lib/server/lv-posting-evidence");
+  const p = v2Profile();
+  const marker = "synthetic-private-path";
+  p.categories.B.byTech[marker] = sub(3.76);
+  p.categories.F.byTech.React = sub(4);
+  const records = [
+    line(1, { categories: ["B", "F"] }), // F.lv=null → 하위 값이 있어도 제외한다.
+    line(2, {
+      categories: ["F"],
+      names: [name("React", "frontend_framework", "F")],
+    }),
+    line(3, {
+      categories: ["B"],
+      names: [
+        name("Redis", "nosql", "B"),
+        name("Express", "backend_framework", "B"),
+      ],
+    }),
+    line(4, {
+      categories: ["B"],
+      names: [name(marker, "backend_framework", "B")],
+    }),
+    line(5, { categories: ["B"], kinds: [{ kind: "missing", category: "B" }] }),
+    line(6, { categories: ["D"], kinds: [{ kind: "nosql", category: "D" }] }),
+    line(7, { categories: ["L"], names: [name("Go", "language", "L")] }),
+    line(8, {
+      categories: ["A"],
+      aiTool: true,
+      names: [name("Cursor", "ai_tool", "A")],
+      branches: [{ branch: "llm", category: "A" }],
+    }),
+    line(9, {
+      categories: ["A"],
+      names: [name("LangChain", "llm_framework", "A", "example")],
+    }),
+    line(10, {
+      categories: ["F"],
+      names: [name("Vue", "frontend_framework", "F")],
+    }),
+    line(11, {
+      categories: ["F"],
+      names: [name("Angular", "frontend_framework", "F")],
+    }),
+  ];
+  const cats = postingEvidenceCategories(records, p, []);
+  const items = cats.flatMap((c) => c.items);
+  const by = (n: number) => items.find((i) => i.id === key(n))!;
+  expect(items.map((i) => i.id)).not.toContain(key(5));
+  expect(items.map((i) => i.id)).not.toContain(key(11));
+  expect(by(1)).toMatchObject({ rule: "highest", level: 3.76, score: 76 });
+  expect(by(1).inputs.filter((i) => i.selected)).toEqual([
+    { label: expect.any(String), lv: 3.76, selected: true },
+  ]);
+  expect(by(3).inputs).toEqual([
+    { label: expect.stringContaining("Express"), lv: 0, selected: true },
+  ]);
+  expect(by(4)).toMatchObject({ rule: "name", level: 3.76 });
+  expect(by(6)).toMatchObject({ rule: "kind", level: 0 });
+  expect(by(7)).toMatchObject({ rule: "name", level: 0 });
+  expect(by(8)).toMatchObject({
+    rule: "ai_tool",
+    level: 0.5,
+    ruleLabel: expect.stringContaining("흔적"),
+  });
+  expect(by(9).inputs).toHaveLength(1); // 예시 종류 칸 없음(W4).
+  expect(by(10)).toMatchObject({ level: 0 });
+  expect(cats.find((c) => c.code === "F")!.items.map((i) => i.id)).toEqual([
+    key(2),
+    key(10),
+  ]);
+  expect(JSON.stringify(cats)).not.toContain(marker);
+  delete p.categories.F.byTech.React;
+  p.categories.D.byKind.nosql = sub(null);
+  p.categories.L.lv = null;
+  expect(
+    postingEvidenceCategories([records[1], records[5], records[6]], p, []),
+  ).toEqual([]);
+  for (const [trace, prStage, expected] of [
+    [true, 3, 3],
+    [null, 2, 2],
+    [false, 0, 0],
+    [null, 0, null],
+  ] as const) {
+    p.aiTool = { trace, prStage };
+    const a = postingEvidenceCategories([records[7]], p, []);
+    if (expected === null) expect(a).toEqual([]);
+    else
+      expect(a[0].items[0]).toMatchObject({
+        rule: "ai_tool",
+        level: expected,
+        inputs: expect.arrayContaining([
+          { lv: expected, selected: true, label: expect.any(String) },
+        ]),
+      });
+  }
+  const old = v1Profile();
+  old.categories.L.lv = 1;
+  expect(
+    postingEvidenceCategories(
+      [...records, line(12, { categories: ["L"] })],
+      old,
+      [],
+    ).map((c) => [c.code, c.items.map((i) => [i.id, i.rule, i.level])]),
+  ).toEqual([
+    ["L", [[key(12), "highest", 3.5]]],
+    ["B", [[key(1), "highest", 2]]],
+  ]);
+});

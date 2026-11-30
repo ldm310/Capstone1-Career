@@ -61,8 +61,15 @@ export function backendUrl() {
   return process.env.BACKEND_URL?.replace(/\/+$/, "") || null;
 }
 
+export class PostingAccessDenied extends Error {}
+
 // 상세 링크는 공고 ID로 직접 조회한다.
 export async function backendJob(postingId: number): Promise<PublicJob | null> {
+  return (await publicPostingDetail(postingId))?.job ?? null;
+}
+
+// 상세와 원문을 함께 쓰는 호출도 같은 공개 범위 확인과 같은 HTTP 응답을 사용한다.
+export async function publicPostingDetail(postingId: number) {
   if (!Number.isSafeInteger(postingId) || postingId < 1)
     throw new Error("잘못된 공고 ID입니다.");
   const base = backendUrl();
@@ -82,15 +89,23 @@ export async function backendJob(postingId: number): Promise<PublicJob | null> {
     cache: "no-store",
   });
   if (response.status === 404) return null;
+  if (response.status === 401 || response.status === 403)
+    throw new PostingAccessDenied(`백엔드 응답 ${response.status}`);
   if (!response.ok) throw new Error(`백엔드 응답 ${response.status}`);
-  const job = toPublicJob((await response.json()) as BackendPostingDetail);
-  return job && metadata
-    ? {
-        ...job,
-        location: metadata.location || unknownLocation,
-        workplace: metadata.workplace,
-      }
-    : job;
+  const detail: BackendPostingDetail = await response.json();
+  if (detail.postingId !== postingId) return null;
+  const job = toPublicJob(detail);
+  if (!job) return null;
+  return {
+    detail,
+    job: metadata
+      ? {
+          ...job,
+          location: metadata.location || unknownLocation,
+          workplace: metadata.workplace,
+        }
+      : job,
+  };
 }
 
 // The legacy job-analysis form resolves a single source URL without loading a list.
@@ -145,6 +160,22 @@ function targetUnit(unit: BackendUnit) {
       unit.job === "백엔드" ||
       unit.job === "데이터 엔지니어")
   );
+}
+
+export type PublicRequirement = { text: string; category: "필수" | "우대" };
+
+// 표시용 모집 단위 접두사를 붙이기 전의 원문이다. 공고 본문과 같은 모집 단위만 허용한다.
+export function publicRequirements(
+  detail: BackendPostingDetail,
+): PublicRequirement[] {
+  const requirements: PublicRequirement[] = [];
+  for (const unit of detail.analysis?.recruitUnits ?? []) {
+    if (!targetUnit(unit)) continue;
+    for (const { text, category } of unit.items)
+      if (category === "필수" || category === "우대")
+        requirements.push({ text, category });
+  }
+  return requirements;
 }
 
 function experience(p: BackendPostingDetail): PublicJob["experience"] {
@@ -216,7 +247,7 @@ export function toPublicJob(p: BackendPostingDetail): PublicJob | null {
       ? "data"
       : jobs.has("백엔드") && !jobs.has("데이터 엔지니어")
         ? "backend"
-        : role(p) ?? (jobs.has("백엔드") ? "backend" : null);
+        : (role(p) ?? (jobs.has("백엔드") ? "backend" : null));
   const sections = postingSections(p)
     .map((section) => ({
       ...section,

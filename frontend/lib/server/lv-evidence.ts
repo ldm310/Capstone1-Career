@@ -35,7 +35,7 @@ const stage = (n: unknown): n is number => count(n) && n <= 5;
 const stageOf = (n: number, thresholds: number[]) =>
   thresholds.filter((x) => n >= x).length;
 
-function timestamp(s: string) {
+export function timestamp(s: string) {
   // Date.parse는 2월 31일을 3월 날짜로 바꾸기도 한다. 생산자의 ISO 날짜만 외부로 보낸다.
   if (
     typeof s !== "string" ||
