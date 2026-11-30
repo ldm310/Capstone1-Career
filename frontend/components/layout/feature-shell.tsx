@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { comparisonHref } from "@/lib/lv-evidence-navigation";
+import { comparisonHref, evidenceJobId } from "@/lib/lv-evidence-navigation";
 import { Header } from "./header";
 import {
   featureSections,
@@ -22,7 +22,7 @@ export function FeatureShell({ children }: { children: React.ReactNode }) {
       ? { href: "/analysis", title: "분석", back: "분석 결과로" }
       : section === "evidence"
         ? {
-            href: comparisonHref(params.getAll("job")),
+            href: comparisonHref(evidenceJobId(params.getAll("job"))),
             title: "역량 비교",
             back: "비교 화면으로",
           }
