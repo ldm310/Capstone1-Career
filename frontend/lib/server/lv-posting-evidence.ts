@@ -194,11 +194,11 @@ export async function readPostingEvidence(
     (detail.deadline !== null && detail.deadline < koreaDay.format(new Date()))
   )
     return null;
-  const profile = await readProfile(namespace, subject);
+  const profile = await readProfile(namespace, subject, "strict");
   if (!profile)
     return { jobId, analyzedAt: null, status: "no_profile", categories: [] };
   const analyzedAt = timestamp(profile.analyzedAt) || null;
-  const mapping = await postingLines(jobId);
+  const mapping = await postingLines(jobId, "strict");
   if (mapping.status === "not_mapped_yet")
     return { jobId, analyzedAt, status: "not_mapped", categories: [] };
   const categories = postingEvidenceCategories(

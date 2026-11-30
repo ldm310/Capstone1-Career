@@ -225,6 +225,48 @@ test.describe("공고별 회원 근거 API", () => {
       else shared.careerLevelPool = saved;
     }
   });
+  for (const target of ["profile", "index", "line"] as const) {
+    for (const [invalid, content] of [
+      ["잘린 JSON", '{"private":"' + marker],
+      ["잘못된 객체", JSON.stringify({ private: marker })],
+      ["JSON null", "null"],
+    ] as const) {
+      test(`저장 파일 손상 · ${target} · ${invalid}에서 부분 점수 없이 502`, async () => {
+        const profile = v2Profile();
+        session.member(profile.subjectId);
+        const profilePath = await writeProfile(dir, profile);
+        const records = [
+          line(1, { categories: ["B"] }),
+          line(2, { categories: ["D"] }),
+        ];
+        await writeLines(dir, { "11": records.map((r) => r.lineKey) }, records);
+        const linesDir = path.join(dir, "lv-stat", "lines");
+        const files = {
+          profile: profilePath,
+          index: path.join(linesDir, "postings.json"),
+          line: path.join(linesDir, records[1].lineKey + ".json"),
+        };
+        await writeFile(files[target], content);
+        const result = await get();
+        expect(result.status).toBe(502);
+        expect(Object.keys(result.body)).toEqual(["error"]);
+        expect(JSON.stringify([result.body, errors.calls])).not.toContain(
+          marker,
+        );
+        expect(JSON.stringify([result.body, errors.calls])).not.toContain(dir);
+      });
+    }
+  }
+  test("저장 파일 손상 · 색인이 참조한 줄 파일 누락도 502", async () => {
+    const profile = v2Profile();
+    session.member(profile.subjectId);
+    await writeProfile(dir, profile);
+    const kept = line(1, { categories: ["B"] });
+    await writeLines(dir, { "11": [kept.lineKey, line(2).lineKey] }, [kept]);
+    const result = await get();
+    expect(result.status).toBe(502);
+    expect(Object.keys(result.body)).toEqual(["error"]);
+  });
   test("날짜로 파싱되더라도 분석 시각에 붙은 임의 글을 전달하지 않는다", async () => {
     const p = v2Profile();
     p.analyzedAt = "2026-11-28 (" + marker + ")";
