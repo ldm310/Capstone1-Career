@@ -12,7 +12,9 @@ import { chromium, expect } from "@playwright/test";
 
 const next = createRequire(import.meta.url).resolve("next/dist/bin/next");
 const origin = "http://127.0.0.1:3000";
-const evidence = "/comparison/evidence?job=be%3A73";
+const personal = "/analysis/evidence";
+const posting = "/comparison/evidence?job=be%3A73";
+const legacy = "/comparison/evidence";
 
 test("기능을 끄고 빌드한 회원 근거 페이지가 요청 시점의 설정을 따른다", async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "lv-evidence-runtime-"));
@@ -61,21 +63,42 @@ test("기능을 끄고 빌드한 회원 근거 페이지가 요청 시점의 설
         }
       }
       assert.ok(ready, "시험용 production 서버 기동 실패");
-      const api = await page.request.get(origin + "/api/lv-stat/evidence");
-      assert.equal(api.status(), flag === "on" ? 401 : 404);
-      page.on("response", (r) => {
-        if (r.url() === origin + evidence)
-          runtime.diagnostic(`page=${r.status()} api=${api.status()}`);
-      });
-      await page.goto(origin + evidence);
-      if (flag === "on") {
-        const search = new URLSearchParams({ next: evidence });
-        await expect(page).toHaveURL(origin + "/sign-in?" + search);
-      } else {
-        await expect(page).toHaveURL(origin + evidence);
-        await expect(
-          page.getByRole("heading", { name: "페이지가 없어요." }),
-        ).toBeVisible();
+      for (const url of [
+        "/api/lv-stat/evidence",
+        "/api/lv-stat/posting-evidence?jobId=be%3A73",
+      ]) {
+        const response = await page.request.get(origin + url);
+        assert.equal(response.status(), flag === "on" ? 401 : 404, url);
+        assert.equal(
+          response.headers()["cache-control"],
+          "private, no-store",
+          url,
+        );
+      }
+      for (const [address, nextPath] of [
+        [personal, personal],
+        [posting, posting],
+        [legacy, personal],
+      ]) {
+        const [response] = await Promise.all([
+          page.waitForResponse(
+            (r) =>
+              r.request().isNavigationRequest() && r.url() === origin + address,
+          ),
+          page.goto(origin + address),
+        ]);
+        runtime.diagnostic(address + " 초기 HTTP " + response.status());
+        if (flag === "on") {
+          const search = new URLSearchParams({ next: nextPath });
+          await expect(page).toHaveURL(origin + "/sign-in?" + search);
+        } else {
+          // Next가 먼저 공통 레이아웃을 스트리밍할 수 있어 실제 not-found 화면도 확인한다.
+          assert.ok([200, 404].includes(response.status()), address);
+          await expect(page).toHaveURL(origin + address);
+          await expect(
+            page.getByRole("heading", { name: "페이지가 없어요." }),
+          ).toBeVisible();
+        }
       }
     });
   }

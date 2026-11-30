@@ -15,6 +15,7 @@ export default defineConfig({
     "lv-evidence-contract.spec.ts",
     "lv-posting-evidence-contract.spec.ts",
     "lv-evidence-integration.spec.ts",
+    "lv-posting-evidence-integration.spec.ts",
     "lv-stat-lines-contract.spec.ts",
     "lv-review-contract.spec.ts",
     "lv-review-integration.spec.ts",
