@@ -250,6 +250,91 @@ const nextMemberEvidence: LvMemberEvidence = {
   categories: [category("O", "운영 배포", 2.5, [])],
 };
 
+test("출처에서 창으로 돌아오면 재확인한 언어·항목과 키보드 위치를 복원한다", async ({
+  page,
+}) => {
+  const first = structuredClone(evidence);
+  const alternate = first.categories[0].languages![0];
+  alternate.items.push({
+    ...lines,
+    sources: [repository("fixture-org/cpp-src", 8)],
+  });
+  await read(page, first);
+  await openEvidenceHarness(page, harness, route);
+  await page.getByRole("combobox", { name: "언어" }).selectOption("C++");
+  await metric(page, "변경 줄 수").press("Enter");
+  const link = page.getByRole("link", { name: "fixture-org/cpp-src" });
+  await link.focus();
+  const popup = page.waitForEvent("popup");
+  await link.press("Enter");
+  const sourcePage = await popup;
+  const gate = Promise.withResolvers<void>();
+  const current = structuredClone(first);
+  current.categories[0].languages![0].items[1].value = 81;
+  await page.route("**/api/lv-stat/evidence", async (request) => {
+    await gate.promise;
+    await request.fulfill({ json: { evidence: current } });
+  });
+  await sourcePage.close();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  try {
+    await expect(page.getByRole("status")).toContainText("로딩 중");
+    await expect(link).toHaveCount(0);
+  } finally {
+    gate.resolve();
+  }
+  await expect(page.getByRole("combobox", { name: "언어" })).toHaveValue("C++");
+  await expect(metric(page, "변경 줄 수")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(metric(page, "변경 줄 수")).toContainText("81줄");
+  await expect(link).toBeFocused();
+});
+
+test("창 복귀 후 새 자료에 선택한 항목이나 출처가 없으면 새 항목으로 이동한다", async ({
+  page,
+}) => {
+  const previous = structuredClone(evidence);
+  previous.categories[2].items.unshift(item("gate", "게이트", 1, null, "개"));
+  await read(page, previous);
+  await openEvidenceHarness(page, harness, route);
+  await page.getByRole("tab", { name: "백엔드 개발" }).click();
+  await metric(page, "로그인·보안").press("Enter");
+  const oldLink = page.getByRole("link", { name: "fixture-org/check" });
+  await oldLink.focus();
+  const current = structuredClone(previous);
+  current.categories[2].items.pop();
+  await read(page, current);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(metric(page, "게이트")).toBeFocused();
+  await expect(
+    page.getByRole("heading", { name: "게이트 근거" }),
+  ).toBeVisible();
+  await expect(oldLink).toHaveCount(0);
+});
+
+test("창 복귀 때 기본 언어나 항목 순서가 바뀌어도 읽던 유효한 항목을 유지한다", async ({
+  page,
+}) => {
+  await read(page);
+  await openEvidenceHarness(page, harness, route);
+  const link = page.getByRole("link", { name: "fixture-org/sample-web" });
+  await link.focus();
+  const current = structuredClone(evidence);
+  current.categories[0].lv = 4;
+  current.categories[0].bestLanguage = "C++";
+  current.categories[0].languages![0].lv = 4;
+  current.categories[0].languages![1].items.reverse();
+  await read(page, current);
+  const refreshed = page.waitForResponse("**/api/lv-stat/evidence");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await refreshed;
+  await expect(link).toBeFocused();
+  await expect(page.getByRole("combobox")).toHaveValue("Python");
+  await expect(metric(page, "커밋 수")).toHaveAttribute("aria-pressed", "true");
+});
+
 for (const event of ["focus", "career:account"] as const) {
   test(`회원 전환 시 ${event}에서 이전 근거를 숨기고 현재 세션을 다시 읽는다`, async ({
     page,
@@ -340,12 +425,22 @@ test("공고 복귀 경로와 로그인 후 이동을 안전하게 보존한다"
   for (const bad of [
     "?job=https://elsewhere.invalid",
     "?job=be%3A0",
+    "?job=be",
+    "?job=dummy",
     "?job=be%3A4&job=be%3A7",
     "?returnUrl=//elsewhere.invalid",
     "",
   ]) {
     await page.goto("/comparison/evidence" + bad);
     await expect(back).toHaveAttribute("href", "/comparison");
+  }
+  for (const valid of ["dummy:sample-role", "board:synthetic-key"]) {
+    const query = new URLSearchParams({ job: valid });
+    await page.goto("/comparison/evidence?" + query);
+    await expect(back).toHaveAttribute(
+      "href",
+      "/jobs?" + query + "&view=stats",
+    );
   }
   await page.route("**/sign-in?*", (route) => route.fulfill({ body: "login" }));
   await openEvidenceHarness(page, harness, route, false);

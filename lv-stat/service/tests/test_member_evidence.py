@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -126,6 +127,38 @@ class SnapshotTest(unittest.TestCase):
                     row = self.snapshot()['variables'][vid]
                     self.assertEqual(row['availability'], availability)
                     self.assertEqual(row['repositories'], sources(1, 1) if availability == 'available' else [])
+
+    def test_shared_web_mobile_api_keeps_global_count_without_claiming_missing_mobile_sources(self):
+        mobile = {'y': ['shared']}
+        for local, stats, availability in [
+            (mobile, {'mobile': {'api_keys': 1}}, 'available'),
+            ({}, {'mobile': {'api_keys': 1}}, 'unavailable'),
+            (mobile, {}, 'available'),  # 구판은 모바일 별도 통계가 없다.
+        ]:
+            with self.subTest(local=local, stats=stats):
+                self.final('fe', {'api_calls': record(1, by_repo={'x': 1}, keys_by_repo={'x': ['shared']},
+                                                      mobile_keys_by_repo=local)}, stats=stats)
+                category = self.profile['categories']['F']
+                category['lv'] = 1.0
+                before = json.dumps(category, sort_keys=True)
+                row = self.snapshot()['variables']['api_calls']
+                self.assertEqual(row['availability'], availability)
+                self.assertEqual(row['repositories'], sources(1, 1) if availability == 'available' else [])
+                self.assertEqual(json.dumps(category, sort_keys=True), before)
+
+    def test_linguist_closes_its_input_and_caches_parsed_languages(self):
+        with patch.dict(os.environ, LV_S2_HOME=str(self.home)):
+            import s2lib
+        data = StringIO('Python:\n  type: programming\n  extensions:\n  - ".py"\n')
+        self.addCleanup(data.close)
+        self.addCleanup(s2lib.linguist.cache_clear)
+        s2lib.linguist.cache_clear()
+        with patch('builtins.open', return_value=data) as opened:
+            first = s2lib.linguist()
+            self.assertEqual(first[0]['.py'], ('Python', 'programming'))
+            self.assertTrue(data.closed)
+            self.assertIs(s2lib.linguist(), first)
+            opened.assert_called_once()
 
     def test_repeated_max_depth_and_mean_days_preserve_both_projects(self):
         for local, expected in [({'x': 4, 'y': 4}, 'available'), ({'x': 4}, 'unavailable')]:

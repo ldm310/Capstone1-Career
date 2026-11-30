@@ -58,24 +58,25 @@ def linguist():
     """-> (ext → (언어, 종류), 파일 이름 → (언어, 종류)). 그룹이 있으면 그룹 이름(TSX → TypeScript)."""
     langs, cur = {}, None
     key = None
-    for line in open(LINGUIST, encoding='utf-8'):
-        if not line.strip() or line.lstrip().startswith('#') or line.startswith('---'):
-            continue
-        if not line.startswith(' '):
-            cur = line.rstrip().rstrip(':').strip('"')
-            langs[cur] = dict(type=None, group=None, extensions=[], filenames=[])
-            key = None
-            continue
-        s = line.strip()
-        m = re.match(r'^(\w+):\s*(.*)$', s)
-        if m and line.startswith('  ') and not line.startswith('   '):
-            key = m.group(1)
-            if key in ('type', 'group'):
-                langs[cur][key] = m.group(2).strip().strip('"')
-            continue
-        m = re.match(r'^-\s+"?(.*?)"?$', s)
-        if m and key in ('extensions', 'filenames'):
-            langs[cur][key].append(m.group(1))
+    with open(LINGUIST, encoding='utf-8') as source:
+        for line in source:
+            if not line.strip() or line.lstrip().startswith('#') or line.startswith('---'):
+                continue
+            if not line.startswith(' '):
+                cur = line.rstrip().rstrip(':').strip('"')
+                langs[cur] = dict(type=None, group=None, extensions=[], filenames=[])
+                key = None
+                continue
+            s = line.strip()
+            m = re.match(r'^(\w+):\s*(.*)$', s)
+            if m and line.startswith('  ') and not line.startswith('   '):
+                key = m.group(1)
+                if key in ('type', 'group'):
+                    langs[cur][key] = m.group(2).strip().strip('"')
+                continue
+            m = re.match(r'^-\s+"?(.*?)"?$', s)
+            if m and key in ('extensions', 'filenames'):
+                langs[cur][key].append(m.group(1))
     by_ext, by_name = {}, {}
     for name, v in langs.items():
         tag = (v['group'] or name, v['type'])

@@ -149,6 +149,12 @@ def _measure(vid, agg, fin, row):
             mobile = _sets(rec, 'mobile_keys_by_repo')
             if mobile is None:
                 return None
+            stats = fin.get('stats')
+            mobile_stats = stats.get('mobile') if isinstance(stats, dict) else None
+            if isinstance(mobile_stats, dict) and 'api_keys' in mobile_stats:
+                recorded = mobile_stats['api_keys']
+                if not _count(recorded) or recorded != len(set().union(*mobile.values())):
+                    return None
             for key, units in mobile.items():
                 local.setdefault(key, set()).update(units)
                 values[key] = len(local[key])

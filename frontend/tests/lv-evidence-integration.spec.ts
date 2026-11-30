@@ -103,7 +103,8 @@ test("Python final에서 저장한 일곱 LV·단계·저장소를 본인 API가
     ["F", 1.3],
     ["A", 2.7],
   ]);
-  const [language, , backend, , , , ai] = data.categories;
+  const [language, deploy, backend, dataEng, database, frontend, ai] =
+    data.categories;
   expect(language.bestLanguage).toBe("Python");
   expect(language.languages?.map((lang) => [lang.name, lang.lv])).toEqual([
     ["C++", 1],
@@ -117,32 +118,30 @@ test("Python final에서 저장한 일곱 LV·단계·저장소를 본인 API가
   expect(language.summary).toMatch(/3 · 4 · 3.*평균.*3\.3/);
 
   // 저장소별 수와 전체 값은 합집합·겹친 기간·최댓값·평균 때문에 서로 다를 수 있다.
-  const items = new Map(
-    data.categories.flatMap((c) => c.items).map((i) => [i.id, i]),
-  );
-  for (const [id, total, left, right] of [
-    ["prog.commits:Python", 120, 85, 35],
-    ["prog.lines:Python", 8000, 6000, 2000],
-    ["prog.period:Python", 90, 59, 32],
-    ["deploy.repos", 2, 1, 1],
-    ["deploy.period", 7.5, 15, 0],
-    ["dataeng.dags", 5, 2, 3],
-    ["dataeng.period", 1, 1, 1],
-    ["database.depth", 4, 3, 4],
-    ["database.tables", 7, 5, 2],
-    ["database.period", 1, 1, 1],
-    ["api_calls", 3, 2, 2],
-    ["data_io", 3, 1, 2],
-    ["ai.integrations", 2, 1, 2],
-    ["ai.techniques", 6, 2, 4],
-    ["ai.features", 2, 1, 2],
-    ["backend.gate", 2, 1, 1],
+  for (const [category, id, total, left, right] of [
+    [language, "prog.commits:Python", 120, 85, 35],
+    [language, "prog.lines:Python", 8000, 6000, 2000],
+    [language, "prog.period:Python", 90, 59, 32],
+    [deploy, "deploy.repos", 2, 1, 1],
+    [deploy, "deploy.period", 7.5, 15, 0],
+    [dataEng, "dataeng.dags", 5, 2, 3],
+    [dataEng, "dataeng.period", 1, 1, 1],
+    [database, "database.depth", 4, 3, 4],
+    [database, "database.tables", 7, 5, 2],
+    [database, "database.period", 1, 1, 1],
+    [frontend, "api_calls", 3, 2, 2],
+    [frontend, "data_io", 3, 1, 2],
+    [ai, "ai.integrations", 2, 1, 2],
+    [ai, "ai.techniques", 6, 2, 4],
+    [ai, "ai.features", 2, 1, 2],
+    [backend, "backend.gate", 2, 1, 1],
+    [backend, "database.depth", 4, 3, 4],
   ] as const) {
-    const item = items.get(id)!;
+    const item = category.items.find((i) => i.id === id)!;
     expect(item.value, id).toBe(total);
     expect(
       item.sources.map((s) => [s.name, s.value, s.href]),
-      id,
+      category.code + "." + id,
     ).toEqual([
       [alpha, left, "https://github.com/" + alpha],
       [beta, right, "https://github.com/" + beta],
@@ -172,13 +171,14 @@ test("Python final에서 저장한 일곱 LV·단계·저장소를 본인 API가
     ["backend.api", "API 테스트", 2, alpha],
     ["backend.log", "로깅 라이브러리 사용", 1, beta],
   ] as const) {
-    expect(items.get(id)).toMatchObject({
+    const score = backend.items.find((i) => i.id === id)!;
+    expect(score).toMatchObject({
       sources: [],
       details: expect.arrayContaining([
         { label: "득점 / 만점", value: points + "점 / 3점" },
       ]),
     });
-    expect(items.get(id)?.checks).toEqual([
+    expect(score.checks).toEqual([
       {
         label,
         points,
@@ -186,13 +186,15 @@ test("Python final에서 저장한 일곱 LV·단계·저장소를 본인 API가
       },
     ]);
   }
-  expect(items.get("backend.was")?.details).toContainEqual({
+  expect(
+    backend.items.find((i) => i.id === "backend.was")?.details,
+  ).toContainEqual({
     label: "적용 상한",
     value: "2점",
   });
-  expect(items.get("backend.login")?.details).toContainEqual(
-    expect.objectContaining({ label: "본인 득점" }),
-  );
+  expect(
+    backend.items.find((i) => i.id === "backend.login")?.details,
+  ).toContainEqual(expect.objectContaining({ label: "본인 득점" }));
   session.member("synthetic-other");
   expect(await get()).toEqual({ evidence: null });
 });

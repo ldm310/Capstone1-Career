@@ -1,7 +1,10 @@
 import { expect, test } from "@playwright/test";
+import fs from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { mock } from "node:test";
 import type { LvAnyProfile, LvCategoryCode } from "@/types/lv-stat";
 import {
   answer,
@@ -476,6 +479,32 @@ test.describe("본인 전용 route", () => {
       }),
     );
     expect((await get()).status).toBe(500);
+    // 첫 조회에는 없던 프로필이 작업 장부를 읽는 동안 게시될 수 있다.
+    const list = fs.readdir;
+    const publish = mock.method(fs, "readdir", async (...args: unknown[]) => {
+      if (args[0] === jobDir) await writeProfile(dir, p);
+      return Reflect.apply(list, fs, args);
+    });
+    syncBuiltinESMExports();
+    try {
+      expect(await get()).toMatchObject({
+        status: 200,
+        body: { evidence: { analyzedAt: p.analyzedAt } },
+      });
+    } finally {
+      publish.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+  test("정상 프로필이 있으면 작업 장부를 열지 않는다", async () => {
+    const p = profile();
+    session.member(p.subjectId);
+    await writeProfile(dir, p);
+    await writeFile(path.join(dir, "lv-stat/jobs"), ""); // 목록을 열면 ENOTDIR
+    expect(await get()).toMatchObject({
+      status: 200,
+      body: { evidence: { analyzedAt: p.analyzedAt } },
+    });
   });
 });
 test("AI 총개수로 불가능한 단계와 백엔드 항목별 만점을 넘는 득점을 받아들이지 않는다", async () => {
@@ -597,6 +626,48 @@ test("저장소별 값이 측정 전체나 개별 단위를 넘으면 해당 출
 
 const repoValues = (...values: number[]) =>
   values.map((value, i) => ({ name: "synthetic-owner/dataset-" + i, value }));
+
+test("활동 기간은 완전한 목록에서 실제 활동 저장소가 한 곳 이하면 그 일수와 같다", async () => {
+  for (const [days, total, availability, note] of [
+    [[], 90, "available", "보관되지"],
+    [[1], 90, "available", "보관되지"],
+    [[0, 1], 90, "available", "보관되지"],
+    [[0, 1], 1, "available", "저장소별 활동 기간"],
+    [[1, 1], 31, "available", "저장소별 활동 기간"],
+    [[1], 90, "partial", "일부"],
+    [[], 0, "available", "저장소별 활동 기간"],
+  ] as const) {
+    const p = profile();
+    const id = "prog.period:Python";
+    Object.assign(p.categories.L.variables!, {
+      [id]: cell(total, total >= 30 ? 3 : total),
+    });
+    p.memberEvidence = snapshot(p, {
+      [id]: { ...source("period", repoValues(...days)), availability },
+    });
+    const language = await category(p, "L");
+    const row = language.items.find((i) => i.id === id)!;
+    expect(language.lv).toBe(3.3);
+    expect(row.value).toBe(total);
+    expect(row.sourceNote, JSON.stringify(days)).toContain(note);
+    expect(row.sources.map((s) => s.value)).toEqual(
+      note === "보관되지" ? [] : days,
+    );
+  }
+});
+
+test("활동 기간 안내는 30일 초과 간격에서 구간을 나누고 양 끝을 센다고 설명한다", async () => {
+  const p = profile();
+  for (const [code, id] of [
+    ["L", "prog.period:Python"],
+    ["D", "database.period"],
+    ["E", "dataeng.period"],
+  ] as const) {
+    const row = (await category(p, code)).items.find((i) => i.id === id)!;
+    expect(row.explanation).toMatch(/30일.*넘/);
+    expect(row.explanation).toMatch(/첫날.*마지막 날/);
+  }
+});
 
 test("완전한 저장소 평균·최댓값·합집합 범위가 모순이면 측정값만 보관한다", async () => {
   const p = profile();

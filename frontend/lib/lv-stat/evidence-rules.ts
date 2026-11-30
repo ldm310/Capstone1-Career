@@ -39,6 +39,9 @@ export const names: Record<LvCategoryCode, string> = {
   A: "AI 기술",
 };
 
+const activityPeriod =
+  "활동일을 날짜순으로 모아 연속한 두 활동일 사이가 30일을 넘으면 구간을 나눕니다. 각 구간의 첫날과 마지막 날을 포함한 일수를 더합니다.";
+
 export const rules: Record<Metric, EvidenceRule> = {
   "prog.commits": {
     label: "커밋 수",
@@ -59,7 +62,7 @@ export const rules: Record<Metric, EvidenceRule> = {
     unit: "일",
     aggregation: "period",
     thresholds: [1, 7, 30, 150, 300],
-    explanation: "이 언어의 활동일을 모아 겹치는 기간을 한 번만 계산합니다.",
+    explanation: "이 언어의 " + activityPeriod,
   },
   "deploy.repos": {
     label: "배포 저장소 수",
@@ -87,8 +90,7 @@ export const rules: Record<Metric, EvidenceRule> = {
     unit: "일",
     aggregation: "period",
     thresholds: [1, 7, 30, 100, 250],
-    explanation:
-      "데이터 엔지니어링 활동일을 모아 겹치는 기간을 한 번만 계산합니다.",
+    explanation: "데이터 엔지니어링 " + activityPeriod,
   },
   "database.depth": {
     label: "데이터베이스 깊이",
@@ -109,7 +111,7 @@ export const rules: Record<Metric, EvidenceRule> = {
     unit: "일",
     aggregation: "period",
     thresholds: [1, 7, 30, 120, 250],
-    explanation: "데이터베이스 활동일을 모아 겹치는 기간을 한 번만 계산합니다.",
+    explanation: "데이터베이스 " + activityPeriod,
   },
   api_calls: {
     label: "API 연동 수",
@@ -198,7 +200,7 @@ export const sourceDescriptions: Record<Aggregation, string> = {
   union:
     "저장소별 항목 수입니다. 여러 저장소에 겹치는 항목은 전체 값에서 한 번만 셉니다.",
   period:
-    "저장소별 활동 기간입니다. 전체 기간에서는 겹치는 날을 한 번만 셉니다.",
+    "저장소별 활동 기간입니다. 전체 기간은 모든 저장소의 날짜를 함께 계산하므로 여러 저장소의 활동일이 한 구간으로 이어질 수 있습니다.",
   average: "저장소별 운영 기간입니다. 전체 값은 이 기간들의 평균입니다.",
   maximum:
     "저장소에서 확인한 깊이입니다. 전체 값에는 가장 높은 단계를 사용합니다.",

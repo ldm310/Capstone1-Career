@@ -105,6 +105,8 @@ function matchesSourceAggregate(
     case "union":
       return highest <= total && (!complete || total <= sum);
     case "period":
+      // 양의 기간이 한 곳 이하라면 전체 기간은 그 최댓값(없으면 0일)이다.
+      if (complete && sum === highest) return highest === total;
       // 저장소 사이 활동일이 이어지면 전체 기간이 개별 기간 합보다도 길 수 있다.
       return highest <= total;
     case "sum":

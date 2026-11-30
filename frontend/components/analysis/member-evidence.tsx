@@ -5,6 +5,8 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
   type KeyboardEvent,
 } from "react";
@@ -24,13 +26,54 @@ const dates = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul",
 });
 
-function RepositoryLink({ name, href }: { name: string; href: string }) {
+type Selection = {
+  code?: LvEvidenceCategory["code"];
+  language?: string;
+  item?: string;
+};
+
+function resolveSelection(
+  evidence: LvMemberEvidence | null,
+  requested: Selection,
+): Selection {
+  const categories = evidence?.categories ?? [];
+  const category =
+    categories.find((entry) => entry.code === requested.code) ?? categories[0];
+  if (!category) return {};
+  const saved = category.code === requested.code ? requested : {};
+  const languages = category.languages ?? [];
+  const language =
+    languages.find((entry) => entry.name === saved.language) ??
+    languages.find((entry) => entry.name === category.bestLanguage) ??
+    languages[0];
+  const items = language?.items ?? category.items;
+  const item =
+    (language?.name === saved.language
+      ? items.find((entry) => entry.id === saved.item)
+      : undefined) ?? items[0];
+  return { code: category.code, language: language?.name, item: item?.id };
+}
+
+function RepositoryLink({
+  name,
+  href,
+  check = "",
+}: {
+  name: string;
+  href: string;
+  check?: string;
+}) {
   const valid =
     /^[a-z0-9-]+\/[a-z0-9._-]+$/i.test(name) &&
     !/\/\.{1,2}$/.test(name) &&
     href === "https://github.com/" + name;
   return valid ? (
-    <a href={href} target="_blank" rel="noopener noreferrer">
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-focus-key={`repo:${check}:${name}`}
+    >
       {name}
     </a>
   ) : (
@@ -87,7 +130,7 @@ function ItemDetail({ item, id }: { item: LvEvidenceItem; id: string }) {
                   <ul>
                     {check.repositories.map((repo) => (
                       <li key={repo.name}>
-                        <RepositoryLink {...repo} />
+                        <RepositoryLink {...repo} check={check.label} />
                       </li>
                     ))}
                   </ul>
@@ -123,9 +166,16 @@ function ItemDetail({ item, id }: { item: LvEvidenceItem; id: string }) {
   );
 }
 
-function MetricSelection({ items }: { items: LvEvidenceItem[] }) {
-  const [id, setId] = useState(items[0]?.id);
-  const active = items.find((item) => item.id === id) ?? items[0];
+function MetricSelection({
+  items,
+  id,
+  onSelect,
+}: {
+  items: LvEvidenceItem[];
+  id?: string;
+  onSelect: (id: string) => void;
+}) {
+  const active = items.find((item) => item.id === id);
   const detailId = useId();
   if (!active)
     return (
@@ -140,7 +190,8 @@ function MetricSelection({ items }: { items: LvEvidenceItem[] }) {
           <button
             type="button"
             key={item.id}
-            onClick={() => setId(item.id)}
+            onClick={() => onSelect(item.id)}
+            data-focus-key={"item:" + item.id}
             aria-pressed={item.id === active.id}
             aria-controls={detailId}
           >
@@ -166,11 +217,17 @@ function MetricSelection({ items }: { items: LvEvidenceItem[] }) {
   );
 }
 
-function CategoryPanel({ category }: { category: LvEvidenceCategory }) {
+function CategoryPanel({
+  category,
+  selection,
+  onSelect,
+}: {
+  category: LvEvidenceCategory;
+  selection: Selection;
+  onSelect: (selection: Selection) => void;
+}) {
   const languages = category.languages ?? [];
-  const [languageName, setLanguageName] = useState(category.bestLanguage);
-  const language =
-    languages.find((entry) => entry.name === languageName) ?? languages[0];
+  const language = languages.find((entry) => entry.name === selection.language);
   const lv = language?.lv ?? category.lv;
   return (
     <>
@@ -187,7 +244,10 @@ function CategoryPanel({ category }: { category: LvEvidenceCategory }) {
             언어
             <select
               value={language?.name}
-              onChange={(event) => setLanguageName(event.target.value)}
+              data-focus-key="language"
+              onChange={(event) =>
+                onSelect({ code: category.code, language: event.target.value })
+              }
             >
               {languages.map((entry) => (
                 <option key={entry.name}>{entry.name}</option>
@@ -205,16 +265,30 @@ function CategoryPanel({ category }: { category: LvEvidenceCategory }) {
         {language?.summary ?? category.summary}
       </p>
       <MetricSelection
-        key={language?.name ?? category.code}
         items={language?.items ?? category.items}
+        id={selection.item}
+        onSelect={(item) =>
+          onSelect({ code: category.code, language: language?.name, item })
+        }
       />
     </>
   );
 }
 
-function EvidenceResult({ evidence }: { evidence: LvMemberEvidence }) {
+function EvidenceResult({
+  evidence,
+  selection,
+  onSelect,
+}: {
+  evidence: LvMemberEvidence;
+  selection: Selection;
+  onSelect: (selection: Selection) => void;
+}) {
   const { categories } = evidence;
-  const [code, setCode] = useState(categories[0]?.code);
+  const code = selection.code;
+  function selectCategory(next: LvEvidenceCategory["code"]) {
+    if (code !== next) onSelect({ code: next });
+  }
   const date = new Date(evidence.analyzedAt);
   function moveTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let next: number;
@@ -235,11 +309,11 @@ function EvidenceResult({ evidence }: { evidence: LvMemberEvidence }) {
         return;
     }
     event.preventDefault();
-    setCode(categories[next].code);
+    selectCategory(categories[next].code);
     document.getElementById("evidence-tab-" + categories[next].code)?.focus();
   }
   return (
-    <div className="member-evidence">
+    <>
       <div role="tablist" aria-label="역량 카테고리" className="evidence-tabs">
         {categories.map((category, index) => (
           <button
@@ -247,11 +321,12 @@ function EvidenceResult({ evidence }: { evidence: LvMemberEvidence }) {
             role="tab"
             key={category.code}
             id={"evidence-tab-" + category.code}
+            data-focus-key={"tab:" + category.code}
             aria-controls={"evidence-panel-" + category.code}
             aria-selected={category.code === code}
             tabIndex={category.code === code ? 0 : -1}
             onKeyDown={(event) => moveTab(event, index)}
-            onClick={() => setCode(category.code)}
+            onClick={() => selectCategory(category.code)}
           >
             {category.name}
           </button>
@@ -265,7 +340,13 @@ function EvidenceResult({ evidence }: { evidence: LvMemberEvidence }) {
           id={"evidence-panel-" + category.code}
           aria-labelledby={"evidence-tab-" + category.code}
         >
-          {category.code === code && <CategoryPanel category={category} />}
+          {category.code === code && (
+            <CategoryPanel
+              category={category}
+              selection={selection}
+              onSelect={onSelect}
+            />
+          )}
         </section>
       ))}
       <footer className="evidence-meta">
@@ -283,7 +364,7 @@ function EvidenceResult({ evidence }: { evidence: LvMemberEvidence }) {
           분석한 저장소 {numbers.format(evidence.repositoriesAnalyzed)}개
         </span>
       </footer>
-    </div>
+    </>
   );
 }
 
@@ -293,6 +374,9 @@ type EvidenceState =
 
 export function MemberEvidence() {
   const [state, setState] = useState<EvidenceState>({ status: "loading" });
+  const [selection, setSelection] = useState<Selection>({});
+  const container = useRef<HTMLDivElement>(null);
+  const focusKey = useRef<string | undefined>(undefined);
   const [attempt, setAttempt] = useState(0);
   const reload = useCallback(() => {
     setState({ status: "loading" });
@@ -310,13 +394,25 @@ export function MemberEvidence() {
         const data: LvEvidenceResponse = await response.json();
         if (data.evidence !== null && !Array.isArray(data.evidence?.categories))
           throw new Error();
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
+          setSelection((previous) => resolveSelection(data.evidence, previous));
           setState({ status: "ready", evidence: data.evidence });
+        }
       } catch {
         if (!controller.signal.aborted) setState({ status: "error" });
       }
     }
-    function refreshSession() {
+    function refreshSession(event: Event) {
+      const focused = document.activeElement;
+      if (event.type === "career:account") {
+        setSelection({});
+        focusKey.current = undefined;
+      } else if (
+        focused instanceof HTMLElement &&
+        container.current?.contains(focused)
+      ) {
+        focusKey.current = focused.dataset.focusKey;
+      }
       controller.abort();
       reload();
     }
@@ -329,6 +425,21 @@ export function MemberEvidence() {
       window.removeEventListener("career:account", refreshSession);
     };
   }, [attempt, reload]);
+  useLayoutEffect(() => {
+    if (state.status === "loading") return;
+    const key = focusKey.current;
+    focusKey.current = undefined;
+    const root = container.current;
+    if (!key || !root || document.activeElement !== document.body) return;
+    // 새 응답에 실제로 나타난 위치만 복원한다. 링크가 사라졌으면 현재 선택 항목으로 돌아간다.
+    const target =
+      Array.from(root.querySelectorAll<HTMLElement>("[data-focus-key]")).find(
+        (node) => node.dataset.focusKey === key,
+      ) ??
+      root.querySelector<HTMLElement>('[aria-pressed="true"]') ??
+      root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    target?.focus();
+  }, [state]);
   if (state.status === "loading")
     return (
       <div className="member-evidence">
@@ -336,7 +447,17 @@ export function MemberEvidence() {
       </div>
     );
   if (state.status === "ready" && state.evidence)
-    return <EvidenceResult evidence={state.evidence} />;
+    return (
+      <div ref={container} className="member-evidence">
+        <EvidenceResult
+          evidence={state.evidence}
+          selection={selection}
+          onSelect={(next) =>
+            setSelection(resolveSelection(state.evidence, next))
+          }
+        />
+      </div>
+    );
   return (
     <div className="member-evidence evidence-message">
       {state.status === "error" ? (

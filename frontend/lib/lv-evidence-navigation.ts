@@ -8,7 +8,7 @@ function postingId(param: JobParam) {
       ? param[0]
       : null
     : param;
-  if (!id || id.length > 200 || !/^[a-z0-9_-]+(?::[a-z0-9_-]+)?$/i.test(id))
+  if (!id || id.length > 200 || !/^[a-z0-9_-]+:[a-z0-9_-]+$/i.test(id))
     return null;
   if (
     id.startsWith("be:") &&
