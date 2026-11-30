@@ -34,6 +34,22 @@ test("catalog state round trips and login destinations reject external or execut
   );
 });
 
+test("로그인 뒤 공고 근거는 공고 미지정과 잘못된 번호를 구분한다", () => {
+  const route = "/comparison/evidence";
+  expect(loginDestination(route)).toBe(route);
+  expect(loginDestination(route + "?job=be%3A73&member=other")).toBe(
+    route + "?job=be%3A73",
+  );
+  for (const query of [
+    "?job=",
+    "?job=be%3A0",
+    "?job=be%3A1&job=be%3A2",
+    "?job=board%3Asynthetic-key",
+  ]) {
+    expect.soft(loginDestination(route + query), query).toBe("/comparison");
+  }
+});
+
 test("공고 근거 조회는 백엔드 공고 번호 하나만 받는다", () => {
   expect(evidenceJobId("be:73")).toBe("be:73");
   expect(evidenceHref("board:synthetic-key")).toBe(
