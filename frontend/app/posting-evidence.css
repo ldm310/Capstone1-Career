@@ -1,0 +1,32 @@
+.posting-tab-score {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.posting-requirements button {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.posting-original {
+  white-space: pre-wrap;
+}
+.posting-evidence .evidence-facts dt {
+  flex-shrink: 0;
+}
+.posting-evidence .evidence-block p {
+  color: #4f677a;
+  font-size: 15px;
+  line-height: 1.65;
+}
+.posting-evidence .evidence-meta a {
+  color: #285570;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 760px) {
+  .posting-evidence .evidence-tabs {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 90px), 1fr));
+  }
+}
