@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { comparisonHref } from "@/lib/lv-evidence-navigation";
 import { Header } from "./header";
 import {
   featureSections,
@@ -31,16 +32,36 @@ export function FeatureShell({ children }: { children: React.ReactNode }) {
           <div className="feature-breadcrumb">
             <Link href="/">홈</Link>
             <span aria-hidden="true">/</span>
+            {section === "evidence" && (
+              <>
+                <Link href="/comparison">역량 비교</Link>
+                <span aria-hidden="true">/</span>
+              </>
+            )}
             <span>{info.title}</span>
           </div>
         )}
         {isJobDetail ? (
           <h1 className="sr-only">채용 공고 상세</h1>
         ) : (
-          <header className="feature-page-heading">
+          <header
+            className={
+              section === "evidence"
+                ? "feature-page-heading evidence-page-heading"
+                : "feature-page-heading"
+            }
+          >
             <span>CAREER</span>
             <h1>{info.title}</h1>
             <p>{info.description}</p>
+            {section === "evidence" && (
+              <Link
+                className="evidence-back"
+                href={comparisonHref(params.getAll("job"))}
+              >
+                <span aria-hidden="true">←</span> 비교 화면으로
+              </Link>
+            )}
           </header>
         )}
         {info.tabs.length > 1 && (
