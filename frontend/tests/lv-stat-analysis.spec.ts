@@ -167,8 +167,8 @@ test.describe("analysis API", () => {
   }
 
   // 작업자가 쓴 분석 결과(CONTRACT.md 모양, 합성 값).
-  async function analyzed(subjectId: string) {
-    const profile = syntheticProfile(subjectId);
+  async function analyzed(subjectId: string, jobId?: string) {
+    const profile = syntheticProfile(subjectId, jobId);
     await plant(
       path.join(dataDir, "profiles"),
       `${profileKey(subjectId)}.json`,
@@ -309,6 +309,45 @@ test.describe("analysis API", () => {
     expect(await answer(await api.get(route))).toEqual(
       found({ job, profile: expectedMemberProfile(profile) }),
     );
+  });
+
+  test("완료 카드 오른쪽 아래에서 개인 근거 일곱 탭을 열고 분석 결과로 돌아온다", async ({
+    baseURL,
+    page,
+  }, info) => {
+    const { api, id } = await signUp(baseURL!);
+    const job = await finishedJob(id);
+    await analyzed(id, job.id);
+    await page.context().addCookies((await api.storageState()).cookies);
+    await page.goto("/analysis");
+    const card = page.locator(".github-lv-summary");
+    const link = card.getByRole("link", { name: "역량 근거", exact: true });
+    await expect(card.getByRole("listitem")).toHaveCount(7);
+    await expect(link).toHaveAttribute("href", "/analysis/evidence");
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const grid = (await card.getByRole("list").boundingBox())!;
+      const button = (await link.boundingBox())!;
+      expect(button.y).toBeGreaterThanOrEqual(grid.y + grid.height);
+      expect(
+        Math.abs(button.x + button.width - (grid.x + grid.width)),
+      ).toBeLessThan(2);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+      await card.screenshot({
+        path: info.outputPath(`analysis-${width}.png`),
+        style: "nextjs-portal { display: none; }",
+      });
+    }
+    await link.click();
+    await expect(page).toHaveURL(baseURL + "/analysis/evidence");
+    await expect(page.getByRole("tab")).toHaveCount(7);
+    const back = page.getByRole("link", { name: "분석 결과로" });
+    await expect(back).toHaveAttribute("href", "/analysis");
+    await back.click();
+    await expect(page).toHaveURL(baseURL + "/analysis");
+    await expect(link).toBeVisible();
   });
 
   test("the shared demo account can neither request nor read an analysis", async ({
@@ -470,6 +509,7 @@ test.describe("analysis screen", () => {
     await expect(block.getByRole("heading", { level: 2 })).toHaveText(title);
     await expect(block).toContainText(guide);
     await expect(block.getByText("로그인이 필요합니다.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "역량 근거" })).toHaveCount(0);
     await expect(
       block.getByRole("link", { name: "로그인, 회원가입" }),
     ).toHaveAttribute("href", "/sign-in?next=%2Fanalysis");
@@ -513,6 +553,7 @@ test.describe("analysis screen", () => {
     await settle(page);
     await expect(page.locator(".github-lv-analysis")).toHaveCount(0);
     await expect(page.getByText("GitHub 분석을 쓸 수 없어요.")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "역량 근거" })).toHaveCount(0);
     await page.clock.pauseAt(paused);
     const first = gets;
     await page.clock.runFor(30000);
@@ -532,6 +573,7 @@ test.describe("analysis screen", () => {
     const start = block.getByRole("button", { name: "분석 시작", exact: true });
     const status = block.getByRole("status");
     await expect(block).toContainText(guide);
+    await expect(page.getByRole("link", { name: "역량 근거" })).toHaveCount(0);
     await block.getByPlaceholder("https://github.com/아이디").fill(address);
     await expect(start).toBeEnabled();
     await page.clock.pauseAt(paused);
@@ -556,6 +598,7 @@ test.describe("analysis screen", () => {
     expect(api.calls.get).toBe(first);
     await page.clock.runFor(100);
     await expect(status).toHaveText("레포 받기 (2/5)");
+    await expect(page.getByRole("link", { name: "역량 근거" })).toHaveCount(0);
     expect(api.calls.get).toBe(first + 1);
 
     api.answerGet(
@@ -1130,6 +1173,9 @@ test.describe("analysis screen", () => {
     await readAgain(1);
     await expect(block.getByRole("status")).toHaveText("레포 받기");
     await expect(block.getByRole("listitem")).toHaveCount(7);
+    await expect(
+      block.getByRole("link", { name: "역량 근거" }),
+    ).toHaveAttribute("href", "/analysis/evidence");
     await readAgain(2); // 5초마다 다시 읽는 중이다
     await expect(block).not.toContainText(internalDetails);
   });

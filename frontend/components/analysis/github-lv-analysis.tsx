@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
+import { analysisEvidenceHref } from "@/lib/lv-evidence-navigation";
 import { signInUrl } from "@/lib/login-destination";
 import type { PublicProfile } from "@/types/lv-public";
 import type { LvCategoryCode, LvJob, LvJobStatus } from "@/types/lv-stat";
@@ -367,6 +368,9 @@ export function GithubLvAnalysis() {
               );
             })}
           </ul>
+          <Link className="github-lv-evidence" href={analysisEvidenceHref}>
+            역량 근거
+          </Link>
         </div>
       )}
     </section>

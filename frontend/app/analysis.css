@@ -576,6 +576,23 @@
   color: #536c80;
   font-size: 13px;
 }
+.github-lv-evidence {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 36px;
+  margin: 14px 0 0 auto;
+  padding: 7px 14px;
+  border: 1px solid #bdcdd9;
+  border-radius: 6px;
+  background: #fff;
+  color: #234d69;
+  font-size: 14px;
+  font-weight: 650;
+}
+.github-lv-evidence:hover {
+  background: #f1f5f8;
+}
 .github-lv-labels {
   margin: 12px 0 0;
   color: #536c80;

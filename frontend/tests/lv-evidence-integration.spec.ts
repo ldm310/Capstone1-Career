@@ -255,7 +255,7 @@ test.describe("본인 근거 화면 통합", () => {
         body: await response.text(),
       });
     });
-    await openEvidenceHarness(page, harness, "/comparison/evidence");
+    await openEvidenceHarness(page, harness, "/analysis/evidence");
     await expect(
       page.getByRole("heading", { name: "Python LV 3.3" }),
     ).toBeVisible();
