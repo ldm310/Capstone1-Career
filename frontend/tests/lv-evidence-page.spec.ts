@@ -245,6 +245,91 @@ test("로딩과 오류 재시도, 분석 없음과 이전 분석의 미보관 �
   await expect(page.getByText("분석일 정보 없음")).toBeVisible();
 });
 
+const nextMemberEvidence: LvMemberEvidence = {
+  ...evidence,
+  categories: [category("O", "운영 배포", 2.5, [])],
+};
+
+for (const event of ["focus", "career:account"] as const) {
+  test(`회원 전환 시 ${event}에서 이전 근거를 숨기고 현재 세션을 다시 읽는다`, async ({
+    page,
+  }) => {
+    await read(page);
+    await openEvidenceHarness(page, harness, route);
+    const oldRepo = page.getByRole("link", { name: "fixture-org/sample-api" });
+    await expect(oldRepo).toBeVisible();
+
+    const gate = Promise.withResolvers<void>();
+    await page.route("**/api/lv-stat/evidence", async (request) => {
+      await gate.promise;
+      await request.fulfill(
+        event === "focus"
+          ? { json: { evidence: nextMemberEvidence } }
+          : { status: 401, json: { error: "로그인이 필요합니다." } },
+      );
+    });
+    await page.evaluate(
+      (event) => window.dispatchEvent(new Event(event)),
+      event,
+    );
+    try {
+      await expect(oldRepo).toHaveCount(0);
+      await expect(page.getByRole("status")).toContainText("로딩 중");
+    } finally {
+      gate.resolve();
+    }
+    if (event === "focus")
+      await expect(
+        page.getByRole("heading", { name: "운영 배포 LV 2.5" }),
+      ).toBeVisible();
+    else await expect(page.getByRole("alert")).toBeVisible();
+    await expect(oldRepo).toHaveCount(0);
+  });
+}
+
+test("회원 전환 뒤에 끝난 이전 세션의 본문 읽기는 새 근거를 덮어쓰지 않는다", async ({
+  page,
+}) => {
+  // HTTP가 끝나도 비동기 본문 처리가 늦게 반환될 수 있다. 첫 근거의 해석만 보류한다.
+  await page.addInitScript(() => {
+    const parse = Response.prototype.json;
+    let first = true;
+    Response.prototype.json = async function () {
+      const data = await parse.call(this);
+      if (first && new URL(this.url).pathname === "/api/lv-stat/evidence") {
+        first = false;
+        await new Promise<void>((resolve) => {
+          window.addEventListener("test:release-evidence", () => resolve(), {
+            once: true,
+          });
+          document.documentElement.dataset.waitingForFirstEvidence = "true";
+        });
+      }
+      return data;
+    };
+  });
+  await read(page);
+  await openEvidenceHarness(page, harness, route);
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-waiting-for-first-evidence",
+    "true",
+  );
+  await read(page, nextMemberEvidence);
+  await page.evaluate(() => window.dispatchEvent(new Event("career:account")));
+  const current = page.getByRole("heading", { name: "운영 배포 LV 2.5" });
+  await expect(current).toBeVisible();
+  await page.evaluate(async () => {
+    window.dispatchEvent(new Event("test:release-evidence"));
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+  });
+  await expect(current).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "fixture-org/sample-api" }),
+  ).toHaveCount(0);
+});
+
 test("공고 복귀 경로와 로그인 후 이동을 안전하게 보존한다", async ({
   page,
 }) => {

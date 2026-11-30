@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
 import type {
   LvEvidenceCategory,
@@ -288,6 +294,10 @@ type EvidenceState =
 export function MemberEvidence() {
   const [state, setState] = useState<EvidenceState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const reload = useCallback(() => {
+    setState({ status: "loading" });
+    setAttempt((n) => n + 1);
+  }, []);
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
@@ -306,9 +316,19 @@ export function MemberEvidence() {
         if (!controller.signal.aborted) setState({ status: "error" });
       }
     }
+    function refreshSession() {
+      controller.abort();
+      reload();
+    }
+    window.addEventListener("focus", refreshSession);
+    window.addEventListener("career:account", refreshSession);
     void load();
-    return () => controller.abort();
-  }, [attempt]);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", refreshSession);
+      window.removeEventListener("career:account", refreshSession);
+    };
+  }, [attempt, reload]);
   if (state.status === "loading")
     return (
       <div className="member-evidence">
@@ -322,13 +342,7 @@ export function MemberEvidence() {
       {state.status === "error" ? (
         <>
           <p role="alert">역량 근거를 불러오지 못했습니다.</p>
-          <button
-            type="button"
-            onClick={() => {
-              setState({ status: "loading" });
-              setAttempt((n) => n + 1);
-            }}
-          >
+          <button type="button" onClick={reload}>
             다시 시도
           </button>
         </>
