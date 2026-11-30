@@ -72,6 +72,8 @@ export interface LvProgrammingCategoryV2
 // profiles/<profileKey>.json 2판(약속 C3). 1판 칸은 그대로이고 아래 칸이 더 있다.
 export interface LvProfileV2 extends Omit<LvProfile, "schema" | "categories"> {
   schema: "lv-stat-profile/2";
+  // 선택적 근거 스냅샷. 회원 API가 프로필 결속과 공개 필드를 검사한다.
+  memberEvidence?: unknown;
   dictVersion: string;
   phase2: LvPhase2;
   categories: Record<Exclude<LvCategoryCode, "L">, LvCategoryV2> & {
