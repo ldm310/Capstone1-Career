@@ -572,3 +572,94 @@ test("회원 분석 레이더와 빈 축에서 진입하고 같은 공고 탭으
   ).toBeVisible();
   await expect(link).toHaveCount(0);
 });
+
+test("일반 공고에서 회원의 기본 역량과 공고별 실측 축 및 산정 근거를 전환한다", async ({
+  page,
+}) => {
+  await page.route("**/api/jobs?id=*", (route) =>
+    route.fulfill({ json: { jobs: [{ ...fixtureJobs[0], id: jobId }] } }),
+  );
+  await page.route("**/api/jobs/keywords?*", (route) =>
+    route.fulfill({
+      json: { source: "SAVED_REVIEW", version: "fixture", keywords: [] },
+    }),
+  );
+  await page.route("**/api/jobs/my-levels?*", (route) =>
+    route.fulfill({
+      json: {
+        source: "LV_STAT",
+        levels: [],
+        sources: [{ kind: "GITHUB", simulated: false }],
+      },
+    }),
+  );
+  await page.route("**/api/lv-stat/posting-evidence?*", (route) => {
+    if (new URL(route.request().url()).searchParams.get("view") !== "radar")
+      return route.abort();
+    const liveAxis = {
+      id: "matched",
+      text: "예약 시스템의 API 설계 경험",
+      label: "API 설계",
+      score: 76,
+      requirements: ["필수"],
+    };
+    return route.fulfill({
+      json: {
+        evidence: {
+          jobId,
+          status: "ready",
+          categories: [
+            {
+              code: "B",
+              name: "백엔드 개발",
+              items: [
+                {
+                  ...liveAxis,
+                  ruleLabel: "공고에 해당하는 기술을 반영합니다.",
+                  inputs: [{ label: "API 구현 경험", lv: 3.8, selected: true }],
+                },
+              ],
+            },
+          ],
+          radar: {
+            basic: { L: 3, B: 4, D: 2, E: 0, O: 2, F: null, A: 1 },
+            axes: [liveAxis],
+            fitScore: 76,
+            scoredRequirements: 1,
+            references: {
+              basic: null,
+              posting: { count: 4, scores: { matched: 60 } },
+            },
+          },
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  const report = page.getByRole("region", { name: "공고 역량 비교" });
+  const basic = report.getByRole("group", {
+    name: "기본 역량 LV",
+    exact: true,
+  });
+  await expect(basic.locator("[data-radar-axis]")).toHaveCount(7);
+  await expect(basic.locator('[data-radar-axis="B"]')).toHaveAttribute(
+    "data-highlighted",
+    "true",
+  );
+  await expect(report.getByText("판정 불가")).toBeVisible();
+  await report
+    .getByRole("button", { name: /세부 분석 보기/ })
+    .filter({ hasText: "가장 높은 역량" })
+    .click();
+  await expect(
+    report.getByRole("group", { name: "공고 전용 역량 LV", exact: true }),
+  ).toBeVisible();
+  await expect(
+    report.getByRole("status", { name: "공고 적합도" }),
+  ).toContainText("76 / 100점");
+  await expect(report.getByText("경쟁자 평균 (총 4명)")).toBeVisible();
+  await expect(
+    report.getByRole("region", { name: "LV 산정 근거" }),
+  ).toContainText("예약 시스템의 API 설계 경험");
+  await expect(report.getByText("API 구현 경험")).toBeVisible();
+});

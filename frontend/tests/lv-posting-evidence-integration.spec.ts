@@ -172,7 +172,9 @@ test("두 합성 공고에서 근거의 축·각 줄 반영 점수가 회원 레
   ] as const) {
     const query = "?jobId=" + encodeURIComponent("be:" + id);
     const response = await evidenceRoute.GET(
-      new Request(origin + "/api/lv-stat/posting-evidence" + query),
+      new Request(
+        origin + "/api/lv-stat/posting-evidence" + query + "&view=radar",
+      ),
     );
     const radarResponse = await levelsRoute.GET(
       new Request(origin + "/api/jobs/my-levels" + query),
@@ -182,6 +184,20 @@ test("두 합성 공고에서 근거의 축·각 줄 반영 점수가 회원 레
     const { evidence }: LvPostingEvidenceResponse = await response.json();
     const radar: PublicPostingLevels = await radarResponse.json();
     expect(evidence).toMatchObject({ jobId: "be:" + id, status: "ready" });
+    expect(evidence).toMatchObject({
+      radar: {
+        basic: { B: 2, D: 3, E: 0, F: null },
+        fitScore: id === 73 ? 55 : 0,
+        scoredRequirements: id === 73 ? 2 : 1,
+        axes:
+          id === 73
+            ? [
+                { text: mixed, score: 59, label: "Python, Spring" },
+                { text: language, score: 50, label: "Java" },
+              ]
+            : [{ text: database, score: 0, label: "NoSQL" }],
+      },
+    });
     expect(radar).toMatchObject({ jobId: evidence.jobId, source: "LV_STAT" });
     expect(
       evidence.categories.map((c) => [
