@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { evidenceHref } from "@/lib/lv-evidence-navigation";
 import { signInUrl } from "@/lib/login-destination";
 import { currentFindings } from "@/lib/workspace-selectors";
 import {
@@ -382,6 +383,14 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
             <>
               {current.saved ? (
                 <SavedLevelRadar
+                  evidenceHref={
+                    fromAnalysis &&
+                    !current.example &&
+                    !params.has("demo") &&
+                    !current.saved.sources.some((source) => source.simulated)
+                      ? evidenceHref(jobId)
+                      : undefined
+                  }
                   levels={current.saved.levels}
                   labels={current.saved.axes ? undefined : current.saved.labels}
                   axes={current.saved.axes}

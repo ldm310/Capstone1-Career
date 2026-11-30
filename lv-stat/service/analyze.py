@@ -45,6 +45,7 @@ import techtags  # noqa: E402  BRANCH_KEYS만 쓴다(맨 위가 순수: s2lib를
 import defs  # noqa: E402  서비스 폴더의 defs.py(defs/ 폴더에는 __init__.py가 없어 이 모듈을 집는다)
 import lines  # noqa: E402  write_json(같은 폴더 임시 파일 → fsync → os.replace)만 쓴다
 import review_pipeline  # noqa: E402
+import member_evidence  # noqa: E402
 from lines import now_iso  # noqa: E402  지금 시각 글은 lines의 것 하나다(worker도 이 이름을 쓴다)
 
 METHOD = 'lv-stat-s2-20261128'     # 2판(고침 5로 F 값이 바뀜)
@@ -131,7 +132,8 @@ def _repo(info, owned):
     repo = dict(full_name=info['full_name'], default_branch=info.get('default_branch') or 'main',
                 size=size if isinstance(size, int) else 0, pushed_at=info.get('pushed_at'), owned=owned)
     repo_id = info.get('id')
-    if info.get('private') is False and type(repo_id) is int and repo_id > 0:
+    if (info.get('private') is False and info.get('visibility', 'public') == 'public'
+            and type(repo_id) is int and repo_id > 0):
         repo['repoId'] = repo_id
     return repo
 
@@ -667,6 +669,12 @@ def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, de
         profile = profile_v2(job, login, dict(found=len(repos), analyzed=analyzed, failed=clone_failed + index_failed,
                                               notes=notes),
                              categories, variables, ai_tool, D, 'running' if phase2 else 'skipped')
+        try:
+            evidence = member_evidence.build_member_evidence(home, profile, PID)
+            if evidence is not None:
+                profile['memberEvidence'] = evidence
+        except Exception as e:
+            log.warning('회원 근거 생성 실패 (%s)', type(e).__name__)
         if snapshot is not None:
             profile['ruleRevision'] = snapshot['ruleRevision']
             failed = {key for key, extractor in VARS_OF.items() if extractor in covered}

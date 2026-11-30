@@ -12,6 +12,8 @@ export default defineConfig({
     "job-catalog-storage.spec.ts",
     "posting-metadata.spec.ts",
     "lv-stat-contract.spec.ts",
+    "lv-evidence-contract.spec.ts",
+    "lv-evidence-integration.spec.ts",
     "lv-stat-lines-contract.spec.ts",
     "lv-review-contract.spec.ts",
     "lv-review-integration.spec.ts",

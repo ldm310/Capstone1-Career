@@ -1,3 +1,5 @@
+import Link from "next/link";
+import "../../app/member-evidence.css";
 import {
   visibleSkillCategories as skillCategories,
   hasVisibleSkillCategory,
@@ -69,6 +71,7 @@ export function SavedLevelRadar({
   axes: lineAxes,
   reference,
   hints,
+  evidenceHref,
 }: {
   levels: DisplayPostingRow[];
   // LV_STAT 결과 라벨(PostingLevels.labels). axes가 없는 확정 결과에서는 라벨이 있으면 비교선을 숨긴다.
@@ -79,6 +82,7 @@ export function SavedLevelRadar({
   reference?: LvReference | null;
   // 매핑을 기다리는 공고 등 사용자에게 필요한 안내. 빈 차트에도 보인다.
   hints?: string[];
+  evidenceHref?: string;
 }) {
   const axes = lineAxes ? answerAxes(lineAxes, reference) : rowAxes(levels);
   const visibleLevels = levels.filter((row) =>
@@ -91,10 +95,19 @@ export function SavedLevelRadar({
       {hint}
     </p>
   ));
+  const heading = (
+    <header className="evidence-radar-heading">
+      <div>
+        <h4>공고별 LV 비교</h4>
+        {axes.length > 0 && <p>카테고리별 역량 문장 LV 평균, 0–100</p>}
+      </div>
+      {evidenceHref && <Link href={evidenceHref}>역량 근거</Link>}
+    </header>
+  );
   if (!axes.length) {
     return (
       <section className="personal-radar-card saved-level-radar">
-        <h4>공고별 LV 비교</h4>
+        {heading}
         <p>현재 표시할 카테고리의 평가 결과가 없습니다.</p>
         {notes}
       </section>
@@ -144,10 +157,7 @@ export function SavedLevelRadar({
       className="personal-radar-card saved-level-radar"
       aria-label="공고별 LV 비교"
     >
-      <header>
-        <h4>공고별 LV 비교</h4>
-        <p>카테고리별 역량 문장 LV 평균, 0–100</p>
-      </header>
+      {heading}
       <div className="saved-level-legend">
         {hasReference && (
           <span>

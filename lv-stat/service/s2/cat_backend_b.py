@@ -2364,6 +2364,8 @@ def compute(data, answers, reviewing=False):
                     cap = min(CAP_MAX[c] for c in caps.values())
                     lv = min(lv, cap)
             res[plan] = dict(points=pts, max=mx, lv_raw=lv, lv=None if lv is None else round(lv, 1), unknown_items=unknown, cap=cap)
+            if plan == 'B' and mx:
+                res[plan]['mine_points_zero'] = mine_pts == 0
         return res
     allr = data['gate']['passed']
     api_items = {f'backend.api.{k}': p for k, p in API_POINTS.items()}

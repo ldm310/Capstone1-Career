@@ -5,6 +5,12 @@ export const featureSections = {
     description: "내 경험과 채용 공고의 역량 비교",
     tabs: [["start", "역량 비교"]],
   },
+  evidence: {
+    path: "/comparison/evidence",
+    title: "역량 근거",
+    description: "분석에 반영된 활동을 확인하세요.",
+    tabs: [["evidence", "역량 근거"]],
+  },
   admin: {
     path: "/admin",
     title: "관리자",

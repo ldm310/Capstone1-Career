@@ -41,7 +41,33 @@ async function layoutCss(sources: string[]) {
   return compiler.build(scanner.scanFiles(files));
 }
 
-export async function buildExtractionHarness(): Promise<ExtractionHarness> {
+type Boundary = (request: string, context: string) => string | undefined;
+
+export function buildExtractionHarness() {
+  return buildFeatureHarness(
+    `
+      import {createRoot} from "react-dom/client";
+      import Admin from ${JSON.stringify(adminPage)};
+      const searchParams = Promise.resolve(Object.fromEntries(new URLSearchParams(location.search)));
+      Admin({searchParams}).then(tree => createRoot(document.getElementById("app")).render(tree));
+    `,
+    (request, context) => {
+      if (
+        context === path.dirname(adminPage) &&
+        (request.startsWith("@/lib/server/") ||
+          request === "next/navigation" ||
+          (request.startsWith("@/components/") &&
+            !request.endsWith("/extraction-review-board")))
+      )
+        return "window.adminBoundary";
+    },
+  );
+}
+
+export async function buildFeatureHarness(
+  entrySource: string,
+  boundary: Boundary,
+): Promise<ExtractionHarness> {
   const work = await mkdtemp(path.join(tmpdir(), "extraction-review-"));
   try {
     const loader = path.join(work, "loader.cjs");
@@ -60,15 +86,7 @@ export async function buildExtractionHarness(): Promise<ExtractionHarness> {
     `,
     );
     const entry = path.join(work, "entry.js");
-    await writeFile(
-      entry,
-      `
-      import {createRoot} from "react-dom/client";
-      import Admin from ${JSON.stringify(adminPage)};
-      const searchParams = Promise.resolve(Object.fromEntries(new URLSearchParams(location.search)));
-      Admin({searchParams}).then(tree => createRoot(document.getElementById("app")).render(tree));
-    `,
-    );
+    await writeFile(entry, entrySource);
     const webpack = requireHere("next/dist/compiled/webpack/webpack").webpack;
     const sources = await new Promise<string[]>((resolve, reject) =>
       webpack(
@@ -89,16 +107,7 @@ export async function buildExtractionHarness(): Promise<ExtractionHarness> {
               { request, context }: { request: string; context: string },
               done: (err?: Error | null, result?: string) => void,
             ) => {
-              // 관리자 페이지의 인증·서버 의존성과 현재 탭 밖의 보드만 대체한다.
-              if (
-                context === path.dirname(adminPage) &&
-                (request.startsWith("@/lib/server/") ||
-                  request === "next/navigation" ||
-                  (request.startsWith("@/components/") &&
-                    !request.endsWith("/extraction-review-board")))
-              )
-                return done(null, "window.adminBoundary");
-              done();
+              done(null, boundary(request, context));
             },
           ],
         },
