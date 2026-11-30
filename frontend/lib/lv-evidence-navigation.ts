@@ -1,5 +1,7 @@
 import { jobDetailUrl } from "./catalog-navigation";
 
+export const analysisEvidenceHref = "/analysis/evidence";
+
 type JobParam = string | string[] | null | undefined;
 
 function postingId(param: JobParam) {
@@ -17,6 +19,11 @@ function postingId(param: JobParam) {
     return null;
   return id;
 }
+export function evidenceJobId(param: JobParam) {
+  const id = postingId(param);
+  return id?.startsWith("be:") ? id : null;
+}
+
 export function evidenceHref(param: JobParam) {
   const id = postingId(param);
   return (

@@ -1,4 +1,4 @@
-import { evidenceHref } from "./lv-evidence-navigation";
+import { analysisEvidenceHref, evidenceHref } from "./lv-evidence-navigation";
 
 // Only app page destinations are allowed. Never redirect to an external origin/API.
 export function loginDestination(value: string | null | undefined): string {
@@ -12,13 +12,13 @@ export function loginDestination(value: string | null | undefined): string {
     return "/analysis";
   try {
     const url = new URL(value, "https://career.invalid");
-    if (
-      url.origin === "https://career.invalid" &&
-      url.pathname === "/comparison/evidence"
-    )
+    if (url.origin !== "https://career.invalid") return "/analysis";
+    if (url.pathname === analysisEvidenceHref) return analysisEvidenceHref;
+    if (url.pathname === "/comparison/evidence")
       return evidenceHref(url.searchParams.getAll("job"));
-    return url.origin === "https://career.invalid" &&
-      ["/jobs", "/analysis", "/comparison", "/my-page"].includes(url.pathname)
+    return ["/jobs", "/analysis", "/comparison", "/my-page"].includes(
+      url.pathname,
+    )
       ? url.pathname + url.search
       : "/analysis";
   } catch {

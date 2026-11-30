@@ -17,6 +17,16 @@ export function FeatureShell({ children }: { children: React.ReactNode }) {
     ) || "skills";
   const info = featureSections[section],
     tab = selectedSectionTab(section, params.get("tab"));
+  const evidenceParent =
+    section === "analysisEvidence"
+      ? { href: "/analysis", title: "분석", back: "분석 결과로" }
+      : section === "evidence"
+        ? {
+            href: comparisonHref(params.getAll("job")),
+            title: "역량 비교",
+            back: "비교 화면으로",
+          }
+        : null;
   const isJobDetail =
     (section === "jobs" && !!params.get("job")) || section === "experience";
   return (
@@ -32,9 +42,9 @@ export function FeatureShell({ children }: { children: React.ReactNode }) {
           <div className="feature-breadcrumb">
             <Link href="/">홈</Link>
             <span aria-hidden="true">/</span>
-            {section === "evidence" && (
+            {evidenceParent && (
               <>
-                <Link href="/comparison">역량 비교</Link>
+                <Link href={evidenceParent.href}>{evidenceParent.title}</Link>
                 <span aria-hidden="true">/</span>
               </>
             )}
@@ -46,7 +56,7 @@ export function FeatureShell({ children }: { children: React.ReactNode }) {
         ) : (
           <header
             className={
-              section === "evidence"
+              evidenceParent
                 ? "feature-page-heading evidence-page-heading"
                 : "feature-page-heading"
             }
@@ -54,12 +64,9 @@ export function FeatureShell({ children }: { children: React.ReactNode }) {
             <span>CAREER</span>
             <h1>{info.title}</h1>
             <p>{info.description}</p>
-            {section === "evidence" && (
-              <Link
-                className="evidence-back"
-                href={comparisonHref(params.getAll("job"))}
-              >
-                <span aria-hidden="true">←</span> 비교 화면으로
+            {evidenceParent && (
+              <Link className="evidence-back" href={evidenceParent.href}>
+                <span aria-hidden="true">←</span> {evidenceParent.back}
               </Link>
             )}
           </header>
