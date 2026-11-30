@@ -1,5 +1,7 @@
 import "server-only";
 import {
+  distinctLines,
+  lineRow,
   lvScoredCodes,
   postingAxes,
   postingAxisCodes,
@@ -14,6 +16,10 @@ import type {
   LvProfileV2,
 } from "@/types/lv-stat";
 import type { LvReference } from "@/types/posting-level";
+import type {
+  LvPostingRadar,
+  LvPostingRadarReference,
+} from "@/types/lv-posting-evidence";
 
 // 경쟁자 평균(약속 C5의 경쟁자 규칙, 설계 3장·5.4). 그 공고를 ★한(웹 SQLite saved_jobs) 다른 회원의 프로필 2판으로
 // 공고 축마다 점수(postingAxes)를 내 평균한다. 게스트·데모 계정·나·나와 같은 GitHub 계정은 빼고, 계정마다 가장 늦은
@@ -30,6 +36,8 @@ interface Saver {
   login: string;
   analyzedAt: number;
   axes: Partial<Record<LvCategoryCode, number>>;
+  basic: LvPostingRadar["basic"];
+  lines: Map<string, number>;
 }
 
 // 공고 하나의 목록과 그것을 읽은 시각(ms).
@@ -60,8 +68,23 @@ export async function competitorReference(
   const codes = postingAxisCodes(records);
   // 매핑 전이거나 뺀 줄뿐인 공고는 축이 없다. ★한 회원을 읽지 않고 목록도 두지 않는다.
   if (!codes.length) return null;
-  // 목록은 보는 사람과 관계없이 공고마다 하나라, 나(id)와 내 GitHub 계정(대소문자 무시)은 요청마다 뺀다.
-  // 그다음 계정마다 analyzedAt이 가장 늦은 하나를 남긴다(같으면 먼저 읽은 것).
+  const latest = await eligibleSavers(jobId, viewer, records, now);
+  const result = average(codes, latest, (saver, code) => saver.axes[code]);
+  return (
+    result && {
+      kind: "SAVED_MEMBERS",
+      count: result.count,
+      axes: result.scores,
+    }
+  );
+}
+
+async function eligibleSavers(
+  jobId: string,
+  viewer: { subjectId: string; login: string },
+  records: LvLineRecord[],
+  now: number,
+) {
   const mine = viewer.login.toLowerCase();
   const latest = new Map<string, Saver>();
   for (const saver of await savers(jobId, records, now)) {
@@ -70,21 +93,45 @@ export async function competitorReference(
     const kept = latest.get(login);
     if (!kept || saver.analyzedAt > kept.analyzedAt) latest.set(login, saver);
   }
-  // 공고의 모든 축에 값이 있는 사람만 센다(축 차례의 점수).
+  return [...latest.values()];
+}
+
+function average<Key extends string>(
+  keys: readonly Key[],
+  savers: Saver[],
+  score: (saver: Saver, key: Key) => number | null | undefined,
+): LvPostingRadarReference<Key> | null {
+  if (!keys.length) return null;
   const rows: number[][] = [];
-  for (const saver of latest.values()) {
-    const scores = codes.map((code) => saver.axes[code]);
-    if (scores.every((score): score is number => score !== undefined))
+  for (const saver of savers) {
+    const scores = keys.map((key) => score(saver, key));
+    if (scores.every((value): value is number => typeof value === "number"))
       rows.push(scores);
   }
   if (rows.length < minCompetitors) return null;
-  const axes: Partial<Record<LvCategoryCode, number>> = {};
-  codes.forEach((code, i) => {
-    axes[code] = Math.round(
+  const scores: Partial<Record<Key, number>> = {};
+  keys.forEach((key, i) => {
+    scores[key] = Math.round(
       rows.reduce((sum, row) => sum + row[i], 0) / rows.length,
     );
   });
-  return { kind: "SAVED_MEMBERS", count: rows.length, axes };
+  return { count: rows.length, scores };
+}
+
+export async function postingRadarReferences(
+  jobId: string,
+  viewer: { subjectId: string; login: string },
+  records: LvLineRecord[],
+  lineIds: string[],
+): Promise<LvPostingRadar["references"]> {
+  const latest = await eligibleSavers(jobId, viewer, records, Date.now());
+  return {
+    basic: average(lvScoredCodes, latest, (saver, code) => {
+      const lv = saver.basic[code];
+      return lv === null ? null : lv * 20;
+    }),
+    posting: average(lineIds, latest, (saver, id) => saver.lines.get(id)),
+  };
 }
 
 // 그 공고를 ★한 회원의 2판 프로필 점수 목록. 읽은 뒤 cacheMs 동안은 같은 목록을 쓴다.
@@ -133,10 +180,20 @@ function saverOf(
     const axis = found[code];
     if (axis) axes[code] = axis.score;
   }
+  const basic = Object.fromEntries(
+    lvScoredCodes.map((code) => [code, profile.categories[code].lv]),
+  ) as LvPostingRadar["basic"];
+  const lines = new Map<string, number>();
+  for (const record of distinctLines(records)) {
+    const row = lineRow(record, profile);
+    if (row) lines.set(row.keywordId, row.score);
+  }
   return {
     id,
     login: profile.login,
     analyzedAt: Date.parse(profile.analyzedAt),
     axes,
+    basic,
+    lines,
   };
 }

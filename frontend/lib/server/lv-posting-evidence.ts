@@ -19,6 +19,7 @@ import {
   type PublicRequirement,
 } from "@/lib/server/backend-jobs";
 import { timestamp } from "@/lib/server/lv-evidence";
+import { postingRadarReferences } from "@/lib/server/lv-competitors";
 import { postingLines } from "@/lib/server/lv-lines";
 import { lineKey } from "@/lib/server/lv-mapping";
 import { readProfile } from "@/lib/server/lv-stat";
@@ -31,6 +32,7 @@ import type {
   LvPostingEvidence,
   LvPostingEvidenceCategory,
   LvPostingEvidenceItem,
+  LvPostingRadar,
 } from "@/types/lv-posting-evidence";
 
 type Original = Pick<LvPostingEvidenceItem, "text" | "requirements">;
@@ -181,10 +183,66 @@ const koreaDay = new Intl.DateTimeFormat("sv-SE", {
   day: "2-digit",
 });
 
+async function postingRadar(
+  jobId: string,
+  profile: LvAnyProfile,
+  records: LvLineRecord[],
+  categories: LvPostingEvidenceCategory[],
+): Promise<LvPostingRadar> {
+  const basic = Object.fromEntries(
+    lvScoredCodes.map((code) => [code, profile.categories[code].lv]),
+  ) as LvPostingRadar["basic"];
+  const lines = new Map<string, LvPostingRadar["axes"][number]>();
+  const labels = new Map<string, Set<string>>();
+  for (const category of categories) {
+    for (const item of category.items) {
+      // 줄 색인에 남아 있어도 현재 공고의 요구사항에서 빠진 줄은 제외한다.
+      if (!item.text || !item.requirements.length) continue;
+      if (!lines.has(item.id)) {
+        lines.set(item.id, {
+          id: item.id,
+          text: item.text,
+          label: "",
+          score: item.lineScore,
+          requirements: item.requirements,
+        });
+        labels.set(item.id, new Set());
+      }
+      const selected = labels.get(item.id)!;
+      for (const label of item.mapped) selected.add(label);
+    }
+  }
+  const scored = Array.from(lines.values());
+  const axes = [
+    ...scored.filter(({ requirements }) => requirements.includes("필수")),
+    ...scored.filter(({ requirements }) => !requirements.includes("필수")),
+  ].slice(0, 7);
+  for (const axis of axes) axis.label = [...labels.get(axis.id)!].join(", ");
+  return {
+    basic,
+    axes,
+    fitScore: scored.length
+      ? Math.round(
+          scored.reduce((sum, line) => sum + line.score, 0) / scored.length,
+        )
+      : null,
+    scoredRequirements: scored.length,
+    references: records.length
+      ? await postingRadarReferences(
+          jobId,
+          profile,
+          records,
+          axes.map(({ id }) => id),
+        )
+      : { basic: null, posting: null },
+  };
+}
+
 export async function readPostingEvidence(
   jobId: string,
   namespace: string,
   subject: string,
+  includeRadar = false,
 ): Promise<LvPostingEvidence | null> {
   const posting = await publicPostingDetail(Number(jobId.slice(3)));
   if (!posting) return null;
@@ -199,8 +257,6 @@ export async function readPostingEvidence(
     return { jobId, analyzedAt: null, status: "no_profile", categories: [] };
   const analyzedAt = timestamp(profile.analyzedAt) || null;
   const mapping = await postingLines(jobId, "strict");
-  if (mapping.status === "not_mapped_yet")
-    return { jobId, analyzedAt, status: "not_mapped", categories: [] };
   const categories = postingEvidenceCategories(
     mapping.records,
     profile,
@@ -209,7 +265,15 @@ export async function readPostingEvidence(
   return {
     jobId,
     analyzedAt,
-    status: categories.length ? "ready" : "no_scores",
+    status:
+      mapping.status === "not_mapped_yet"
+        ? "not_mapped"
+        : categories.length
+          ? "ready"
+          : "no_scores",
     categories,
+    ...(includeRadar && {
+      radar: await postingRadar(jobId, profile, mapping.records, categories),
+    }),
   };
 }
