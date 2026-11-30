@@ -96,7 +96,7 @@ L/O/E/D/F/A의 by_repo·keys/dates/pairs/techs/features 자료를 각각 생산�
 진입 버튼은 카드 오른쪽 위, 빈 축 분기와 일반 분기 모두. 가상체험·비회원·RDS에서는 숨긴다. 복귀는 검증된 공고 id와 고정 경로를 조합한다. API오류에 재시도, 분석없음에는 기존 분석화면 링크, 상세미보관에는 현재 보관된 계산 근거와 안내. 실제근거 없으면 가짜프로젝트·더미값·빈 커밋링크를 넣지 않는다. source href는 안전한 GitHub 주소만 렌더한다.
 
 - [ ] 실제 컴포넌트를 렌더하는 합성 harness로 failing browser tests: 모든7탭, 실제LV, L언어, 지표선택/키보드, source/계산/미보관, 0/null, 로딩/오류재시도, back동일공고, 빈축진입, 체험버튼없음, 모바일/긴내용 overflow 없음.
-- [ ] 포트3000 상태를 확인하고 root와 소유권 조율 후 `npx playwright test tests/lv-evidence-page.spec.ts --project=chromium` RED를 확인한다. 기존 테스트 구성에 맞춰 필요없는 실서버/DB는 사용하지 않는다.
+- [ ] 포트3000 상태를 확인하고 root와 소유권 조율 후 `npx playwright test tests/lv-evidence-page.spec.ts` RED를 확인한다. 기존 테스트 구성에 맞춰 필요없는 실서버/DB는 사용하지 않는다.
 - [ ] 실제 shell/style/components로 구현하여 GREEN을 확인한다. 합성 desktop/mobile screenshot를 ignored workspace에 보관하여 root가 시각 확인할 수 있게 한다.
 - [ ] 해당 TypeScript/lint/format 검사와 관련 기존radar 회귀검사. 실제 앱 production build는 root가 통합 후 실행한다.
 - [ ] 자체검토 후 한국어 `feat(frontend): 카테고리별 역량 근거 화면 추가` 커밋. 테스트/스크린샷/한계 보고한다.
