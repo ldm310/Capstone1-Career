@@ -7,6 +7,7 @@ import { isGuest, user } from "@/lib/server/store";
 import "../../../member-evidence.css";
 
 export const metadata = { title: "역량 근거" };
+export const dynamic = "force-dynamic";
 
 export default async function Page({
   searchParams,
