@@ -10,18 +10,14 @@ export function buildEvidenceHarness() {
     `import React from "react";
     import {createRoot} from "react-dom/client";
     import {FeatureShell} from "@/components/layout/feature-shell";
-    import EvidencePage from "@/app/(features)/comparison/evidence/page";
-    import {JobDetail} from "@/components/jobs/job-detail";
-
-    const params = new URLSearchParams(location.search);
-    const job = params.getAll("job");
-    const searchParams = Promise.resolve({job:job.length>1?job:job[0]});
-    (async () => {
-      const tree = location.pathname === "/comparison/evidence"
-        ? await EvidencePage({searchParams})
-        : React.createElement(JobDetail,{id:job[0],experience:location.pathname==="/experience"});
-      createRoot(document.getElementById("app")).render(React.createElement(FeatureShell, null, tree));
-    })();`,
+    import EvidencePage from "@/app/(features)/analysis/evidence/page";
+    const root = createRoot(document.getElementById("app"));
+    async function renderPage() {
+      const tree = await EvidencePage();
+      root.render(React.createElement(FeatureShell, null, tree));
+    }
+    window.addEventListener("test:server-refresh", () => void renderPage());
+    void renderPage();`,
     (request) => {
       if (request === "next/navigation" || request.startsWith("@/lib/server/"))
         return "window.evidenceBoundary";
@@ -33,14 +29,10 @@ export async function openEvidenceHarness(
   page: Page,
   harness: ExtractionHarness,
   url: string,
-  member = true,
 ) {
   await page.context().route("**/*", (route) => route.abort());
   await page.route(
-    (target) =>
-      ["/comparison/evidence", "/jobs", "/experience"].includes(
-        target.pathname,
-      ),
+    (target) => target.pathname === "/analysis/evidence",
     (route) =>
       route.fulfill({
         contentType: "text/html",
@@ -51,7 +43,7 @@ export async function openEvidenceHarness(
         :root{--font-career-ui:Pretendard}</style></head><body><div id="app"></div>
         <script>window.process={env:{}};window.evidenceBoundary={
           usePathname:()=>location.pathname,useRouter:()=>({}),useSearchParams:()=>new URLSearchParams(location.search),
-          user:async()=>${member ? '({id:"test-member"})' : "null"},isGuest:()=>false,lvStatEnabled:()=>true,
+          user:async()=>({id:document.documentElement.dataset.member || "test-member"}),isGuest:()=>false,lvStatEnabled:()=>true,
           redirect:(url)=>{location.replace(url);throw Error("redirect")}
         }</script><script src="/test-evidence.js"></script></body></html>`,
       }),
@@ -74,7 +66,7 @@ export async function openEvidenceHarness(
   await page.route("**/api/account", (route) =>
     route.fulfill({
       json: {
-        user: member ? { id: "test-member", name: "시험 회원" } : null,
+        user: { id: "test-member", name: "시험 회원" },
         guest: false,
       },
     }),

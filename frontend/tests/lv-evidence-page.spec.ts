@@ -5,15 +5,12 @@ import type {
   LvEvidenceItem,
   LvMemberEvidence,
 } from "@/types/lv-evidence";
-import { fixtureJobs } from "./public-jobs-fixture";
 import {
   buildEvidenceHarness,
   openEvidenceHarness,
 } from "./helpers/member-evidence-harness";
 
-const jobId = "be:73";
-const route = "/comparison/evidence?job=be%3A73";
-const entry = "/jobs?job=be%3A73&view=stats";
+const route = "/analysis/evidence";
 const repository = (name: string, value: number) => ({
   name,
   value,
@@ -137,10 +134,13 @@ test("일곱 탭의 개인 LV, 최고 언어와 선택 항목의 측정값을 �
   page,
 }) => {
   await read(page);
-  await openEvidenceHarness(page, harness, route);
+  await openEvidenceHarness(page, harness, route + "?job=be%3A73&member=other");
   await expect(
     page.getByRole("heading", { level: 1, name: "역량 근거" }),
   ).toBeVisible();
+  await expect(
+    page.locator(".feature-breadcrumb").getByRole("link", { name: "분석" }),
+  ).toHaveAttribute("href", "/analysis");
   await expect(active(page, "프로그래밍 활용")).toHaveCount(1);
   await expect(page.getByRole("tab")).toHaveText([
     "프로그래밍 활용",
@@ -372,6 +372,34 @@ for (const event of ["focus", "career:account"] as const) {
   });
 }
 
+test("서버 새로고침에서 회원이 바뀌면 새 근거를 읽는 동안 이전 근거를 숨긴다", async ({
+  page,
+}) => {
+  await read(page);
+  await openEvidenceHarness(page, harness, route);
+  const oldRepo = page.getByRole("link", { name: "fixture-org/sample-api" });
+  await expect(oldRepo).toBeVisible();
+
+  const gate = Promise.withResolvers<void>();
+  await page.route("**/api/lv-stat/evidence", async (request) => {
+    await gate.promise;
+    await request.fulfill({ json: { evidence: nextMemberEvidence } });
+  });
+  await page.evaluate(() => {
+    document.documentElement.dataset.member = "next-test-member";
+    window.dispatchEvent(new Event("test:server-refresh"));
+  });
+  try {
+    await expect(oldRepo).toHaveCount(0);
+    await expect(page.getByRole("status")).toContainText("로딩 중");
+  } finally {
+    gate.resolve();
+  }
+  await expect(
+    page.getByRole("heading", { name: "운영 배포 LV 2.5" }),
+  ).toBeVisible();
+});
+
 test("회원 전환 뒤에 끝난 이전 세션의 본문 읽기는 새 근거를 덮어쓰지 않는다", async ({
   page,
 }) => {
@@ -415,37 +443,24 @@ test("회원 전환 뒤에 끝난 이전 세션의 본문 읽기는 새 근거�
   ).toHaveCount(0);
 });
 
-test("공고 복귀 경로와 로그인 후 이동을 안전하게 보존한다", async ({
+test("비로그인과 게스트는 로그인 뒤 개인 근거로 돌아간다", async ({
   page,
+  baseURL,
 }) => {
-  await read(page);
-  await openEvidenceHarness(page, harness, route);
-  const back = page.getByRole("link", { name: "비교 화면으로" });
-  await expect(back).toHaveAttribute("href", entry);
-  for (const bad of [
-    "?job=https://elsewhere.invalid",
-    "?job=be%3A0",
-    "?job=be",
-    "?job=dummy",
-    "?job=be%3A4&job=be%3A7",
-    "?returnUrl=//elsewhere.invalid",
-    "",
-  ]) {
-    await page.goto("/comparison/evidence" + bad);
-    await expect(back).toHaveAttribute("href", "/comparison");
-  }
-  for (const valid of ["dummy:sample-role", "board:synthetic-key"]) {
-    const query = new URLSearchParams({ job: valid });
-    await page.goto("/comparison/evidence?" + query);
-    await expect(back).toHaveAttribute(
-      "href",
-      "/jobs?" + query + "&view=stats",
+  for (const guest of [false, true]) {
+    if (guest)
+      expect(
+        (
+          await page.request.post("/api/guest", {
+            headers: { Origin: baseURL! },
+          })
+        ).ok(),
+      ).toBe(true);
+    await page.goto(route + "?job=be%3A73&member=other");
+    await expect(page).toHaveURL(
+      baseURL + "/sign-in?next=%2Fanalysis%2Fevidence",
     );
   }
-  await page.route("**/sign-in?*", (route) => route.fulfill({ body: "login" }));
-  await openEvidenceHarness(page, harness, route, false);
-  await expect(page).toHaveURL(/\/sign-in\?/);
-  expect(new URL(page.url()).searchParams.get("next")).toBe(route);
 });
 
 for (const width of [1440, 390, 320]) {
@@ -491,98 +506,10 @@ for (const width of [1440, 390, 320]) {
           .analyze();
         expect(audit.violations).toEqual([]);
       }
-      if (width !== 320)
-        await page.screenshot({
-          path: info.outputPath("evidence.png"),
-          fullPage: true,
-        });
+      await page.screenshot({
+        path: info.outputPath("evidence.png"),
+        fullPage: true,
+      });
     },
   );
 }
-
-test("회원 분석 레이더와 빈 축에서 진입하고 같은 공고 탭으로 복귀한다", async ({
-  page,
-}) => {
-  await read(page);
-  const job = { ...fixtureJobs[0], id: jobId };
-  await page.route("**/api/jobs?id=*", (route) =>
-    route.fulfill({ json: { jobs: [job] } }),
-  );
-  await page.route("**/api/jobs/keywords?*", (route) =>
-    route.fulfill({
-      json: {
-        source: "SAVED_REVIEW",
-        version: "fixture",
-        keywords: [{ id: "m", text: "합성 항목", categoryCodes: ["L"] }],
-      },
-    }),
-  );
-  await page.route("**/api/career", (route) =>
-    route.fulfill({ json: { workspace: { runs: [], documents: [] } } }),
-  );
-  await page.route("**/api/growth", (route) =>
-    route.fulfill({ json: { growth: { reviews: [] } } }),
-  );
-  const levels = [
-    {
-      keywordId: "m",
-      text: "합성 항목",
-      categoryCodes: ["L"],
-      score: 35,
-      evaluationKind: "CONFIRMED",
-      referenceKind: null,
-      referenceScore: null,
-    },
-  ];
-  let source = "LV_STAT",
-    empty = false,
-    simulated = false;
-  await page.route("**/api/jobs/my-levels?*", (route) =>
-    route.fulfill({
-      json: {
-        source,
-        levels: empty ? [] : levels,
-        sources: [{ kind: "GITHUB", simulated }],
-        ...(source === "LV_STAT"
-          ? { axes: empty ? {} : { L: { score: 35, lines: 1 } } }
-          : {}),
-      },
-    }),
-  );
-  await openEvidenceHarness(page, harness, entry);
-  const link = page.getByRole("link", { name: "역량 근거", exact: true });
-  await expect(link).toHaveAttribute("href", route);
-  await link.click();
-  await expect(
-    page.getByRole("heading", { name: "Python LV 3.3" }),
-  ).toBeVisible();
-  empty = true;
-  await page.getByRole("link", { name: "비교 화면으로" }).click();
-  await expect(page).toHaveURL(new RegExp("/jobs\\?job=be%3A73&view=stats$"));
-  await expect(page.getByText(/현재 표시할 카테고리/)).toBeVisible();
-  await expect(link).toHaveAttribute("href", route);
-  source = "RDS";
-  empty = false;
-  await page.reload();
-  await expect(
-    page.getByRole("heading", { name: "공고별 LV 비교" }),
-  ).toBeVisible();
-  await expect(link).toHaveCount(0);
-  source = "LV_STAT";
-  simulated = true;
-  await page.reload();
-  await expect(
-    page.getByRole("heading", { name: "공고별 LV 비교" }),
-  ).toBeVisible();
-  await expect(link).toHaveCount(0);
-  await openEvidenceHarness(page, harness, entry, false);
-  await expect(
-    page.getByRole("link", { name: "로그인, 회원가입" }),
-  ).toBeVisible();
-  await expect(link).toHaveCount(0);
-  await page.goto("/experience?view=stats");
-  await expect(
-    page.getByRole("region", { name: "역량 분석 예시" }),
-  ).toBeVisible();
-  await expect(link).toHaveCount(0);
-});

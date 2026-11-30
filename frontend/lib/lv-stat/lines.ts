@@ -1,3 +1,4 @@
+import type { LvPostingEvidenceRule } from "@/types/lv-posting-evidence";
 import type {
   LvAnyProfile,
   LvCategoryCode,
@@ -51,13 +52,14 @@ export function lineValues(
 export function lineRow(
   record: LvLineRecord,
   profile: LvAnyProfile,
+  onSelection?: SelectionListener,
 ): SavedPostingLevel | null {
   const categoryCodes: LvCategoryCode[] = [];
   const usedCodes: LvCategoryCode[] = [];
   const unknownCodes: LvCategoryCode[] = [];
   const categoryValues: Partial<Record<string, number | null>> = {};
   let tenths = 0;
-  for (const [code, value] of scored(record, profile)) {
+  for (const [code, value] of scored(record, profile, onSelection)) {
     categoryCodes.push(code);
     if (value === "unknown") {
       unknownCodes.push(code);
@@ -89,7 +91,7 @@ export function lineRow(
 // 공고의 축(lvScoredCodes 차례): 그 공고 mapped 줄에서 재는 카테고리를 모두 합친 것.
 // 어느 프로필로 재도 postingAxes의 axes와 unknownAxes의 키를 합친 것과 같다.
 export function postingAxisCodes(records: LvLineRecord[]): LvCategoryCode[] {
-  const codes = new Set(distinct(records).flatMap(lineCodes));
+  const codes = new Set(distinctLines(records).flatMap(lineCodes));
   return lvScoredCodes.filter((code) => codes.has(code));
 }
 
@@ -106,7 +108,7 @@ export function postingAxes(
     LvCategoryCode,
     { tenths: number; lines: number; unknownLines: number }
   >();
-  for (const record of distinct(records))
+  for (const record of distinctLines(records))
     for (const [code, value] of scored(record, profile)) {
       const sum = sums.get(code) ?? { tenths: 0, lines: 0, unknownLines: 0 };
       if (value === "unknown") sum.unknownLines += 1;
@@ -133,7 +135,7 @@ export function postingAxes(
 }
 
 // 같은 줄 키는 처음 것만 둔다.
-function distinct(records: LvLineRecord[]): LvLineRecord[] {
+export function distinctLines(records: LvLineRecord[]): LvLineRecord[] {
   const seen = new Set<string>();
   return records.filter((record) => {
     if (seen.has(record.lineKey)) return false;
@@ -142,62 +144,132 @@ function distinct(records: LvLineRecord[]): LvLineRecord[] {
   });
 }
 
-// 줄에서 재는 카테고리마다 그 값(lineCodes 차례).
+type LvInputSource =
+  "category" | "tech" | "language" | "kind" | "branch" | "pr_stage" | "trace";
+
+export interface LvSelectionInput {
+  source: LvInputSource;
+  key: string;
+  lv: number;
+  selected: boolean;
+}
+
+export interface LvCategorySelection {
+  rule: LvPostingEvidenceRule;
+  level: LvLineValue;
+  inputs: LvSelectionInput[];
+}
+
+type SelectionListener = (
+  code: LvCategoryCode,
+  selection: LvCategorySelection,
+) => void;
+
 function scored(
   record: LvLineRecord,
   profile: LvAnyProfile,
+  onSelection?: SelectionListener,
 ): [LvCategoryCode, LvLineValue][] {
   return lineCodes(record).map((code) => [
     code,
-    categoryValue(record, profile, code),
+    categoryValue(record, profile, code, onSelection),
   ]);
 }
 
-// 줄의 카테고리 c 값(약속 C4). 1~5번 중 처음 맞는 규칙이 정한다.
+// C4의 우선순위와 후보 선택은 점수·근거 양쪽에서 이 함수 하나로 결정한다.
+// 일반 점수/경쟁자 계산에서는 후보 목록을 만들지 않는다.
 function categoryValue(
   record: LvLineRecord,
   profile: LvAnyProfile,
   code: LvCategoryCode,
+  onSelection?: SelectionListener,
 ): LvLineValue {
-  const aiTool = code === "A" && record.aiTool;
   const names = record.names.filter((n) => n.category === code);
   const branches = record.branches.filter((b) => b.category === code);
   const kinds = record.kinds.filter((k) => k.category === code);
-  // 1판 프로필에는 기술·종류·갈래·AI 도구 값이 없다. 그런 근거가 적힌 줄의 c는 모름(다시 분석하면 나온다), 아니면 5번.
-  if (profile.schema === "lv-stat-profile/1")
-    return aiTool || names.length || branches.length || kinds.length
-      ? "unknown"
-      : highest(profile, code);
-  if (aiTool) return aiToolValue(profile.aiTool);
-  if (names.length) return best(names.map((n) => nameValue(profile, code, n)));
-  const { byBranch, byKind } = profile.categories[code];
-  if (branches.length)
-    return best(branches.map((b) => evidenceValue(byBranch, b.branch)));
-  if (kinds.length)
-    return best(kinds.map((k) => evidenceValue(byKind, k.kind)));
-  return highest(profile, code);
-}
+  let rule: LvPostingEvidenceRule;
+  if (code === "A" && record.aiTool) rule = "ai_tool";
+  else if (names.length) rule = "name";
+  else if (branches.length) rule = "branch";
+  else if (kinds.length) rule = "kind";
+  else rule = "highest";
 
-// 1번: AI 코딩 도구 줄의 A. 검증된 AI PR 단계가 1 이상이면 그 단계, 아니면 도구 흔적이 있으면 0.5,
-// 없으면 0이다. 작업자가 흔적을 확인하지 못했으면(trace null) 모름이다(거짓 0 금지, 약속 C3·C4 고침).
-function aiToolValue({ prStage, trace }: LvProfileV2["aiTool"]): LvLineValue {
-  if (prStage >= 1) return prStage;
-  if (trace === null) return "unknown";
-  return trace ? 0.5 : 0;
-}
-
-// 2번: 적힌 이름 하나. 그 이름의 칸이 후보이고, '예시' 이름은 같은 종류(byKind)도 lv가 숫자일 때만 후보다(W4).
-function nameValue(
-  profile: LvProfileV2,
-  code: LvCategoryCode,
-  name: LvLineName,
-): LvLineValue {
-  const candidates = [nameEntryValue(profile, code, name)];
-  if (name.relation === "example") {
-    const kind = entry(profile.categories[code].byKind, name.kind);
-    if (kind && kind.lv !== null) candidates.push(kind.lv);
+  let best = -Infinity;
+  const inputs: LvSelectionInput[] | undefined = onSelection ? [] : undefined;
+  function consider(
+    source: LvInputSource,
+    key: string,
+    lv: LvLineValue | null,
+    eligible = true,
+  ) {
+    if (lv === null || lv === "unknown") return;
+    if (eligible && lv > best) best = lv;
+    inputs?.push({ source, key, lv, selected: eligible });
   }
-  return best(candidates);
+  if (rule === "highest") {
+    highestInputs(profile, code, consider);
+  } else if (profile.schema === "lv-stat-profile/2") {
+    // 1판에는 이름·종류·갈래·AI 도구 근거가 없으므로 해당 규칙은 모름으로 남긴다.
+    const c = profile.categories[code];
+    switch (rule) {
+      case "ai_tool": {
+        const { prStage, trace } = profile.aiTool;
+        consider("pr_stage", "", prStage, prStage >= 1);
+        if (trace !== null) consider("trace", "", trace ? 0.5 : 0, prStage < 1);
+        break;
+      }
+      case "name":
+        for (const n of names) {
+          consider(
+            n.kind === "language" || code === "L" ? "language" : "tech",
+            n.name,
+            nameEntryValue(profile, code, n),
+          );
+          if (n.relation === "example")
+            consider("kind", n.kind, evidenceValue(c.byKind, n.kind));
+        }
+        break;
+      case "branch":
+        for (const { branch } of branches)
+          consider("branch", branch, evidenceValue(c.byBranch, branch));
+        break;
+      case "kind":
+        for (const { kind } of kinds)
+          consider("kind", kind, evidenceValue(c.byKind, kind));
+        break;
+    }
+  }
+  const level = best === -Infinity ? "unknown" : best;
+  if (inputs && onSelection) {
+    for (const input of inputs)
+      input.selected = input.selected && input.lv === best;
+    onSelection(code, { rule, level, inputs });
+  }
+  return level;
+}
+
+// W3: 카테고리 자체가 모름이면 숫자 하위 칸이 있어도 축을 만들지 않는다.
+function highestInputs(
+  profile: LvAnyProfile,
+  code: LvCategoryCode,
+  consider: (source: LvInputSource, key: string, lv: number | null) => void,
+) {
+  const { lv } = profile.categories[code];
+  if (lv === null) return;
+  consider("category", code, lv);
+  if (code === "L")
+    for (const [key, level] of Object.entries(profile.categories.L.languages))
+      consider("language", key, level);
+  if (profile.schema === "lv-stat-profile/1") return;
+  function addMap(source: LvInputSource, map: Record<string, LvSubLevel>) {
+    for (const [key, item] of Object.entries(map))
+      consider(source, key, item.lv);
+  }
+  const c = profile.categories[code];
+  addMap("tech", c.byTech);
+  addMap("kind", c.byKind);
+  addMap("branch", c.byBranch);
+  if (code !== "L") addMap("language", profile.categories[code].byLanguage);
 }
 
 // 이름의 칸: L은 languages, L 밖의 언어는 byLanguage, 그 밖은 byTech. 칸이 있으면 그 lv(null이면 모름)다.
@@ -234,46 +306,10 @@ function evidenceValue(
   return entry(map, key)?.lv ?? "unknown";
 }
 
-// 5번: 카테고리 LV와 그 카테고리의 기술·종류·갈래·언어 칸(L은 languages도) 중 가장 높은 값. lv가 null인 칸은
-// 빼고, 카테고리 LV가 null이면 모름이다(W3). 1판 프로필은 카테고리 LV와 L의 languages만 있다.
-function highest(profile: LvAnyProfile, code: LvCategoryCode): LvLineValue {
-  const { lv } = profile.categories[code];
-  if (lv === null) return "unknown";
-  const values = [lv];
-  if (code === "L")
-    values.push(...Object.values(profile.categories.L.languages));
-  if (profile.schema === "lv-stat-profile/2")
-    for (const map of subLevels(profile, code))
-      for (const item of Object.values(map))
-        if (item.lv !== null) values.push(item.lv);
-  return Math.max(...values);
-}
-
-// 2판 카테고리의 기술·종류·갈래 칸과, L이 아니면 언어 칸(L의 언어 값은 languages에 있다).
-function subLevels(
-  profile: LvProfileV2,
-  code: LvCategoryCode,
-): Record<string, LvSubLevel>[] {
-  if (code === "L") {
-    const { byTech, byKind, byBranch } = profile.categories.L;
-    return [byTech, byKind, byBranch];
-  }
-  const { byTech, byKind, byBranch, byLanguage } = profile.categories[code];
-  return [byTech, byKind, byBranch, byLanguage];
-}
-
 // 맵의 자기 칸만 읽는다(JSON 키가 constructor·toString 같아도 Object.prototype을 읽지 않게).
 function entry(
   map: Record<string, LvSubLevel>,
   key: string,
 ): LvSubLevel | undefined {
   return Object.hasOwn(map, key) ? map[key] : undefined;
-}
-
-// 모름이 아닌 후보 중 가장 큰 값. 모두 모름이면 모름.
-function best(candidates: LvLineValue[]): LvLineValue {
-  const known = candidates.filter(
-    (value): value is number => value !== "unknown",
-  );
-  return known.length ? Math.max(...known) : "unknown";
 }

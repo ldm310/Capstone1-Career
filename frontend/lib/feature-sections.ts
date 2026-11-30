@@ -1,3 +1,5 @@
+import { analysisEvidenceHref } from "./lv-evidence-navigation";
+
 export const featureSections = {
   comparison: {
     path: "/comparison",
@@ -7,6 +9,13 @@ export const featureSections = {
   },
   evidence: {
     path: "/comparison/evidence",
+    title: "공고별 역량 근거",
+    description:
+      "공고의 요구사항에 내 분석 결과가 어떻게 반영됐는지 확인하세요.",
+    tabs: [["evidence", "공고별 역량 근거"]],
+  },
+  analysisEvidence: {
+    path: analysisEvidenceHref,
     title: "역량 근거",
     description: "분석에 반영된 활동을 확인하세요.",
     tabs: [["evidence", "역량 근거"]],

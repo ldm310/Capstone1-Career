@@ -175,11 +175,14 @@ export async function latestJob(
   return latest;
 }
 
+export type LvReadMode = "tolerant" | "strict";
+
 // 그 사람의 마지막 분석 결과(프로필 1판 또는 2판). 파일 이름은 profileKey뿐이고, 파일이 없거나 깨졌거나,
-// 안의 사람이 다르거나, CONTRACT 모양이 아니면 null이다(점수 계산과 화면이 모양을 믿고 읽는다).
+// 안의 사람이 다르거나, CONTRACT 모양이 아니면 기본값은 null이다. strict에서는 부재만 null이다.
 export async function readProfile(
   namespace: string,
   subjectId: string,
+  mode: LvReadMode = "tolerant",
 ): Promise<LvAnyProfile | null> {
   const value = await readJson(
     path.join(
@@ -187,9 +190,11 @@ export async function readProfile(
       "profiles",
       `${profileKey(namespace, subjectId)}.json`,
     ),
+    mode,
   );
   if (value === null) return null;
   if (isProfileOf(value, namespace, subjectId)) return value;
+  if (mode === "strict") throw new Error("Invalid LV profile");
   // 있는 파일을 모양 때문에 버린다. 첫 배포에서 작업자와 약속이 어긋나면 보이게 서버 기록에 한 줄 남긴다(경로·내용은 남기지 않음).
   console.error("LV profile ignored", { error: "ShapeMismatch" });
   return null;
@@ -385,8 +390,11 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export const isMissing = (error: unknown) =>
   error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT";
 
-// 파일이 없거나 JSON이 깨졌으면 null. 그 밖의 읽기 오류(권한 등)는 그대로 던진다.
-export async function readJson(file: string): Promise<unknown> {
+// 파일 부재는 null이다. strict는 JSON 파손·null 문서를 오류로 구분한다.
+export async function readJson(
+  file: string,
+  mode: LvReadMode = "tolerant",
+): Promise<unknown> {
   let text: string;
   try {
     text = await readFile(file, "utf8");
@@ -394,9 +402,13 @@ export async function readJson(file: string): Promise<unknown> {
     if (isMissing(error)) return null;
     throw error;
   }
+  let value: unknown;
   try {
-    return JSON.parse(text);
+    value = JSON.parse(text);
   } catch {
-    return null;
+    // 구문 오류 메시지에 파일 내용이 포함될 수 있으므로 전달하지 않는다.
+    value = null;
   }
+  if (value === null && mode === "strict") throw new Error("Invalid LV JSON");
+  return value;
 }

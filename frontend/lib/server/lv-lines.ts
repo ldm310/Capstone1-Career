@@ -8,6 +8,7 @@ import {
   isTime,
   lvDataDir,
   readJson,
+  type LvReadMode,
 } from "@/lib/server/lv-stat";
 import type {
   LvCategoryCode,
@@ -22,7 +23,7 @@ import type {
 
 // 공고 줄 기록·공고 색인·점검 숫자(약속 C2) 읽기. 작업자(lv-stat/service/lines.py·mapping.py)가
 // <CAREER_DATA_DIR>/lv-stat/lines/ 아래에 쓰고 웹은 읽기만 한다. 읽는 파일 이름은 lineKey(소문자 16진수 64자)와
-// postings.json·report.json뿐이다. 파일이 없거나 반쯤 쓴 JSON이면 null이고, 그 밖의 읽기 오류는 던진다(readJson).
+// postings.json·report.json뿐이다. 기본 모드에서는 파일이 없거나 반쯤 쓴 JSON이면 null이다.
 // 모양 때문에 버린 것은 서버 기록에 한 줄 남긴다(경로·키·글은 남기지 않는다).
 
 export function linesDir() {
@@ -57,9 +58,10 @@ export async function readLineRecord(
 // 키 꼴이 틀리면 경로를 만들지 않고 null이다. 파일이 없으면 null, 있는데 모양이 틀리면 false(버린 기록)다.
 async function lineRecordFile(
   lineKey: string,
+  mode: LvReadMode = "tolerant",
 ): Promise<LvLineRecord | null | false> {
   if (!lineKeyPattern.test(lineKey)) return null;
-  const value = await readJson(path.join(linesDir(), `${lineKey}.json`));
+  const value = await readJson(path.join(linesDir(), `${lineKey}.json`), mode);
   if (value === null) return null;
   return isLineRecord(value, lineKey) ? value : false;
 }
@@ -110,10 +112,13 @@ function isListOf(
   );
 }
 
-export async function readPostingIndex(): Promise<LvPostingIndex | null> {
-  const value = await readJson(path.join(linesDir(), "postings.json"));
+export async function readPostingIndex(
+  mode: LvReadMode = "tolerant",
+): Promise<LvPostingIndex | null> {
+  const value = await readJson(path.join(linesDir(), "postings.json"), mode);
   if (value === null) return null;
   if (isPostingIndex(value)) return value;
+  if (mode === "strict") throw new Error("Invalid LV posting index");
   console.error("LV posting index ignored", { error: "ShapeMismatch" });
   return null;
 }
@@ -141,7 +146,10 @@ function isPostingIndex(value: unknown): value is LvPostingIndex {
 
 // 그 공고의 줄 기록. 백엔드 공고 id("be:<번호>")가 아니면 파일을 읽지 않는다. 색인에 없으면 not_mapped_yet이다.
 // lines는 그 공고의 서로 다른 줄 키 수(뺀 줄·기록이 없는 줄 포함)이고, records는 읽은 기록을 색인 차례로 둔다.
-export async function postingLines(jobId: string): Promise<{
+export async function postingLines(
+  jobId: string,
+  mode: LvReadMode = "tolerant",
+): Promise<{
   status: "mapped" | "not_mapped_yet";
   lines: number;
   records: LvLineRecord[];
@@ -149,12 +157,15 @@ export async function postingLines(jobId: string): Promise<{
   const id = backendJobId.exec(jobId)?.[1];
   // 색인을 읽을 때 칸마다 jobId가 "be:" + 번호이고 lineKeys가 줄 키 목록인지 봤다.
   const entry =
-    id === undefined ? undefined : (await readPostingIndex())?.postings[id];
+    id === undefined ? undefined : (await readPostingIndex(mode))?.postings[id];
   if (!entry) return { status: "not_mapped_yet", lines: 0, records: [] };
   const keys = [...new Set(entry.lineKeys)];
   const found = await Promise.all(
-    keys.map((lineKey) => lineRecordFile(lineKey)),
+    keys.map((lineKey) => lineRecordFile(lineKey, mode)),
   );
+  // 색인이 가리킨 줄 하나라도 누락·손상되면 일부 줄의 평균을 정상 근거로 표시할 수 없다.
+  if (mode === "strict" && found.some((record) => !record))
+    throw new Error("Invalid LV posting line");
   const dropped = found.filter((record) => record === false).length;
   // 있는 기록을 모양 때문에 버렸다. 작업자와 약속이 어긋나면 보이게 수만 한 줄 남긴다.
   if (dropped > 0) console.error("LV line records ignored", { count: dropped });

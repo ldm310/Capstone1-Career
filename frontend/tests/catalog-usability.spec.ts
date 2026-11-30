@@ -2,6 +2,11 @@ import { test, expect } from "@playwright/test";
 import { fixtureJobs, mockPublicJobs } from "./public-jobs-fixture";
 import { catalogState, catalogUrl } from "../lib/catalog-navigation";
 import { loginDestination } from "../lib/login-destination";
+import {
+  comparisonHref,
+  evidenceHref,
+  evidenceJobId,
+} from "../lib/lv-evidence-navigation";
 
 test("catalog state round trips and login destinations reject external or executable targets", () => {
   const state = catalogState(
@@ -21,9 +26,51 @@ test("catalog state round trips and login destinations reject external or execut
     "/jobs\n//evil.example",
   ])
     expect(loginDestination(target)).toBe("/analysis");
+  expect(loginDestination("/analysis/evidence?job=be%3A7&member=other")).toBe(
+    "/analysis/evidence",
+  );
   expect(loginDestination("/jobs?job=fixture-0&view=stats")).toBe(
     "/jobs?job=fixture-0&view=stats",
   );
+});
+
+test("로그인 뒤 공고 근거는 공고 미지정과 잘못된 번호를 구분한다", () => {
+  const route = "/comparison/evidence";
+  expect(loginDestination(route)).toBe(route);
+  expect(loginDestination(route + "?job=be%3A73&member=other")).toBe(
+    route + "?job=be%3A73",
+  );
+  for (const query of [
+    "?job=",
+    "?job=be%3A0",
+    "?job=be%3A1&job=be%3A2",
+    "?job=board%3Asynthetic-key",
+  ]) {
+    expect.soft(loginDestination(route + query), query).toBe("/comparison");
+  }
+});
+
+test("공고 근거 조회는 백엔드 공고 번호 하나만 받는다", () => {
+  expect(evidenceJobId("be:73")).toBe("be:73");
+  expect(evidenceHref("board:synthetic-key")).toBe(
+    "/comparison/evidence?job=board%3Asynthetic-key",
+  );
+  expect(comparisonHref("board:synthetic-key")).toBe(
+    "/jobs?job=board%3Asynthetic-key&view=stats",
+  );
+  expect(evidenceJobId(["be:1"])).toBe("be:1");
+  for (const id of [
+    null,
+    [],
+    ["be:1", "be:2"],
+    "",
+    "be:0",
+    "be:01",
+    "be:9007199254740992",
+    "dummy:sample",
+  ]) {
+    expect(evidenceJobId(id)).toBeNull();
+  }
 });
 
 test("filters, page size, page and scroll survive a detail visit, refresh and browser back", async ({

@@ -132,3 +132,25 @@ test("pipeline role and posting categories keep their meaning", () => {
     toPublicJob({ ...make("백엔드"), skillCategories: null })?.skillCategories,
   ).toBeNull();
 });
+
+test("공개 상세는 다른 공고 번호의 백엔드 응답을 반환하지 않는다", async () => {
+  const { backendJob } = await import("@/lib/server/backend-jobs");
+  const { mock } = await import("node:test");
+  const originalBase = process.env.BACKEND_URL;
+  const originalDb = process.env.CAREER_PROFILE_DATABASE_URL;
+  process.env.BACKEND_URL = "http://synthetic.invalid";
+  delete process.env.CAREER_PROFILE_DATABASE_URL;
+  const fetch = mock.method(globalThis, "fetch", async () =>
+    Response.json(detail),
+  );
+  try {
+    expect(await backendJob(37)).toBeNull();
+    expect(fetch.mock.callCount()).toBe(1);
+  } finally {
+    fetch.mock.restore();
+    if (originalBase === undefined) delete process.env.BACKEND_URL;
+    else process.env.BACKEND_URL = originalBase;
+    if (originalDb !== undefined)
+      process.env.CAREER_PROFILE_DATABASE_URL = originalDb;
+  }
+});
