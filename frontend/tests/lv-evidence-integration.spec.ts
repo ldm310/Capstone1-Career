@@ -7,6 +7,7 @@ import path from "node:path";
 import type { LvEvidenceResponse, LvMemberEvidence } from "@/types/lv-evidence";
 import type { LvProfileV2 } from "@/types/lv-stat";
 import {
+  loadContractModule,
   fakeRouteSession,
   registerServerOnlyHook,
 } from "./fixtures/contract-hooks";
@@ -79,7 +80,7 @@ test.afterEach(async () => {
 });
 
 async function get(): Promise<LvEvidenceResponse> {
-  const { GET } = await import("@/app/api/lv-stat/evidence/route");
+  const { GET } = loadContractModule("@/app/api/lv-stat/evidence/route");
   const response = await GET();
   expect(response.status).toBe(200);
   return response.json();
@@ -247,7 +248,7 @@ test.describe("본인 근거 화면 통합", () => {
     const harness = await buildEvidenceHarness();
     await writeProfile(dir, original);
     await page.route("**/api/lv-stat/evidence", async (route) => {
-      const { GET } = await import("@/app/api/lv-stat/evidence/route");
+      const { GET } = loadContractModule("@/app/api/lv-stat/evidence/route");
       const response = await GET();
       await route.fulfill({
         status: response.status,

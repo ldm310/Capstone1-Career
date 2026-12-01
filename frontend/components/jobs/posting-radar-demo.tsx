@@ -1,0 +1,330 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { ArrowRight, FileText, GitBranch } from "lucide-react";
+import { visibleSkillCategories } from "@/lib/skill-categories";
+import {
+  demoAxisLevel,
+  demoOverviewLevels,
+  demoPostingScore,
+  type DemoLvEvidence,
+  type DemoPostingAxis,
+  type DemoPostingBenchmark,
+} from "@/mock/posting-radar-demo";
+import {
+  FitScore,
+  PostingRadarChart,
+  type RadarReference,
+} from "./posting-radar-chart";
+
+const profile = new Map(Object.entries(demoOverviewLevels));
+const overview = visibleSkillCategories.map((category) => ({
+  id: category.code,
+  name: category.name,
+  labels: category.label,
+  level: profile.get(category.code)!,
+}));
+const strongest = overview.reduce((best, axis) =>
+  axis.level > best.level ? axis : best,
+);
+const benchmarkNames = {
+  successful: "합격자 평균",
+  competitors: "경쟁자 평균",
+};
+export function DemoEvidenceSources({ axis }: { axis: DemoPostingAxis }) {
+  const sources = new Map<string, DemoLvEvidence[]>();
+  for (const item of axis.evidence) {
+    const key = JSON.stringify([item.kind, item.project, item.document]);
+    const items = sources.get(key);
+    if (items) items.push(item);
+    else sources.set(key, [item]);
+  }
+  return (
+    <div className="posting-source-grid">
+      {Array.from(sources, ([key, items]) => {
+        const { kind, project, document } = items[0];
+        const Icon = kind === "GitHub" ? GitBranch : FileText;
+        const title = `${project} 프로젝트에서 찾은 근거`;
+        return (
+          <article key={key} className="posting-source-card" aria-label={title}>
+            <div className="posting-source-meta">
+              <span className="posting-source-kind">
+                <Icon aria-hidden="true" size={16} />
+                {kind}
+              </span>
+              <span className="posting-source-document">{document}</span>
+            </div>
+            <h5>{title}</h5>
+            <ul className="posting-source-findings">
+              {items.map((item, index) => (
+                <li key={`${item.location}-${item.criterion}-${index}`}>
+                  <div className="posting-finding-heading">
+                    <strong>{item.criterion}</strong>
+                    <span>
+                      {item.points.toFixed(1)} / {item.maxPoints}점
+                    </span>
+                  </div>
+                  <p>{item.observation}</p>
+                  <div className="posting-finding-location">
+                    <span>출처</span>
+                    {kind === "GitHub" ? (
+                      <code>{item.location}</code>
+                    ) : (
+                      <span>{`${document}, ${item.location}`}</span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+function LevelEvidence({ axis }: { axis: DemoPostingAxis }) {
+  return (
+    <section
+      className="posting-level-evidence"
+      aria-label="LV 산정 근거"
+      aria-live="polite"
+      id="posting-level-evidence"
+    >
+      <header>
+        <div>
+          <h4>{axis.label} 근거</h4>
+          <p>{axis.requirement}</p>
+        </div>
+        <strong className="posting-level-total">
+          LV {demoAxisLevel(axis).toFixed(1)} / 5
+        </strong>
+      </header>
+      <DemoEvidenceSources axis={axis} />
+    </section>
+  );
+}
+
+export function PostingRadarDemo({
+  axes,
+  benchmarks,
+}: {
+  axes: DemoPostingAxis[];
+  benchmarks: DemoPostingBenchmark[];
+}) {
+  const [view, setView] = useState<"overview" | "posting">("overview");
+  const [selectedAxis, setSelectedAxis] = useState(axes[0].label);
+  const specific = view === "posting";
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  const moveFocus = useRef(false);
+  const openDetail = () => {
+    moveFocus.current = true;
+    setView("posting");
+  };
+  useEffect(() => {
+    if (specific && moveFocus.current) {
+      detailHeading.current?.focus({ preventScroll: true });
+      moveFocus.current = false;
+    }
+  }, [specific]);
+  const selected = axes.find((axis) => axis.label === selectedAxis) ?? axes[0];
+  const chart = specific
+    ? axes.map((axis) => ({
+        id: axis.label,
+        name: axis.label,
+        labels: [axis.label],
+        level: demoAxisLevel(axis),
+      }))
+    : overview;
+  const eligible = benchmarks
+    .map(
+      ({
+        kind,
+        count,
+        levels,
+        overviewLevels,
+      }): RadarReference & { count: number } => ({
+        kind,
+        count,
+        levels: specific ? levels : overviewLevels,
+      }),
+    )
+    .filter(
+      ({ count, levels }) =>
+        count >= 3 &&
+        chart.every(({ id }) => {
+          const value = levels[id];
+          return (
+            typeof value === "number" &&
+            Number.isFinite(value) &&
+            value >= 0 &&
+            value <= 5
+          );
+        }),
+    );
+  const reference =
+    eligible.find(({ kind }) => kind === "successful") ??
+    eligible.find(({ kind }) => kind === "competitors");
+  const referenceName = reference ? benchmarkNames[reference.kind] : undefined;
+  const { score } = demoPostingScore(axes);
+
+  return (
+    <section
+      className="personal-job-comparison posting-radar-demo"
+      aria-label="예시 역량 비교"
+    >
+      <div className="posting-radar-demo-header">
+        <div className="posting-radar-report-heading">
+          <h3>역량 비교</h3>
+          <Link
+            href="/analysis/evidence?demo=radar"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            역량 근거 보고서 <span aria-hidden="true">↗</span>
+          </Link>
+        </div>
+        <div
+          className="posting-radar-options"
+          role="group"
+          aria-label="다각형 보기"
+        >
+          <button
+            type="button"
+            aria-pressed={!specific}
+            onClick={() => setView("overview")}
+          >
+            기본 역량
+          </button>
+          <button
+            type="button"
+            aria-pressed={specific}
+            onClick={() => setView("posting")}
+          >
+            공고 전용 역량
+          </button>
+        </div>
+      </div>
+      <div className="posting-radar-demo-body">
+        <div className="posting-radar-card">
+          <h4 ref={detailHeading} tabIndex={specific ? -1 : undefined}>
+            {specific ? "이 공고의 전용 카테고리" : "내 기본 역량"}
+          </h4>
+          <PostingRadarChart
+            axes={chart}
+            highlight={specific ? selected.label : strongest.id}
+            label={specific ? "공고 전용 카테고리 LV" : "기본 역량 LV"}
+            samples={overview.length * axes.length}
+            onSelect={specific ? setSelectedAxis : undefined}
+            onHighlightAction={specific ? undefined : openDetail}
+            reference={reference}
+          />
+          <div className="posting-benchmark">
+            <ul
+              className="posting-benchmark-legend"
+              aria-label="다각형 비교 범례"
+            >
+              <li>
+                <i aria-hidden="true" />내 LV
+              </li>
+              {reference && (
+                <li className="posting-benchmark-reference">
+                  <i aria-hidden="true" />
+                  {referenceName} (총 {reference.count}명)
+                </li>
+              )}
+            </ul>
+            {reference?.kind === "competitors" && (
+              <p>이 공고에 합격자 자료가 없어 경쟁자 평균을 표시합니다.</p>
+            )}
+            {!reference && (
+              <p>이 공고의 비교 데이터가 아직 충분하지 않습니다.</p>
+            )}
+          </div>
+        </div>
+        {specific ? (
+          <div className="posting-radar-result">
+            <FitScore score={score} />
+            <div className="posting-radar-key">
+              <h4>세부 역량과 근거</h4>
+              <ul className="posting-radar-skills">
+                {axes.map((axis) => {
+                  const level = demoAxisLevel(axis);
+                  const average = reference?.levels[axis.label];
+                  return (
+                    <li key={axis.label}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAxis(axis.label)}
+                        aria-pressed={selected.label === axis.label}
+                        aria-controls="posting-level-evidence"
+                      >
+                        <span className="posting-skill-name">
+                          <strong>{axis.label}</strong>
+                          <small>{axis.evidence.length}개 근거</small>
+                        </span>
+                        <span className="posting-skill-levels">
+                          <b>내 LV {level.toFixed(1)}</b>
+                          {average !== undefined && (
+                            <span className="posting-skill-average">
+                              {referenceName} {average.toFixed(1)}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </div>
+        ) : (
+          <div className="posting-radar-key posting-radar-overview">
+            <h4>기본 역량별 LV</h4>
+            <button
+              type="button"
+              className="posting-strongest-action"
+              onClick={openDetail}
+            >
+              <span className="posting-strongest-title">
+                <span>가장 높은 역량</span>
+                <strong>{strongest.name}</strong>
+              </span>
+              <span className="posting-skill-levels">
+                <b>내 LV {strongest.level.toFixed(1)}</b>
+                {reference && (
+                  <span className="posting-skill-average">
+                    {referenceName} {reference.levels[strongest.id]?.toFixed(1)}
+                  </span>
+                )}
+              </span>
+              <span className="posting-strongest-cta">
+                세부 분석 보기 <ArrowRight aria-hidden="true" size={16} />
+              </span>
+            </button>
+            <ul>
+              {overview
+                .filter((axis) => axis.id !== strongest.id)
+                .map((axis) => (
+                  <li key={axis.id}>
+                    <span>{axis.name}</span>
+                    <span className="posting-skill-levels">
+                      <b>내 LV {axis.level.toFixed(1)}</b>
+                      {reference && (
+                        <span className="posting-skill-average">
+                          {referenceName}{" "}
+                          {reference.levels[axis.id]?.toFixed(1)}
+                        </span>
+                      )}
+                    </span>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      {specific && <LevelEvidence axis={selected} />}
+    </section>
+  );
+}

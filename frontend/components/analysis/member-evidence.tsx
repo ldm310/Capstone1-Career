@@ -11,6 +11,10 @@ import {
   type KeyboardEvent,
 } from "react";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
+import type { DemoReportItem } from "@/mock/analysis-report-demo";
+import { visibleSkillCategories } from "@/lib/skill-categories";
+import type { LvCategoryCode } from "@/types/lv-stat";
+import { BasicLvSummary } from "./basic-lv-summary";
 import type {
   LvEvidenceCategory,
   LvEvidenceItem,
@@ -19,6 +23,11 @@ import type {
 } from "@/types/lv-evidence";
 
 const numbers = new Intl.NumberFormat("ko-KR");
+const unmeasured = visibleSkillCategories.map(({ code, name }) => ({
+  code: code as LvCategoryCode,
+  name,
+  lv: null,
+}));
 const dates = new Intl.DateTimeFormat("ko-KR", {
   year: "numeric",
   month: "2-digit",
@@ -81,7 +90,102 @@ function RepositoryLink({
   );
 }
 
-function ItemDetail({ item, id }: { item: LvEvidenceItem; id: string }) {
+function FileFindings({
+  findings,
+}: {
+  findings: NonNullable<DemoReportItem["findings"]>;
+}) {
+  const sources = new Map<string, typeof findings>();
+  for (const finding of findings) {
+    const key = JSON.stringify([
+      finding.kind,
+      finding.project,
+      finding.document,
+    ]);
+    const group = sources.get(key);
+    if (group) group.push(finding);
+    else sources.set(key, [finding]);
+  }
+  return (
+    <section className="evidence-block" aria-label="프로젝트별 분석 내역">
+      <div className="evidence-files-heading">
+        <h4>프로젝트별 분석 내역</h4>
+        <span>근거 출처 {numbers.format(sources.size)}개</span>
+      </div>
+      <ul className="evidence-file-list" aria-label="반영된 근거 출처">
+        {Array.from(sources, ([key, group], index) => {
+          const { project, kind, document } = group[0];
+          return (
+            <li key={key}>
+              <details open={index === 0}>
+                <summary>
+                  <span>
+                    <strong>{project}</strong>
+                    <small>
+                      {kind}, 근거 {group.length}건
+                    </small>
+                  </span>
+                </summary>
+                {document !== project && (
+                  <p className="evidence-file-document">{document}</p>
+                )}
+                {group.map((finding) => {
+                  const separator = finding.location.lastIndexOf("/");
+                  const folder =
+                    separator < 0
+                      ? "저장소 최상위"
+                      : finding.location.slice(0, separator);
+                  const file = finding.location.slice(separator + 1);
+                  return (
+                    <dl key={`${finding.location}:${finding.method}`}>
+                      {kind === "GitHub" ? (
+                        <>
+                          <div>
+                            <dt>폴더</dt>
+                            <dd>
+                              <code>{folder}</code>
+                            </dd>
+                          </div>
+                          <div>
+                            <dt>파일</dt>
+                            <dd>
+                              <code>{file}</code>
+                            </dd>
+                          </div>
+                        </>
+                      ) : (
+                        <div>
+                          <dt>위치</dt>
+                          <dd>{finding.location}</dd>
+                        </div>
+                      )}
+                      <div>
+                        <dt>분석 기준</dt>
+                        <dd>{finding.method}</dd>
+                      </div>
+                      <div>
+                        <dt>확인한 작업</dt>
+                        <dd>{finding.result}</dd>
+                      </div>
+                    </dl>
+                  );
+                })}
+              </details>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function ItemDetail({ item, id }: { item: DemoReportItem; id: string }) {
+  const repositories = new Set([
+    ...item.sources.map(({ name }) => name.toLowerCase()),
+    ...(item.checks ?? []).flatMap(({ repositories }) =>
+      repositories.map(({ name }) => name.toLowerCase()),
+    ),
+  ]);
   return (
     <section
       id={id}
@@ -90,6 +194,14 @@ function ItemDetail({ item, id }: { item: LvEvidenceItem; id: string }) {
     >
       <h3 id={id + "-title"}>{item.label} 근거</h3>
       <p>{item.explanation}</p>
+      {!!item.findings?.length && (
+        <FileFindings key={item.id} findings={item.findings} />
+      )}
+      {repositories.size > 0 && (
+        <p className="evidence-repository-count">
+          이 항목의 근거 저장소 {numbers.format(repositories.size)}개
+        </p>
+      )}
       {item.details.length > 0 && (
         <dl className="evidence-facts">
           {item.details.map((detail) => (
@@ -279,10 +391,12 @@ function EvidenceResult({
   evidence,
   selection,
   onSelect,
+  showChart,
 }: {
   evidence: LvMemberEvidence;
   selection: Selection;
   onSelect: (selection: Selection) => void;
+  showChart?: boolean;
 }) {
   const { categories } = evidence;
   const code = selection.code;
@@ -314,6 +428,13 @@ function EvidenceResult({
   }
   return (
     <>
+      <header className="evidence-report-heading">
+        <h2>기본 역량 분석 결과</h2>
+        <span>
+          분석한 저장소 {numbers.format(evidence.repositoriesAnalyzed)}개
+        </span>
+      </header>
+      {showChart && <BasicLvSummary categories={categories} />}
       <div role="tablist" aria-label="역량 카테고리" className="evidence-tabs">
         {categories.map((category, index) => (
           <button
@@ -324,11 +445,16 @@ function EvidenceResult({
             data-focus-key={"tab:" + category.code}
             aria-controls={"evidence-panel-" + category.code}
             aria-selected={category.code === code}
+            aria-label={category.name}
+            aria-describedby={"evidence-score-" + category.code}
             tabIndex={category.code === code ? 0 : -1}
             onKeyDown={(event) => moveTab(event, index)}
             onClick={() => selectCategory(category.code)}
           >
-            {category.name}
+            <span>{category.name}</span>
+            <strong id={"evidence-score-" + category.code}>
+              {category.lv === null ? "미산정" : `LV ${category.lv.toFixed(1)}`}
+            </strong>
           </button>
         ))}
       </div>
@@ -360,11 +486,34 @@ function EvidenceResult({
             "분석일 정보 없음"
           )}
         </span>
-        <span>
-          분석한 저장소 {numbers.format(evidence.repositoriesAnalyzed)}개
-        </span>
       </footer>
     </>
+  );
+}
+
+export function MemberEvidencePreview({
+  evidence,
+  showChart,
+}: {
+  evidence: LvMemberEvidence;
+  showChart?: boolean;
+}) {
+  const [selection, setSelection] = useState(() =>
+    resolveSelection(evidence, { code: "B" }),
+  );
+  return (
+    <div
+      className={
+        showChart ? "member-evidence member-evidence-inline" : "member-evidence"
+      }
+    >
+      <EvidenceResult
+        evidence={evidence}
+        selection={selection}
+        onSelect={(next) => setSelection(resolveSelection(evidence, next))}
+        showChart={showChart}
+      />
+    </div>
   );
 }
 
@@ -372,7 +521,9 @@ type EvidenceState =
   | { status: "loading" | "error" }
   | { status: "ready"; evidence: LvMemberEvidence | null };
 
-export function MemberEvidence() {
+export function MemberEvidence({
+  showChart = false,
+}: { showChart?: boolean } = {}) {
   const [state, setState] = useState<EvidenceState>({ status: "loading" });
   const [selection, setSelection] = useState<Selection>({});
   const container = useRef<HTMLDivElement>(null);
@@ -390,6 +541,11 @@ export function MemberEvidence() {
           cache: "no-store",
           signal: controller.signal,
         });
+        if (showChart && response.status === 404) {
+          if (!controller.signal.aborted)
+            setState({ status: "ready", evidence: null });
+          return;
+        }
         if (!response.ok) throw new Error();
         const data: LvEvidenceResponse = await response.json();
         if (data.evidence !== null && !Array.isArray(data.evidence?.categories))
@@ -424,7 +580,7 @@ export function MemberEvidence() {
       window.removeEventListener("focus", refreshSession);
       window.removeEventListener("career:account", refreshSession);
     };
-  }, [attempt, reload]);
+  }, [attempt, reload, showChart]);
   useLayoutEffect(() => {
     if (state.status === "loading") return;
     const key = focusKey.current;
@@ -448,15 +604,36 @@ export function MemberEvidence() {
     );
   if (state.status === "ready" && state.evidence)
     return (
-      <div ref={container} className="member-evidence">
+      <div
+        ref={container}
+        className={
+          showChart
+            ? "member-evidence member-evidence-inline"
+            : "member-evidence"
+        }
+      >
         <EvidenceResult
           evidence={state.evidence}
           selection={selection}
           onSelect={(next) =>
             setSelection(resolveSelection(state.evidence, next))
           }
+          showChart={showChart}
         />
       </div>
+    );
+  if (showChart && state.status === "ready")
+    return (
+      <section
+        className="member-evidence member-evidence-inline"
+        aria-label="기본 역량 분석 결과"
+      >
+        <header className="evidence-report-heading">
+          <h2>기본 역량 분석 결과</h2>
+        </header>
+        <p>기본 역량 LV는 GitHub 계정 분석을 완료하면 표시돼요.</p>
+        <BasicLvSummary categories={unmeasured} />
+      </section>
     );
   return (
     <div className="member-evidence evidence-message">

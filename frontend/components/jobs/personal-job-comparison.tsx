@@ -19,7 +19,9 @@ import type { Workspace } from "@/types/workspace";
 import type { SkillReview } from "@/types/growth";
 import type { DisplayPostingRow, PublicPostingLevels } from "@/types/lv-public";
 import type { PostingLevels } from "@/types/posting-level";
+import type { LvPostingEvidence } from "@/types/lv-posting-evidence";
 import { SavedLevelRadar } from "./saved-level-radar";
+import { PostingRadarAnalysis } from "./posting-radar-analysis";
 import { RadarPoint } from "./radar-point";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
 
@@ -38,6 +40,7 @@ interface Result {
   error?: string;
   keywordError?: string;
   saved?: DisplayLevels;
+  postingEvidence?: LvPostingEvidence;
   levelError?: string;
 }
 
@@ -298,6 +301,25 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
         current.levelError = "저장된 LV를 불러오지 못했습니다.";
       }
       if (controller.signal.aborted) return;
+      const usePostingRadar =
+        current.saved?.source === "LV_STAT" &&
+        /^be:[1-9]\d*$/.test(jobId) &&
+        !current.example &&
+        !current.saved.sources.some(({ simulated }) => simulated);
+      if (usePostingRadar) {
+        const posting = await read(
+          `/api/lv-stat/posting-evidence?jobId=${encodeURIComponent(jobId)}&view=radar`,
+        ).catch(() => null);
+        if (controller.signal.aborted) return;
+        if (posting?.response.ok) {
+          const evidence = posting.data.evidence as
+            LvPostingEvidence | undefined;
+          if (evidence?.jobId === jobId && evidence.radar) {
+            setResult({ ...current, postingEvidence: evidence });
+            return;
+          }
+        }
+      }
       const [career, growth] = await Promise.allSettled([
         read("/api/career"),
         read("/api/growth"),
@@ -373,6 +395,11 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
               </p>
               <Link href={loginUrl}>로그인, 회원가입</Link>
             </div>
+          ) : current.postingEvidence?.radar ? (
+            <PostingRadarAnalysis
+              evidence={current.postingEvidence}
+              radar={current.postingEvidence.radar}
+            />
           ) : !current.sourceCount ? (
             <div className="personal-comparison-message">
               <h3>분석 자료 미등록</h3>

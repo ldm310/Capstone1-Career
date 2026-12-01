@@ -35,6 +35,7 @@ import type {
   LvProfile,
 } from "@/types/lv-stat";
 import {
+  loadContractModule,
   captureErrors,
   closeDb,
   registerServerOnlyHook,
@@ -452,7 +453,7 @@ test.describe("store", () => {
   const profilesDir = () => path.join(lvDir(), "profiles");
 
   test.beforeAll(async () => {
-    store = await import("@/lib/server/lv-stat");
+    store = loadContractModule("@/lib/server/lv-stat");
   });
 
   test.beforeEach(async () => {
@@ -1080,7 +1081,10 @@ test.describe("store", () => {
       input: "https://github.com/synthetic-user/../../profiles/decoy",
     });
     expect(job.id).toMatch(uuidV4);
-    expect((await readdir(lvDir())).sort()).toEqual([".queue-admission.sqlite", "jobs"]);
+    expect((await readdir(lvDir())).sort()).toEqual([
+      ".queue-admission.sqlite",
+      "jobs",
+    ]);
     expect(await readdir(jobsDir())).toEqual([`${job.id}.json`]);
     await workerUpdate(job.id, { status: "failed", stage: "실패" });
     // 이름이 uuid v4 .json이 아니거나 안의 id가 이름과 다른 요청 파일은 읽지 않는다(작업자 list_jobs와 같음).
@@ -1212,8 +1216,8 @@ test.describe("job keywords", () => {
       server.listen(0, "127.0.0.1", resolve),
     );
     backend = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    ({ jobKeywords } = await import("@/lib/server/job-keywords"));
-    ({ GET } = await import("@/app/api/jobs/keywords/route"));
+    ({ jobKeywords } = loadContractModule("@/lib/server/job-keywords"));
+    ({ GET } = loadContractModule("@/app/api/jobs/keywords/route"));
   });
 
   test.afterAll(async () => {
@@ -1706,11 +1710,13 @@ test.describe("profile levels", () => {
           context,
         ),
     });
-    ({ profilePostingLevels } = await import("@/lib/server/profile-levels"));
-    ({ GET } = await import("@/app/api/jobs/my-levels/route"));
+    ({ profilePostingLevels } = loadContractModule(
+      "@/lib/server/profile-levels",
+    ));
+    ({ GET } = loadContractModule("@/app/api/jobs/my-levels/route"));
     // route의 store만 가짜다. 경쟁자 평균(lib/server/lv-competitors.ts)과 시험은 진짜 store.ts의 SQLite를 쓴다.
-    realStore = await import("@/lib/server/store");
-    ({ demoAccount } = await import("@/lib/server/demo-account"));
+    realStore = loadContractModule("@/lib/server/store");
+    ({ demoAccount } = loadContractModule("@/lib/server/demo-account"));
   });
 
   test.afterAll(async () => {
@@ -2399,9 +2405,9 @@ test.describe("analysis api", () => {
           context,
         ),
     });
-    realStore = await import("@/lib/server/store");
-    ({ demoAccount } = await import("@/lib/server/demo-account"));
-    ({ GET, POST } = await import("@/app/api/lv-stat/analysis/route"));
+    realStore = loadContractModule("@/lib/server/store");
+    ({ demoAccount } = loadContractModule("@/lib/server/demo-account"));
+    ({ GET, POST } = loadContractModule("@/app/api/lv-stat/analysis/route"));
   });
 
   test.afterAll(async () => {

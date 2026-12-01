@@ -10,6 +10,7 @@ import type { BackendPostingDetail } from "@/lib/server/backend-jobs";
 import type { LvPostingEvidenceResponse } from "@/types/lv-posting-evidence";
 import type { PublicPostingLevels } from "@/types/lv-public";
 import {
+  loadContractModule,
   closeDb,
   fakeRouteSession,
   registerServerOnlyHook,
@@ -157,9 +158,10 @@ const test = base.extend<object, { postingFixture: void }>({
 });
 
 test("두 합성 공고에서 근거의 축·각 줄 반영 점수가 회원 레이더 API와 일치한다", async () => {
-  const evidenceRoute =
-    await import("@/app/api/lv-stat/posting-evidence/route");
-  const levelsRoute = await import("@/app/api/jobs/my-levels/route");
+  const evidenceRoute = loadContractModule(
+    "@/app/api/lv-stat/posting-evidence/route",
+  );
+  const levelsRoute = loadContractModule("@/app/api/jobs/my-levels/route");
   for (const [id, expected] of [
     [
       73,
@@ -172,7 +174,9 @@ test("두 합성 공고에서 근거의 축·각 줄 반영 점수가 회원 레
   ] as const) {
     const query = "?jobId=" + encodeURIComponent("be:" + id);
     const response = await evidenceRoute.GET(
-      new Request(origin + "/api/lv-stat/posting-evidence" + query),
+      new Request(
+        origin + "/api/lv-stat/posting-evidence" + query + "&view=radar",
+      ),
     );
     const radarResponse = await levelsRoute.GET(
       new Request(origin + "/api/jobs/my-levels" + query),
@@ -182,6 +186,20 @@ test("두 합성 공고에서 근거의 축·각 줄 반영 점수가 회원 레
     const { evidence }: LvPostingEvidenceResponse = await response.json();
     const radar: PublicPostingLevels = await radarResponse.json();
     expect(evidence).toMatchObject({ jobId: "be:" + id, status: "ready" });
+    expect(evidence).toMatchObject({
+      radar: {
+        basic: { B: 2, D: 3, E: 0, F: null },
+        fitScore: id === 73 ? 55 : 0,
+        scoredRequirements: id === 73 ? 2 : 1,
+        axes:
+          id === 73
+            ? [
+                { text: mixed, score: 59, label: "Python, Spring" },
+                { text: language, score: 50, label: "Java" },
+              ]
+            : [{ text: database, score: 0, label: "NoSQL" }],
+      },
+    });
     expect(radar).toMatchObject({ jobId: evidence.jobId, source: "LV_STAT" });
     expect(
       evidence.categories.map((c) => [
@@ -217,7 +235,9 @@ test.describe("공고 근거 브라우저 통합", () => {
     page,
   }) => {
     const harness = await buildPostingEvidenceHarness();
-    const { GET } = await import("@/app/api/lv-stat/posting-evidence/route");
+    const { GET } = loadContractModule(
+      "@/app/api/lv-stat/posting-evidence/route",
+    );
     await page.route("**/api/lv-stat/posting-evidence?*", async (route) => {
       const reply = await GET(new Request(route.request().url()));
       await route.fulfill({
