@@ -8,6 +8,7 @@ import { postingEvidenceTechs } from "@/lib/lv-stat/posting-evidence-labels";
 import type { BackendPostingDetail } from "@/lib/server/backend-jobs";
 import type { LvPostingEvidence } from "@/types/lv-posting-evidence";
 import {
+  loadContractModule,
   answer,
   captureErrors,
   fakeRouteSession,
@@ -141,7 +142,9 @@ test.describe("공고별 회원 근거 API", () => {
     await rm(dir, { recursive: true, force: true });
   });
   async function get(query = "jobId=be:11") {
-    const { GET } = await import("@/app/api/lv-stat/posting-evidence/route");
+    const { GET } = loadContractModule(
+      "@/app/api/lv-stat/posting-evidence/route",
+    );
     const result = await answer(
       await GET(
         new Request("http://localhost/api/lv-stat/posting-evidence?" + query),
@@ -158,7 +161,7 @@ test.describe("공고별 회원 근거 API", () => {
     expect((await get()).status).toBe(401);
     session.guest("fixture-guest");
     expect((await get()).status).toBe(401);
-    const { demoAccount } = await import("@/lib/server/demo-account");
+    const { demoAccount } = loadContractModule("@/lib/server/demo-account");
     session.as({ id: "demo", name: "합성", email: demoAccount.email });
     expect((await get()).status).toBe(403);
     session.member("fixture-a");
@@ -401,8 +404,9 @@ test.describe("공고별 회원 근거 API", () => {
 });
 
 test("기술 정의에 있는 이름은 표시하고 임의의 이름은 공개하지 않는다", async () => {
-  const { postingEvidenceCategories } =
-    await import("@/lib/server/lv-posting-evidence");
+  const { postingEvidenceCategories } = loadContractModule(
+    "@/lib/server/lv-posting-evidence",
+  );
   const defs = JSON.parse(
     await readFile(
       path.join(process.cwd(), "../lv-stat/service/defs/techs.json"),

@@ -72,10 +72,13 @@ for (const example of [false, true]) {
   });
 }
 
-test("mixed sources are optional, multiple, submitted once and complete without a standalone LV result", async ({
+test("mixed sources submit once and show saved levels and navigation on completion", async ({
   page,
 }) => {
   await prepare(page);
+  await page.route("**/api/lv-stat/analysis", (route) =>
+    route.fulfill({ json: { job: null, profile: null } }),
+  );
   const sent: string[] = [];
   await page.route("**/api/analyze", async (route) => {
     sent.push(route.request().postDataJSON().url);
@@ -99,6 +102,23 @@ test("mixed sources are optional, multiple, submitted once and complete without 
     .setInputFiles([pdf, { ...pdf, name: "resume-2.pdf" }]);
   await expect(page.locator(".analysis-source-list li")).toHaveCount(4);
   await page.screenshot({ path: "work/analysis-sources.png", fullPage: true });
+  await page.route("**/api/lv-stat/analysis", (route) =>
+    route.fulfill({
+      json: {
+        profile: {
+          categories: {
+            L: { lv: 3.4 },
+            B: { lv: 4.2 },
+            D: { lv: 3.8 },
+            E: { lv: 2.1 },
+            O: { lv: 3.1 },
+            F: { lv: 2.6 },
+            A: { lv: 1.8 },
+          },
+        },
+      },
+    }),
+  );
   await start.click();
   await expect(
     page.getByRole("heading", { name: "분석 완료", exact: true }),
@@ -109,13 +129,29 @@ test("mixed sources are optional, multiple, submitted once and complete without 
     "pdf",
     "pdf",
   ]);
-  await expect(page.locator(".analysis-complete")).not.toContainText(
-    /LV|SQL|React/,
-  );
+  const completion = page.locator(".analysis-complete");
+  const chart = completion.getByRole("img", { name: "기본 역량 7각형" });
+  await expect(chart.locator("[data-analysis-axis]")).toHaveCount(7);
+  await expect(chart.locator("[data-analysis-point]")).toHaveCount(7);
+  await expect(completion.getByText("LV 4.2", { exact: true })).toBeVisible();
+  await expect(
+    completion.getByRole("link", { name: "홈", exact: true }),
+  ).toHaveAttribute("href", "/");
   await page.screenshot({ path: "work/analysis-complete.png", fullPage: true });
-  await page
-    .getByRole("link", { name: "채용 공고에서 내 역량 확인하기" })
-    .click();
+  const actions = completion.getByRole("navigation", {
+    name: "분석 완료 메뉴",
+  });
+  await expect(actions.getByRole("link")).toHaveText([
+    "홈",
+    "채용 공고 바로가기",
+  ]);
+  await page.setViewportSize({ width: 390, height: 900 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.getByRole("link", { name: "채용 공고 바로가기" }).click();
   await expect(page).toHaveURL(/\/jobs$/);
   await expect(page.locator(".job-list-row")).toHaveCount(7);
 });
@@ -124,6 +160,9 @@ test("a PDF alone is sufficient and unsupported, duplicate and oversized sources
   page,
 }) => {
   await prepare(page);
+  await page.route("**/api/lv-stat/analysis", (route) =>
+    route.fulfill({ json: { profile: null } }),
+  );
   await page.route("**/api/documents", (route) =>
     route.fulfill({ json: { workspace: { runs: [] } } }),
   );
@@ -146,6 +185,14 @@ test("a PDF alone is sufficient and unsupported, duplicate and oversized sources
   await expect(
     page.getByRole("heading", { name: "분석 완료", exact: true }),
   ).toBeVisible();
+  const chart = page
+    .locator(".analysis-complete")
+    .getByRole("img", { name: "기본 역량 7각형" });
+  await expect(
+    page.getByText("저장된 기본 역량 LV가 아직 없어요."),
+  ).toBeVisible();
+  await expect(chart.locator("[data-analysis-axis]")).toHaveCount(7);
+  await expect(chart.locator("[data-analysis-point]")).toHaveCount(0);
 });
 
 test("partial failures retry only failed sources and never report full completion early", async ({

@@ -41,6 +41,40 @@
   gap: 12px;
   flex-shrink: 0;
 }
+.job-summary-action-buttons {
+  display: grid;
+  min-width: 114px;
+  gap: 8px;
+}
+.job-summary .job-summary-action-buttons .job-save {
+  width: 100%;
+  justify-content: center;
+}
+.job-application-button {
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid #315e7e;
+  border-radius: 6px;
+  background: #315e7e;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.job-application-button:hover:not(:disabled) {
+  background: #254c68;
+}
+.job-application-button:disabled {
+  border-color: #d8e4ec;
+  background: #f0f5f8;
+  color: #486477;
+  cursor: default;
+}
+.job-application-error {
+  max-width: 180px;
+  color: #9d4135;
+  font-size: 12px;
+}
 .job-summary .job-save {
   display: grid;
   place-items: center;

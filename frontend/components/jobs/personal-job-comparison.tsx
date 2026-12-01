@@ -17,11 +17,17 @@ import {
 } from "@/lib/job-evidence";
 import type { Workspace } from "@/types/workspace";
 import type { SkillReview } from "@/types/growth";
-import type { DisplayPostingRow, PublicPostingLevels } from "@/types/lv-public";
+import type {
+  DisplayPostingRow,
+  PublicPostingLevels,
+  PublicProfile,
+} from "@/types/lv-public";
 import type { PostingLevels } from "@/types/posting-level";
+import type { PostingFocus, PublicJob } from "@/types/public-job";
 import { SavedLevelRadar } from "./saved-level-radar";
 import { RadarPoint } from "./radar-point";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
+import { PostingCompetencies, postingHighlight } from "./posting-competencies";
 
 // RDS는 행을 주고, 현재 LV_STAT은 공개 축을 함께 준다. 축이 없는 이전 답의 라벨은 비교선 판정에만 쓴다.
 type DisplayLevels = Pick<PostingLevels, "source" | "sources" | "labels"> & {
@@ -39,6 +45,9 @@ interface Result {
   keywordError?: string;
   saved?: DisplayLevels;
   levelError?: string;
+  focus?: PostingFocus[];
+  focusError?: boolean;
+  profile?: PublicProfile;
 }
 
 function EvidenceRadar({ rows }: { rows: PersonalKeyword[] }) {
@@ -201,7 +210,8 @@ function EvidenceRadar({ rows }: { rows: PersonalKeyword[] }) {
 // 공고 줄 색인에 없는 공고(약속 C5 mapping의 not_mapped_yet): 행·축이 없다.
 const notMappedYet = "이 공고의 요건 줄은 아직 매핑 전이에요.";
 
-export function PersonalJobComparison({ jobId }: { jobId: string }) {
+export function PersonalJobComparison({ job }: { job: PublicJob }) {
+  const jobId = job.id;
   const pathname = usePathname(),
     params = useSearchParams();
   const loginUrl = signInUrl(
@@ -231,15 +241,21 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
       return { response, data: await response.json() };
     };
     (async () => {
-      const [keywordResult, accountResult] = await Promise.allSettled([
-        read(`/api/jobs/keywords?jobId=${encodeURIComponent(jobId)}`),
-        read("/api/account"),
-      ]);
+      const [keywordResult, accountResult, focusResult] =
+        await Promise.allSettled([
+          read(`/api/jobs/keywords?jobId=${encodeURIComponent(jobId)}`),
+          read("/api/account"),
+          jobId.startsWith("be:")
+            ? read(`/api/jobs/focus?jobId=${encodeURIComponent(jobId)}`)
+            : null,
+        ]);
       if (controller.signal.aborted) return;
       const keywordData =
         keywordResult.status === "fulfilled" ? keywordResult.value : null;
       const account =
         accountResult.status === "fulfilled" ? accountResult.value : null;
+      const focus =
+        focusResult.status === "fulfilled" ? focusResult.value : null;
       const keywords =
         keywordData?.response.ok && Array.isArray(keywordData.data.keywords)
           ? (keywordData.data.keywords as PostingKeyword[])
@@ -250,6 +266,11 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
         keywords,
         rows: [],
         sourceCount: 0,
+        focus:
+          focus?.response.ok && Array.isArray(focus.data.items)
+            ? focus.data.items
+            : [],
+        focusError: jobId.startsWith("be:") && !focus?.response.ok,
         example: keywordData?.data.source === "EXAMPLE",
         keywordError: !keywordData?.response.ok
           ? "공고의 역량 키워드를 불러오지 못했습니다."
@@ -264,6 +285,7 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
         return;
       }
       current.viewer = "member";
+      const profileRequest = read("/api/lv-stat/analysis").catch(() => null);
       // 회원이면 늘 공고별 LV를 묻는다. 분류 버전은 공고 문장 답에 있을 때만 붙인다(저장된 LV(RDS) 길에서만 쓴다).
       const version = keywordData?.data.version;
       try {
@@ -298,11 +320,16 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
         current.levelError = "저장된 LV를 불러오지 못했습니다.";
       }
       if (controller.signal.aborted) return;
-      const [career, growth] = await Promise.allSettled([
+      const [career, growth, profile] = await Promise.allSettled([
         read("/api/career"),
         read("/api/growth"),
+        profileRequest,
       ]);
       if (controller.signal.aborted) return;
+      if (profile.status === "fulfilled" && profile.value?.response.ok) {
+        const saved = profile.value.data.profile as PublicProfile | null;
+        if (saved?.categories) current.profile = saved;
+      }
       if (
         career.status !== "fulfilled" ||
         !career.value.response.ok ||
@@ -360,6 +387,17 @@ export function PersonalJobComparison({ jobId }: { jobId: string }) {
         <LoadingSpinner inline />
       ) : (
         <>
+          <PostingCompetencies
+            levels={Object.fromEntries(
+              Object.entries(current.profile?.categories ?? {}).map(
+                ([code, category]) => [code, category.lv],
+              ),
+            )}
+            highlighted={postingHighlight(job, current.keywords)}
+            items={current.focus ?? []}
+            focusError={current.focusError}
+            loginUrl={current.viewer === "visitor" ? loginUrl : undefined}
+          />
           {current.error ? (
             <div className="personal-comparison-message" role="alert">
               <p>{current.error}</p>

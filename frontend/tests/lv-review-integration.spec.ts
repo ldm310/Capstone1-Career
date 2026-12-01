@@ -18,7 +18,10 @@ import type {
   ReviewReceipt,
   ReviewSemantic,
 } from "@/types/lv-review";
-import { registerServerOnlyHook } from "./fixtures/contract-hooks";
+import {
+  loadContractRoute,
+  registerServerOnlyHook,
+} from "./fixtures/contract-hooks";
 
 const run = promisify(execFile);
 const namespace = "review-integration";
@@ -103,7 +106,7 @@ test("실제 관리자 HTTP 연결과 작업자의 두 분석 단계가 같은 �
         ...(route === "analysis" ? [route] : ["admin/review", route]),
         "route.ts",
       );
-      const handlers = await import(file);
+      const handlers = loadContractRoute(file);
       const parts = [];
       for await (const chunk of req) parts.push(chunk);
       const request = new Request(url, {

@@ -14,8 +14,12 @@ import { LoadingSpinner } from "@/components/shared/loading-spinner";
 import { LinkLoadingIndicator } from "@/components/shared/link-loading-indicator";
 import { JobExtras, JobSummary } from "./job-summary";
 import { PersonalJobComparison } from "./personal-job-comparison";
-import { SavedLevelRadar } from "./saved-level-radar";
-import { experienceJob, experienceLevels } from "@/mock/posting-experience";
+import { PostingCompetencies } from "./posting-competencies";
+import {
+  experienceJob,
+  experienceBasicLevels,
+  experienceFocus,
+} from "@/mock/posting-experience";
 import { catalogBackUrl } from "@/lib/catalog-navigation";
 
 export function JobDetail({
@@ -116,7 +120,11 @@ export function JobDetail({
       {experience && (
         <p className="personal-comparison-note">예시 공고의 역량 분석 화면</p>
       )}
-      <JobSummary job={job} allowSave={!experience} />
+      <JobSummary
+        job={job}
+        allowSave={!experience}
+        allowApply={!experience && !tier}
+      />
       <nav
         className="study-detail-tabs"
         role="tablist"
@@ -194,13 +202,18 @@ export function JobDetail({
               aria-label="역량 분석 예시"
               data-source="EXAMPLE"
             >
-              <SavedLevelRadar levels={experienceLevels} />
+              <PostingCompetencies
+                levels={experienceBasicLevels}
+                highlighted="B"
+                items={experienceFocus}
+                example
+              />
               <div className="personal-comparison-footer">
                 <Link href="/analysis">내 자료로 분석하기</Link>
               </div>
             </section>
           ) : (
-            <PersonalJobComparison jobId={job.id} />
+            <PersonalJobComparison job={job} />
           ))}
       </section>
     </div>

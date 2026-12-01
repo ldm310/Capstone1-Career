@@ -1,0 +1,212 @@
+import type { CSSProperties } from "react";
+import Link from "next/link";
+import {
+  BasicLvSummary,
+  type CategoryScore,
+} from "../analysis/basic-lv-summary";
+import { visibleSkillCategories } from "@/lib/skill-categories";
+import type { PostingKeyword } from "@/lib/job-evidence";
+import type { LvCategoryCode } from "@/types/lv-stat";
+import type { PostingFocus, PublicJob } from "@/types/public-job";
+
+type FocusBar = PostingFocus & {
+  score?: number;
+  evaluationEvidence?: { project: string; path: string; observation: string };
+};
+
+export function postingHighlight(job: PublicJob, keywords: PostingKeyword[]) {
+  const fallback = job.category === "data" ? "E" : "B";
+  const counts = visibleSkillCategories.map(({ code }) => ({
+    code: code as LvCategoryCode,
+    count: keywords.filter(({ categoryCodes }) => categoryCodes.includes(code))
+      .length,
+  }));
+  const top = Math.max(...counts.map(({ count }) => count));
+  const candidates = counts.filter(({ code, count }) =>
+    top ? count === top : job.skillCategories?.includes(code),
+  );
+  return (
+    candidates.find(({ code }) => code === fallback)?.code ??
+    candidates[0]?.code ??
+    fallback
+  );
+}
+
+export function PostingCompetencies({
+  levels,
+  highlighted,
+  items,
+  focusError,
+  loginUrl,
+  example,
+}: {
+  levels: Partial<Record<LvCategoryCode, number | null>>;
+  highlighted: LvCategoryCode;
+  items: FocusBar[];
+  focusError?: boolean;
+  loginUrl?: string;
+  example?: boolean;
+}) {
+  const categories: CategoryScore[] = visibleSkillCategories.map(
+    ({ code, name }) => ({
+      code: code as LvCategoryCode,
+      name,
+      lv: levels[code as LvCategoryCode] ?? null,
+    }),
+  );
+  const hasLevels = categories.some(({ lv }) => lv !== null);
+  const highlightedName = categories.find(
+    ({ code }) => code === highlighted,
+  )?.name;
+  return (
+    <div className="posting-competencies">
+      <section className="posting-competency-card" aria-label="기본 역량">
+        <div className="posting-competency-heading">
+          <h3>기본 역량</h3>
+          <span>{hasLevels ? "내 LV · 5점 만점" : "LV 0–5"}</span>
+        </div>
+        <BasicLvSummary
+          categories={categories}
+          highlighted={highlighted}
+          chartOnly
+        />
+        <div className="posting-competency-highlight">
+          <i aria-hidden="true" /> 공고 핵심 축{" "}
+          <strong>{highlightedName}</strong>
+        </div>
+        {!hasLevels && (
+          <p className="posting-competency-empty">
+            {loginUrl ? (
+              <Link href={loginUrl}>로그인하고 내 LV 확인</Link>
+            ) : (
+              <Link href="/analysis">GitHub 계정 분석하기</Link>
+            )}
+          </p>
+        )}
+      </section>
+      <section
+        className="posting-competency-card"
+        aria-label="공고별 세부 역량"
+      >
+        <div className="posting-competency-heading">
+          <h3>공고별 세부 역량</h3>
+          {example && <span>예시 점수</span>}
+        </div>
+        {items.length ? (
+          <ol className="posting-focus-list">
+            {items.map(({ seq, focus, criterion, score }) => (
+              <li key={seq}>
+                <div className="posting-focus-heading">
+                  <h4>{focus}</h4>
+                  <span>
+                    {score === undefined ? "평가 대기" : `${score} / 100`}
+                  </span>
+                </div>
+                {score === undefined ? (
+                  <div
+                    className="posting-focus-track is-pending"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <div
+                    className="posting-focus-track"
+                    role="meter"
+                    aria-label={focus}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={score}
+                  >
+                    <span
+                      style={
+                        {
+                          "--focus-score": `${score}%`,
+                          "--focus-delay": `${seq * 95}ms`,
+                        } as CSSProperties
+                      }
+                    />
+                  </div>
+                )}
+                <p>{criterion}</p>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="posting-competency-empty">
+            {focusError
+              ? "세부 역량을 불러오지 못했어요."
+              : "이 공고의 세부 역량이 아직 등록되지 않았어요."}
+          </p>
+        )}
+      </section>
+      {items.length > 0 && (
+        <section className="posting-focus-evidence" aria-label="판단 근거">
+          <h3>판단 근거</h3>
+          <div className="posting-focus-evidence-grid">
+            {items.map(
+              ({
+                seq,
+                focus,
+                reason,
+                companyQuote,
+                postingQuote,
+                evaluationEvidence,
+              }) => (
+                <article key={seq}>
+                  <details open>
+                    <summary>
+                      <h4>{focus}</h4>
+                    </summary>
+                    <dl>
+                      {[
+                        ["선정 이유", reason],
+                        ["회사 근거", companyQuote],
+                        ["공고 원문", postingQuote],
+                      ].map(
+                        ([label, text]) =>
+                          text && (
+                            <div key={label}>
+                              <dt>{label}</dt>
+                              <dd>{text}</dd>
+                            </div>
+                          ),
+                      )}
+                      <div>
+                        <dt>
+                          {example ? "개인 평가 근거 예시" : "개인 평가 근거"}
+                        </dt>
+                        <dd>
+                          {evaluationEvidence ? (
+                            <div className="posting-evidence-project">
+                              <div className="posting-evidence-project-row">
+                                <span className="posting-evidence-badge">
+                                  PROJECT
+                                </span>
+                                <strong>{evaluationEvidence.project}</strong>
+                              </div>
+                              <div className="posting-evidence-path">
+                                <span aria-hidden="true">↳</span>
+                                <code>{evaluationEvidence.path}</code>
+                              </div>
+                              <div className="posting-evidence-project-row">
+                                <span className="posting-evidence-badge is-reason">
+                                  근거
+                                </span>
+                                <p>{evaluationEvidence.observation}</p>
+                              </div>
+                            </div>
+                          ) : (
+                            "개인 평가가 완료되면 표시됩니다."
+                          )}
+                        </dd>
+                      </div>
+                    </dl>
+                  </details>
+                </article>
+              ),
+            )}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

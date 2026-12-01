@@ -6,6 +6,7 @@ import { analysisEvidenceHref } from "@/lib/lv-evidence-navigation";
 import { signInUrl } from "@/lib/login-destination";
 import type { PublicProfile } from "@/types/lv-public";
 import type { LvCategoryCode, LvJob, LvJobStatus } from "@/types/lv-stat";
+import { BasicLvSummary } from "./basic-lv-summary";
 
 // GitHub 계정 하나를 분석해 달라고 요청하고(POST /api/lv-stat/analysis), 진행과 결과 요약을 보여 준다.
 // 공고마다의 LV는 공고 상세의 레이더 차트가 이 결과로 그린다. 로그인 여부는 GET의 401로 안다.
@@ -353,21 +354,12 @@ export function GithubLvAnalysis() {
             레포 {profile.repos.found}개 찾음 · 분석 {profile.repos.analyzed}개
             · 실패 {profile.repos.failed}개
           </p>
-          <ul>
-            {order.map((code) => {
-              const category = profile.categories[code];
-              return (
-                <li key={code}>
-                  <span>{category.name}</span>{" "}
-                  <strong>
-                    {category.lv === null
-                      ? "판정 불가"
-                      : `LV ${category.lv.toFixed(1)}`}
-                  </strong>
-                </li>
-              );
-            })}
-          </ul>
+          <BasicLvSummary
+            categories={order.map((code) => ({
+              code,
+              ...profile.categories[code],
+            }))}
+          />
           <Link className="github-lv-evidence" href={analysisEvidenceHref}>
             역량 근거
           </Link>

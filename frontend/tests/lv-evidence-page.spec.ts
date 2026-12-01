@@ -142,7 +142,7 @@ test("일곱 탭의 개인 LV, 최고 언어와 선택 항목의 측정값을 �
     page.locator(".feature-breadcrumb").getByRole("link", { name: "분석" }),
   ).toHaveAttribute("href", "/analysis");
   await expect(active(page, "프로그래밍 활용")).toHaveCount(1);
-  await expect(page.getByRole("tab")).toHaveText([
+  await expect(page.getByRole("tab").locator("span")).toHaveText([
     "프로그래밍 활용",
     "운영 배포",
     "백엔드 개발",
@@ -151,6 +151,12 @@ test("일곱 탭의 개인 LV, 최고 언어와 선택 항목의 측정값을 �
     "프론트엔드 앱",
     "AI 기술",
   ]);
+  const radar = page.getByRole("img", { name: "기본 역량 7각형" });
+  await expect(radar.locator("[data-analysis-axis]")).toHaveCount(7);
+  await expect(radar.locator("[data-analysis-point]")).toHaveCount(6);
+  await expect(
+    page.getByRole("tab", { name: "백엔드 개발" }),
+  ).toHaveAccessibleDescription("LV 2.5");
   await expect(page.getByText("내 카테고리 LV · 5점 기준")).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Python LV 3.3" }),
