@@ -16,14 +16,7 @@ export interface PublicJob {
   url: string;
   dummy?: boolean;
   posting?: PostingSection[];
-  postingCompetencies?: PostingCompetency[];
   details?: JobDetails;
-}
-
-export interface PostingCompetency {
-  category: "필수" | "우대";
-  name: string;
-  technologies: string[];
 }
 // 공고 상세 화면의 요약 정보. 원문에 없는 값은 비워 두고 화면에서도 숨긴다.
 export interface JobDetails {

@@ -486,133 +486,89 @@ for (const width of [1440, 390, 320]) {
   );
 }
 
-test("실제 공고마다 기본과 전용 역량을 한 화면에서 바로 보고 개인 비교 API는 호출하지 않는다", async ({
+test("회원 분석 레이더와 빈 축에서 진입하고 같은 공고 탭으로 복귀한다", async ({
   page,
 }) => {
-  const privateCalls: string[] = [];
-  page.on("request", (request) => {
-    const { pathname } = new URL(request.url());
-    if (
-      [
-        "/api/jobs/my-levels",
-        "/api/jobs/benchmark",
-        "/api/lv-stat/posting-evidence",
-      ].includes(pathname)
-    )
-      privateCalls.push(pathname);
-  });
-  await page.route("**/api/jobs?id=*", (request) => {
-    const id = new URL(request.request().url()).searchParams.get("id");
-    const postingCompetencies =
-      id === jobId
-        ? [
-            {
-              category: "필수",
-              name: "API 설계",
-              technologies: ["REST API"],
-            },
-            {
-              category: "우대",
-              name: "캐시 설계",
-              technologies: ["Redis"],
-            },
-            {
-              category: "필수",
-              name: "인증 구현",
-              technologies: ["OAuth"],
-            },
-          ]
-        : [
-            {
-              category: "필수",
-              name: "배치 파이프라인",
-              technologies: ["Airflow"],
-            },
-          ];
-    return request.fulfill({
-      json: {
-        jobs: [
-          {
-            ...fixtureJobs[0],
-            id,
-            postingCompetencies,
-            posting: [
-              {
-                title: "자격요건",
-                items: ["대학교 졸업(4년) 이상", "예약 시스템 API 설계 경험"],
-              },
-            ],
-          },
-        ],
-      },
-    });
-  });
-
-  await openPostingEvidenceHarness(page, harness, entry, false);
-  const framework = page.getByRole("region", {
-    name: "공고 역량",
-    exact: true,
-  });
-  const basic = framework.getByRole("group", { name: "기본 역량 분류" });
-  await expect(basic.locator("[data-radar-axis]")).toHaveCount(7);
-  const specific = framework.getByRole("group", {
-    name: "공고 전용 역량 분류",
-  });
-  await expect(specific.locator("[data-radar-axis]")).toHaveCount(3);
-  await expect(basic).toBeVisible();
-  await expect(framework.getByRole("button")).toHaveCount(0);
-  const fitScore = framework.getByRole("status", { name: "공고 적합도" });
-  await expect(fitScore).toContainText("점수 미산정");
-  await expect(fitScore.locator(".posting-score-number b")).toHaveText("—");
-  await expect(fitScore.locator(".posting-score-number")).toContainText(
-    "/ 100점",
+  await read(page);
+  const job = { ...fixtureJobs[0], id: jobId };
+  await page.route("**/api/jobs?id=*", (route) =>
+    route.fulfill({ json: { jobs: [job] } }),
   );
-  await expect(fitScore.locator(".posting-score-progress")).toHaveCount(0);
-  const reportTitle = await framework
-    .getByRole("heading", { name: "공고 역량", exact: true })
-    .boundingBox();
-  const reportScore = await fitScore.boundingBox();
-  if (!reportTitle || !reportScore)
-    throw new Error("결과지 상단이 보이지 않습니다.");
-  expect(reportScore.x).toBeGreaterThan(reportTitle.x + reportTitle.width);
-  const titleCenter = reportTitle.y + reportTitle.height / 2;
-  const scoreCenter = reportScore.y + reportScore.height / 2;
-  expect(Math.abs(scoreCenter - titleCenter)).toBeLessThan(16);
-  await page.setViewportSize({ width: 720, height: 1000 });
-  const required = framework.getByRole("list", { name: "필수 역량" });
-  const preferred = framework.getByRole("list", { name: "우대 역량" });
-  await expect(required.getByText("API 설계", { exact: true })).toBeVisible();
-  await expect(preferred.getByText("Redis", { exact: true })).toBeVisible();
-  const tiles = required.getByRole("listitem");
-  await expect(tiles).toHaveCount(2);
-  const positions = await tiles.evaluateAll((items) =>
-    items.map((item) => {
-      const { x, y } = item.getBoundingClientRect();
-      return { x, y };
+  await page.route("**/api/jobs/keywords?*", (route) =>
+    route.fulfill({
+      json: {
+        source: "SAVED_REVIEW",
+        version: "fixture",
+        keywords: [{ id: "m", text: "합성 항목", categoryCodes: ["L"] }],
+      },
     }),
   );
-  expect(positions[1].y).toBe(positions[0].y);
-  expect(positions[1].x).toBeGreaterThan(positions[0].x);
-  await expect(
-    framework.locator(
-      "[data-radar-reference], [data-radar-shape], .radar-point",
-    ),
-  ).toHaveCount(0);
-  await expect(framework).not.toContainText(
-    /내 LV|합격자 평균|경쟁자 평균|대학교 졸업|예약 시스템 API 설계 경험/,
+  await page.route("**/api/career", (route) =>
+    route.fulfill({ json: { workspace: { runs: [], documents: [] } } }),
   );
-
-  await openPostingEvidenceHarness(
-    page,
-    harness,
-    "/jobs?job=be%3A74&view=stats",
-    true,
+  await page.route("**/api/growth", (route) =>
+    route.fulfill({ json: { growth: { reviews: [] } } }),
   );
+  const levels = [
+    {
+      keywordId: "m",
+      text: "합성 항목",
+      categoryCodes: ["L"],
+      score: 35,
+      evaluationKind: "CONFIRMED",
+      referenceKind: null,
+      referenceScore: null,
+    },
+  ];
+  let source = "LV_STAT",
+    empty = false,
+    simulated = false;
+  await page.route("**/api/jobs/my-levels?*", (route) =>
+    route.fulfill({
+      json: {
+        source,
+        levels: empty ? [] : levels,
+        sources: [{ kind: "GITHUB", simulated }],
+        ...(source === "LV_STAT"
+          ? { axes: empty ? {} : { L: { score: 35, lines: 1 } } }
+          : {}),
+      },
+    }),
+  );
+  await openPostingEvidenceHarness(page, harness, entry);
+  const link = page.getByRole("link", { name: "역량 근거", exact: true });
+  await expect(link).toHaveAttribute("href", route);
+  await link.click();
   await expect(
-    framework.getByText("배치 파이프라인", { exact: true }),
+    page.getByRole("region", { name: "선택한 요구사항" }),
   ).toBeVisible();
-  await expect(framework.getByText("API 설계", { exact: true })).toHaveCount(0);
-  await expect(specific).toHaveCount(0);
-  await expect(basic.locator("[data-radar-axis]")).toHaveCount(7);
-  expect(privateCalls).toEqual([]);
+  empty = true;
+  await page.getByRole("link", { name: "비교 화면으로" }).click();
+  await expect(page).toHaveURL(new RegExp("/jobs\\?job=be%3A73&view=stats$"));
+  await expect(page.getByText(/현재 표시할 카테고리/)).toBeVisible();
+  await expect(link).toHaveAttribute("href", route);
+  source = "RDS";
+  empty = false;
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "공고별 LV 비교" }),
+  ).toBeVisible();
+  await expect(link).toHaveCount(0);
+  source = "LV_STAT";
+  simulated = true;
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "공고별 LV 비교" }),
+  ).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await openPostingEvidenceHarness(page, harness, entry, false);
+  await expect(
+    page.getByRole("link", { name: "로그인, 회원가입" }),
+  ).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await page.goto("/experience?view=stats");
+  await expect(
+    page.getByRole("region", { name: "역량 분석 예시" }),
+  ).toBeVisible();
+  await expect(link).toHaveCount(0);
 });

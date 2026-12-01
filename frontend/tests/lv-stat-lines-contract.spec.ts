@@ -23,7 +23,6 @@ import type * as LvMapping from "@/lib/server/lv-mapping";
 import type * as Store from "@/lib/server/store";
 import type { LvLineRecord } from "@/types/lv-stat";
 import {
-  loadContractModule,
   answer,
   captureErrors,
   closeDb,
@@ -59,7 +58,7 @@ test.describe("line store", () => {
   const notYet = { status: "not_mapped_yet", lines: 0, records: [] };
 
   test.beforeAll(async () => {
-    lines = loadContractModule("@/lib/server/lv-lines");
+    lines = await import("@/lib/server/lv-lines");
   });
 
   test.beforeEach(async () => {
@@ -340,7 +339,7 @@ test.describe("line score", () => {
   // 순수 모듈이지만 위 describe처럼 beforeAll에서 읽는다(모듈이 없으면 이 describe만 실패한다).
   test.beforeAll(async () => {
     ({ lineCodes, lineValues, lineRow, postingAxisCodes, postingAxes } =
-      loadContractModule("@/lib/lv-stat/lines"));
+      await import("@/lib/lv-stat/lines"));
   });
 
   const P = v2Profile();
@@ -798,9 +797,9 @@ test.describe("competitors", () => {
   const savedEnv: Partial<Record<(typeof envKeys)[number], string>> = {};
 
   test.beforeAll(async () => {
-    competitors = loadContractModule("@/lib/server/lv-competitors");
-    realStore = loadContractModule("@/lib/server/store");
-    ({ demoAccount } = loadContractModule("@/lib/server/demo-account"));
+    competitors = await import("@/lib/server/lv-competitors");
+    realStore = await import("@/lib/server/store");
+    ({ demoAccount } = await import("@/lib/server/demo-account"));
   });
 
   test.beforeEach(async () => {
@@ -1144,8 +1143,8 @@ test.describe("mapping api", () => {
 
   test.beforeAll(async () => {
     await login.install();
-    ({ demoAccount } = loadContractModule("@/lib/server/demo-account"));
-    ({ GET } = loadContractModule("@/app/api/lv-stat/mapping/route"));
+    ({ demoAccount } = await import("@/lib/server/demo-account"));
+    ({ GET } = await import("@/app/api/lv-stat/mapping/route"));
   });
 
   test.afterAll(async () => {
@@ -1311,7 +1310,7 @@ test.describe("line key", () => {
   let lineKey: typeof LvMapping.lineKey;
 
   test.beforeAll(async () => {
-    ({ lineKey } = loadContractModule("@/lib/server/lv-mapping"));
+    ({ lineKey } = await import("@/lib/server/lv-mapping"));
   });
 
   // Task A2 `VECTORS`(= Task A9가 CONTRACT.md `## 공고 줄 기록 (lines/)`에 적는 표)와 같은 19행, 같은 차례다. 행을 더하거나 빼지 않는다.
@@ -1512,8 +1511,8 @@ test.describe("mapping lines api", () => {
     );
     backend = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     await login.install();
-    ({ GET } = loadContractModule("@/app/api/lv-stat/mapping/lines/route"));
-    ({ lineTextTimes: times } = loadContractModule("@/lib/server/lv-mapping"));
+    ({ GET } = await import("@/app/api/lv-stat/mapping/lines/route"));
+    ({ lineTextTimes: times } = await import("@/lib/server/lv-mapping"));
     defaultTimes = { ...times };
   });
 
@@ -1983,9 +1982,8 @@ test.describe("mapping view", () => {
 
   // 순수 모듈이지만 위 describe처럼 beforeAll에서 읽는다(모듈이 없으면 이 describe만 실패한다).
   test.beforeAll(async () => {
-    ({ mappingSummaryLines, lineStatusLabels } = loadContractModule(
-      "@/lib/lv-stat/mapping-view",
-    ));
+    ({ mappingSummaryLines, lineStatusLabels } =
+      await import("@/lib/lv-stat/mapping-view"));
   });
 
   test("summary lines leave excluded lines out of the mapping rate", () => {
@@ -2066,10 +2064,9 @@ test.describe("mapping view", () => {
 });
 
 test("공고별 설명은 이름·예시 종류·분야 우선순위와 동점, 다중 축 점수, 중복과 반올림을 실제 레이더와 공유한다", async () => {
-  const { postingEvidenceCategories } = loadContractModule(
-    "@/lib/server/lv-posting-evidence",
-  );
-  const { lineRow, postingAxes } = loadContractModule("@/lib/lv-stat/lines");
+  const { postingEvidenceCategories } =
+    await import("@/lib/server/lv-posting-evidence");
+  const { lineRow, postingAxes } = await import("@/lib/lv-stat/lines");
   const p = v2Profile();
   const same = line(1, {
     categories: ["B", "L", "F"],
@@ -2134,9 +2131,8 @@ test("공고별 설명은 이름·예시 종류·분야 우선순위와 동점, 
 });
 
 test("설명은 모름·없는 항목·1판·AI 규칙의 0과 하위 최고를 점수 그대로 보존하고 비공개 이름은 가린다", async () => {
-  const { postingEvidenceCategories } = loadContractModule(
-    "@/lib/server/lv-posting-evidence",
-  );
+  const { postingEvidenceCategories } =
+    await import("@/lib/server/lv-posting-evidence");
   const p = v2Profile();
   const marker = "synthetic-private-path";
   p.categories.B.byTech[marker] = sub(3.76);

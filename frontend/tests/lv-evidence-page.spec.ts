@@ -142,7 +142,7 @@ test("일곱 탭의 개인 LV, 최고 언어와 선택 항목의 측정값을 �
     page.locator(".feature-breadcrumb").getByRole("link", { name: "분석" }),
   ).toHaveAttribute("href", "/analysis");
   await expect(active(page, "프로그래밍 활용")).toHaveCount(1);
-  await expect(page.getByRole("tab").locator("span")).toHaveText([
+  await expect(page.getByRole("tab")).toHaveText([
     "프로그래밍 활용",
     "운영 배포",
     "백엔드 개발",

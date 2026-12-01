@@ -15,8 +15,7 @@ export async function GET(request: Request) {
     if (!current || isGuest(current.id)) return refuse(401, signIn);
     if (current.email === demoAccount.email)
       return refuse(403, "데모 계정은 공고별 역량 근거를 볼 수 없어요.");
-    const query = new URL(request.url).searchParams;
-    const ids = query.getAll("jobId");
+    const ids = new URL(request.url).searchParams.getAll("jobId");
     const jobId = ids[0];
     if (
       ids.length !== 1 ||
@@ -28,7 +27,6 @@ export async function GET(request: Request) {
       jobId,
       profileNamespace(),
       current.id,
-      query.get("view") === "radar",
     );
     return evidence ? reply(200, { evidence }) : refuse(404, missingPosting);
   } catch (error) {

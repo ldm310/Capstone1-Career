@@ -17,13 +17,6 @@ import { PersonalJobComparison } from "./personal-job-comparison";
 import { SavedLevelRadar } from "./saved-level-radar";
 import { experienceJob, experienceLevels } from "@/mock/posting-experience";
 import { catalogBackUrl } from "@/lib/catalog-navigation";
-import {
-  isPostingRadarDemo,
-  postingRadarDemoPath,
-  postingRadarExamples,
-} from "@/mock/posting-radar-demo";
-import { PostingRadarDemo } from "./posting-radar-demo";
-import { PostingCompetencyFramework } from "./posting-competency-framework";
 
 export function JobDetail({
   id,
@@ -34,10 +27,6 @@ export function JobDetail({
 }) {
   const params = useSearchParams();
   const tier = studyTier(params.get("demo"));
-  const radarDemo = !experience && isPostingRadarDemo(params.get("demo"));
-  const radarExample = radarDemo
-    ? postingRadarExamples.find((entry) => entry.job.id === id)
-    : undefined;
   const view =
     params.get("view") === "stats" ||
     (experience && params.get("view") !== "posting")
@@ -48,18 +37,11 @@ export function JobDetail({
   const [retry, setRetry] = useState(0);
   const job = experience
     ? experienceJob
-    : radarDemo
-      ? radarExample?.job
-      : tier
-        ? studyDemoJobs.find((j) => j.id === id)
-        : actual;
-  const backUrl = radarDemo
-    ? postingRadarDemoPath
     : tier
-      ? `/jobs?demo=${tier}`
-      : catalogBackUrl(new URLSearchParams(params.toString()));
+      ? studyDemoJobs.find((j) => j.id === id)
+      : actual;
   useEffect(() => {
-    if (tier || experience || radarDemo) return;
+    if (tier || experience) return;
     const controller = new AbortController();
     fetch(`/api/jobs?id=${encodeURIComponent(id)}&limit=1`, {
       signal: controller.signal,
@@ -76,8 +58,8 @@ export function JobDetail({
         if (!controller.signal.aborted) setError(e.message);
       });
     return () => controller.abort();
-  }, [id, tier, retry, experience, radarDemo]);
-  if (!job && !error && !tier && !radarDemo) return <LoadingSpinner />;
+  }, [id, tier, retry, experience]);
+  if (!job && !error && !tier) return <LoadingSpinner />;
   if (!job)
     return (
       <div className="study-empty">
@@ -85,7 +67,15 @@ export function JobDetail({
         {error && (
           <button onClick={() => setRetry((v) => v + 1)}>다시 시도</button>
         )}
-        <Link href={backUrl}>공고 목록</Link>
+        <Link
+          href={
+            tier
+              ? `/jobs?demo=${tier}`
+              : catalogBackUrl(new URLSearchParams(params.toString()))
+          }
+        >
+          공고 목록
+        </Link>
       </div>
     );
   function href(nextView: "stats" | "posting") {
@@ -112,14 +102,21 @@ export function JobDetail({
   }
   return (
     <div className="job-detail-page">
-      <Link className="study-back" href={backUrl}>
+      <Link
+        className="study-back"
+        href={
+          tier
+            ? `/jobs?demo=${tier}`
+            : catalogBackUrl(new URLSearchParams(params.toString()))
+        }
+      >
         <ArrowLeft size={16} />
         공고 목록
       </Link>
       {experience && (
         <p className="personal-comparison-note">예시 공고의 역량 분석 화면</p>
       )}
-      <JobSummary job={job} allowSave={!experience && !radarDemo} />
+      <JobSummary job={job} allowSave={!experience} />
       <nav
         className="study-detail-tabs"
         role="tablist"
@@ -191,13 +188,7 @@ export function JobDetail({
         hidden={view !== "stats"}
       >
         {view === "stats" &&
-          (radarExample ? (
-            <PostingRadarDemo
-              key={job.id}
-              axes={radarExample.axes}
-              benchmarks={radarExample.benchmarks}
-            />
-          ) : experience ? (
+          (experience ? (
             <section
               className="personal-job-comparison"
               aria-label="역량 분석 예시"
@@ -208,10 +199,8 @@ export function JobDetail({
                 <Link href="/analysis">내 자료로 분석하기</Link>
               </div>
             </section>
-          ) : tier || job.dummy ? (
-            <PersonalJobComparison jobId={job.id} />
           ) : (
-            <PostingCompetencyFramework key={job.id} job={job} />
+            <PersonalJobComparison jobId={job.id} />
           ))}
       </section>
     </div>
