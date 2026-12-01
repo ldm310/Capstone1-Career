@@ -10,6 +10,7 @@
 - 2026-10-29 바꿈(사용자 결정): 웹 상세 화면에 원문을 보여 주려고 **본문 HTML(`body_html`)**을 담고, 노트북에서만 열 수 있는 경로 칸(`raw_path`, `file_path`, `ocr_path`)은 뺐다(팀원·웹은 못 쓰는 값). 이미 만든 DB는 `py -3.12 db_load.py migrate-body-html` 로 바꾼다(원본 파일로 본문을 채운 뒤 경로 칸을 뺌).
 - 2026-10-31 바꿈(사용자 결정): 표를 `job` 스키마에서 기본 스키마 **`public`**으로 옮겼다. BE가 이 표들과 바로 조인하므로 폴더를 나눌 까닭이 없다. 이미 만든 DB는 `db/migrations/003_public_schema.sql`로 옮긴다.
 - 2026-10-31 바꿈(사용자 결정): **사전의 원본을 DB로** 옮겼다(`capabilities.json` 삭제). 팀원이 RDS에서 SQL로 사전을 고치면 다음 추출부터 쓰이고, 바뀐 줄은 **사전 변경 기록(`dictionary_change`)**에 트리거가 남긴다. 파일에만 있던 스킬이 아닌 낱말은 `exclude_word` 표로, 기술의 대표 능력(파일의 첫 번째 능력)은 `tech_capability.is_primary`로 옮겼다. 빈 DB는 `db/seed_dictionary.sql`(DB에서 내려받은 사전)로 채운다. 이미 만든 DB는 `db/migrations/004_dictionary_in_db.sql`로 바꾼다. 지금 표는 14개.
+- 2026-12-01 더함(사용자 결정): **⑤ 회사에 맞춘 평가** — 회사 정보(`company_profile`)와 더 볼 쪽(`posting_focus`) 표 2개. 이미 만든 DB는 `db/migrations/012_company_focus.sql`로 바꾼다. 지금 표는 16개.
 
 표와 칸의 한글 이름은 DDL의 `COMMENT`로 DB 안에도 남겨 두었다.
 모든 표는 기본 스키마 `public`(DB 안의 폴더)에 있다. BE 표도 같은 곳에 두고, 표 이름만 써서 바로 조인한다(예: `posting`).
@@ -228,6 +229,39 @@ SELECT changed_at, changed_by, table_name, action, old_row, new_row FROM diction
 ```
 고친 사전은 다음 추출부터 쓰인다(이미 뽑은 결과는 다시 맞추지 않음). 사전이 통째로 망가지면(사용 중인 능력 0개, `기타` 능력 없음) 그날 추출이 멈추고 Slack 실패 알림에 이유가 온다. 별칭이 두 기술에 겹치는 정도는 추출을 계속하고 결과 알림에 "사전 확인 필요"로 온다.
 
+### ⑤ 회사에 맞춘 평가
+
+**회사 정보 `company_profile`** (회사마다 하나)
+| 한글 | 영어 | 자료형 | 제약 |
+|---|---|---|---|
+| 회사ID | `company_id` | bigint | PK, FK → company (회사를 지우면 함께 지워짐) |
+| 찾음 여부 | `found` | boolean | NOT NULL, 이 회사가 맞다고 확신할 수 없거나 정보가 없으면 거짓 |
+| 사업 요약 | `summary` | text | NOT NULL, 기본값 '', 무엇을 만들거나 파는지·주요 고객·규모 2~3문장. **찾음 여부가 참이면 비울 수 없고, 거짓이면 빈 글** |
+| 출처 주소 목록 | `sources` | text[] | NOT NULL, 기본값 '{}', 근거로 쓴 웹 주소 1~3개 |
+| 모델 | `model` | text | NOT NULL |
+| 지시문 판 | `prompt_version` | text | NOT NULL, 지시문 지문 12자리 |
+| 검색 시각 | `searched_at` | timestamptz | NOT NULL, 기본값 지금 |
+
+**더 볼 쪽 `posting_focus`** (공고마다 최대 3줄)
+| 한글 | 영어 | 자료형 | 제약 |
+|---|---|---|---|
+| 공고ID | `posting_id` | bigint | NOT NULL, FK → posting, **PK(posting_id, seq)** |
+| 순서 | `seq` | smallint | NOT NULL, 1~3, 중요한 순 |
+| 실행ID | `run_id` | bigint | NOT NULL, FK → extraction_run, 만들 때 본 추출 실행. 현재 사용이 아니면 공고가 다시 추출된 뒤의 옛 결과 |
+| 더 볼 쪽 | `focus` | text | NOT NULL, 빈 글 X, 15자 안팎(예: 쿠폰 중복 발급 막기) |
+| 기준 한 줄 | `criterion` | text | NOT NULL, 빈 글 X, GitHub 코드를 보고 예/아니오로 판단하는 '~하는 코드를 짜 봤나' |
+| 이유 | `reason` | text | NOT NULL, 회사가 ~해서 → 이 직무는 ~ |
+| 회사 근거 | `company_quote` | text | NOT NULL, 회사 정보 요약에 그대로 있는 구절 |
+| 공고 근거 | `posting_quote` | text | NOT NULL, 공고 업무·필수·우대 줄에 그대로 있는 구절 |
+| 모델 | `model` | text | NOT NULL |
+| 지시문 판 | `prompt_version` | text | NOT NULL |
+| 만든 시각 | `created_at` | timestamptz | NOT NULL, 기본값 지금 |
+
+- 2026-12-01 더함(사용자 결정, 교수님 피드백 "공고 특화 능력치"): 직무 기본기는 카테고리 LV 로 그대로 재고, 회사 사업 × 공고 직무 때문에 **특히 더 확인할 것**을 공고마다 적는다. 기술 목록은 넘기지 않고, 지원자 쪽(lv-stat)이 '기준 한 줄'을 보고 GitHub 코드에서 직접 확인한다.
+- 만드는 법(`company_focus.py`): 회사마다 웹 검색 한 번(채용 사이트 기업정보는 쓰지 않음) → 공고마다 LLM 이 더 볼 쪽과 근거 구절 2개(회사 소개·공고)를 낸다 → **코드가 두 구절이 실제로 있는지 확인**하고, 없거나 앞 항목과 같은 회사 구절이면 버린다. 회사 정보가 없으면 0줄. 4개 이상은 억지 항목이 섞여 최대 3개(사용자 결정).
+- 줄이 없는 공고는 '아직 안 함'과 '했는데 0개'를 이 표만으로는 가르지 않는다(회사 정보의 찾음 여부로 일부 알 수 있음).
+- 2026-12-01 첫 결과(진행 중 백엔드·데이터 공고 979개, 회사 703곳): 회사 정보 찾음 618곳, 더 볼 쪽 1,840줄(공고 781개 — 1줄 37 · 2줄 429 · 3줄 315). 팀원은 두 표를 읽기만 한다. `db/migrations/012_company_focus.sql`.
+
 ## 업무규칙을 어디서 지키나
 
 | 업무규칙 | 지키는 곳 |
@@ -257,8 +291,9 @@ SELECT changed_at, changed_by, table_name, action, old_row, new_row FROM diction
 | 지우는 것 | 결과 |
 |---|---|
 | 추출 실행 | 그 아래 모집 단위 → 항목 → 요건 → 요건 기술이 **함께 지워짐** (CASCADE) |
-| 공고 | 공고 이미지와 추출 실행(과 그 아래)이 함께 지워짐 |
-| 회사 | 공고가 있으면 **막힘** (RESTRICT) |
+| 공고 | 공고 이미지와 추출 실행(과 그 아래), 더 볼 쪽이 함께 지워짐 |
+| 추출 실행 (더 볼 쪽이 가리키는) | 그 실행으로 만든 더 볼 쪽이 함께 지워짐 |
+| 회사 | 공고가 있으면 **막힘** (RESTRICT), 회사 정보는 함께 지워짐 |
 | 능력·기술 | 결과가 가리키고 있으면 **막힘**. 대신 사용 여부를 false로 |
 
 ## 색인
@@ -273,6 +308,7 @@ PostgreSQL은 FK 칸에 색인을 자동으로 만들지 않는다. 그래서 �
 | `extraction_run_review_queue` (부분 색인) | 사람이 확인할 목록 (확인 필요 사유가 있고 확인 결과가 빔) |
 | `capability/tech (aliases)` GIN | 별칭으로 찾기 ("스프링 부트" → Spring Boot) |
 | `dictionary_change (changed_at)` | 최근 사전 변경 보기 |
+| `posting_focus (run_id)` | 옛 결과(현재 사용이 아닌 실행) 찾기 |
 
 ## 시험 결과 (2026-10-27)
 
