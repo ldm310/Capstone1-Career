@@ -3,6 +3,7 @@ import { openPostingSql } from "./posting-metadata-sql";
 import { parsePostingMetadata } from "./posting-metadata";
 import {
   unknownLocation,
+  type PostingCompetency,
   type PostingSection,
   type PublicJob,
 } from "@/types/public-job";
@@ -164,18 +165,71 @@ function targetUnit(unit: BackendUnit) {
 
 export type PublicRequirement = { text: string; category: "필수" | "우대" };
 
+function requirementItems(detail: BackendPostingDetail) {
+  return (detail.analysis?.recruitUnits ?? [])
+    .filter(targetUnit)
+    .flatMap(({ items }) =>
+      items.flatMap(({ text, category, requirements }) =>
+        category === "필수" || category === "우대"
+          ? [{ text, category, requirements }]
+          : [],
+      ),
+    );
+}
+
 // 표시용 모집 단위 접두사를 붙이기 전의 원문이다. 공고 본문과 같은 모집 단위만 허용한다.
 export function publicRequirements(
   detail: BackendPostingDetail,
 ): PublicRequirement[] {
-  const requirements: PublicRequirement[] = [];
-  for (const unit of detail.analysis?.recruitUnits ?? []) {
-    if (!targetUnit(unit)) continue;
-    for (const { text, category } of unit.items)
-      if (category === "필수" || category === "우대")
-        requirements.push({ text, category });
+  return requirementItems(detail).map(({ text, category }) => ({
+    text,
+    category,
+  }));
+}
+
+// Filter labels so a technical capability on a mixed requirement still survives.
+const applicationConditions = [
+  /학력|학위|학사|석사|박사|[고대]졸|졸업|재학|\d+\s*년제|전공\s*(?:자|무관|필수|우대)|관련\s*학과/,
+  /^(?:전공|경력|경력 연수|신입|경력 무관)$|\d+\s*년\s*(?:이상|이하|미만|초과)$/,
+  /운전\s*면허|자격증|정보처리기사|어학|TOEIC|TOEFL|병역|(?:출장|입사|출근|근무)\s*가능/i,
+];
+
+function isApplicationCondition(name: string) {
+  return applicationConditions.some((pattern) => pattern.test(name));
+}
+
+function postingCompetencies(
+  detail: BackendPostingDetail,
+): PostingCompetency[] {
+  const rows = new Map<string, PostingCompetency>();
+  for (const { category, requirements } of requirementItems(detail)) {
+    for (const { capabilityName, otherName, techs } of requirements) {
+      const name = (
+        capabilityName === "기타" ? otherName : capabilityName
+      )?.trim();
+      if (name && isApplicationCondition(name)) continue;
+
+      const technologyNames = techs
+        .map(({ techName, writtenName }) => (techName ?? writtenName).trim())
+        .filter((value) => value && !isApplicationCondition(value));
+      for (const label of name ? [name] : technologyNames) {
+        const key = label.toLowerCase();
+        const previous = rows.get(key);
+        const technologies = new Set(previous?.technologies);
+        if (name) {
+          for (const technology of technologyNames) {
+            if (technology.toLowerCase() !== key) technologies.add(technology);
+          }
+        }
+        rows.set(key, {
+          name: previous?.name ?? label,
+          category: previous?.category === "필수" ? "필수" : category,
+          technologies: [...technologies],
+        });
+      }
+    }
   }
-  return requirements;
+  return [...rows.values()];
 }
 
 function experience(p: BackendPostingDetail): PublicJob["experience"] {
@@ -271,5 +325,6 @@ export function toPublicJob(p: BackendPostingDetail): PublicJob | null {
     url: originalUrl(p),
     skills: postingSkills(p),
     posting: sections,
+    postingCompetencies: postingCompetencies(p),
   };
 }

@@ -107,7 +107,7 @@ test("dummy detail opens stats first and condition info separately", async ({
   await expect(page.locator(".category-radar")).toHaveCount(0);
 });
 
-test("detail omits lower bars while catalog keeps the cohort average", async ({
+test("detail omits lower bars and the catalog describes the requirements view", async ({
   page,
 }) => {
   await page.goto("/jobs?job=dummy%3Abackend-platform");
@@ -119,7 +119,7 @@ test("detail omits lower bars while catalog keeps the cohort average", async ({
   await page.goto("/jobs");
   await expect(
     page.locator(".public-job-card .passed-gap").first(),
-  ).toContainText("공고의 역량 키워드와 내 경험을 비교해요");
+  ).toContainText("공고의 역량 요건을 확인해요");
 });
 
 test("detail removes original lookup links and unavailable-source messages", async ({

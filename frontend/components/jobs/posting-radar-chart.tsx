@@ -24,6 +24,8 @@ export function PostingRadarChart({
   onSelect,
   onHighlightAction,
   reference,
+  showScale = true,
+  spreadLabels = false,
 }: {
   axes: PostingRadarAxis[];
   highlight?: string;
@@ -32,6 +34,8 @@ export function PostingRadarChart({
   onSelect?: (id: string) => void;
   onHighlightAction?: () => void;
   reference?: RadarReference;
+  showScale?: boolean;
+  spreadLabels?: boolean;
 }) {
   const reducedMotion = useReducedMotion();
   const transition = {
@@ -70,6 +74,7 @@ export function PostingRadarChart({
       {[5, 4, 3, 2, 1].map((tick) => (
         <motion.polygon
           key={tick}
+          className="posting-radar-grid-line"
           initial={false}
           animate={{ points: outline(() => tick * 21) }}
           transition={transition}
@@ -82,6 +87,15 @@ export function PostingRadarChart({
           const highlighted = highlight === axis.id;
           const edge = point(index, 105);
           const position = point(index, 133);
+          const labelX =
+            spreadLabels && position.y > 250
+              ? position.x + Math.sign(position.x - 230) * 22
+              : position.x;
+          const labelY =
+            spreadLabels && showScale && index === 0 && axis.labels.length > 1
+              ? position.y - 9
+              : position.y;
+          const labelLineHeight = spreadLabels ? 28 : 15;
           const previous = point(index - 1, 105);
           const next = point(index + 1, 105);
           const action = highlighted ? onHighlightAction : undefined;
@@ -100,6 +114,7 @@ export function PostingRadarChart({
                 />
               )}
               <line
+                className="posting-radar-grid-line"
                 x1="230"
                 y1="165"
                 x2={edge.x}
@@ -107,15 +122,15 @@ export function PostingRadarChart({
                 stroke={highlighted ? "#218987" : "#dce6ef"}
               />
               <text
-                x={position.x}
-                y={position.y}
+                x={labelX}
+                y={labelY}
                 textAnchor="middle"
                 fontSize="13"
                 fill={highlighted ? "#096e73" : "#40596a"}
                 fontWeight={highlighted ? 750 : 550}
               >
                 {axis.labels.map((line, lineIndex) => (
-                  <tspan key={line} x={position.x} dy={lineIndex ? 15 : 0}>
+                  <tspan key={line} x={labelX} dy={lineIndex ? labelLineHeight : 0}>
                     {line}
                   </tspan>
                 ))}
@@ -124,17 +139,18 @@ export function PostingRadarChart({
           );
         })}
       </g>
-      {[1, 2, 3, 4, 5].map((tick) => (
-        <text
-          key={tick}
-          x="235"
-          y={168 - tick * 21}
-          fontSize="10"
-          fill="#536e7f"
-        >
-          {tick}
-        </text>
-      ))}
+      {showScale &&
+        [1, 2, 3, 4, 5].map((tick) => (
+          <text
+            key={tick}
+            x="235"
+            y={168 - tick * 21}
+            fontSize="10"
+            fill="#536e7f"
+          >
+            {tick}
+          </text>
+        ))}
       {reference && (
         <motion.g
           initial={{ opacity: reducedMotion ? 1 : 0 }}
@@ -266,13 +282,17 @@ export function FitScore({
   score,
   scoredRequirements,
 }: {
-  score: number;
+  score: number | null;
   scoredRequirements?: number;
 }) {
   const reducedMotion = useReducedMotion();
   const [display, setDisplay] = useState(0);
   useEffect(() => {
-    if (reducedMotion) return;
+    if (score === null) return;
+    if (reducedMotion) {
+      const frame = requestAnimationFrame(() => setDisplay(score));
+      return () => cancelAnimationFrame(frame);
+    }
     const counter = animate(0, score, {
       delay: 0.26,
       duration: 0.65,
@@ -281,7 +301,7 @@ export function FitScore({
     });
     return () => counter.stop();
   }, [score, reducedMotion]);
-  const visibleScore = reducedMotion ? score : display;
+  const visibleScore = score === null ? null : display;
 
   return (
     <div className="posting-fit-score">
@@ -290,7 +310,9 @@ export function FitScore({
         role="status"
         aria-label="공고 적합도"
       >
-        <span className="sr-only">{score} / 100점</span>
+        <span className="sr-only">
+          {score === null ? "점수 미산정, 100점 기준" : `${score} / 100점`}
+        </span>
         <svg viewBox="0 0 140 140" aria-hidden="true">
           <circle
             className="posting-score-ticks"
@@ -300,32 +322,40 @@ export function FitScore({
             pathLength="100"
           />
           <circle className="posting-score-track" cx="70" cy="70" r="55" />
-          <circle
-            className="posting-score-progress"
-            cx="70"
-            cy="70"
-            r="55"
-            pathLength="100"
-            strokeDasharray="100"
-            strokeDashoffset={100 - visibleScore}
-            transform="rotate(-90 70 70)"
-          />
+          {visibleScore !== null && (
+            <circle
+              className="posting-score-progress"
+              cx="70"
+              cy="70"
+              r="55"
+              pathLength="100"
+              strokeDasharray="100"
+              strokeDashoffset={100 - visibleScore}
+              transform="rotate(-90 70 70)"
+            />
+          )}
         </svg>
         <span className="posting-score-number" aria-hidden="true">
-          <b>{visibleScore}</b>
+          <b>{visibleScore ?? "—"}</b>
           <span>/ 100점</span>
         </span>
       </div>
       <div>
         <h4>공고 적합도</h4>
-        <details>
-          <summary>계산 기준</summary>
-          <p>
-            {scoredRequirements === undefined
-              ? "공고 전용 역량의 평균 LV를 100점 만점으로 환산했어요."
-              : `점수를 산정한 요구사항 ${scoredRequirements}개의 평균입니다.`}
+        {score === null ? (
+          <p className="posting-fit-pending">
+            내 역량 분석 후 표시
           </p>
-        </details>
+        ) : (
+          <details>
+            <summary>계산 기준</summary>
+            <p>
+              {scoredRequirements === undefined
+                ? "공고 전용 역량의 평균 LV를 100점 만점으로 환산했어요."
+                : `점수를 산정한 요구사항 ${scoredRequirements}개의 평균입니다.`}
+            </p>
+          </details>
+        )}
       </div>
     </div>
   );

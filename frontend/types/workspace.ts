@@ -6,6 +6,16 @@ export interface Finding {
   quote: string;
   url: string;
   detectedAt: string;
+  sourcePage?: number;
+  assessment?: { reason: string; points: number; maxPoints: number };
+}
+export interface AnalysisProject {
+  title: string;
+  description?: string;
+  role?: string;
+  tasks?: string[];
+  source: "github" | "pdf";
+  findingIds: string[];
 }
 export interface AnalysisRun {
   simulated?: boolean;
@@ -14,6 +24,8 @@ export interface AnalysisRun {
   title: string;
   at: string;
   findings: Finding[];
+  projects?: AnalysisProject[];
+  projectFindings?: Finding[];
 }
 export interface JobAnalysis {
   id: string;

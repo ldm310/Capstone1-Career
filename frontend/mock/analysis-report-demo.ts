@@ -1,6 +1,7 @@
 import { visibleSkillCategories } from "@/lib/skill-categories";
 import type { LvEvidenceItem, LvMemberEvidence } from "@/types/lv-evidence";
 import type { LvCategoryCode } from "@/types/lv-stat";
+import type { AnalysisRun } from "@/types/workspace";
 
 type ReportFinding = {
   project: string;
@@ -22,18 +23,109 @@ export const demoBasicLevels: Record<LvCategoryCode, number> = {
   A: 1.8,
 };
 
+const demoAnalyzedAt = "2026-12-01T01:00:00Z";
+const reservationRepository = "portfolio/reservation-api";
+
+export const demoProjectRuns: AnalysisRun[] = [
+  {
+    id: "example-reservation",
+    title: reservationRepository,
+    at: demoAnalyzedAt,
+    simulated: true,
+    projects: [
+      {
+        title: reservationRepository,
+        description:
+          "소규모 매장의 온라인 예약을 관리하는 웹 서비스. 매장 운영자는 예약 가능 시간대를 설정하고 고객은 빈 시간을 조회해 예약하거나 취소할 수 있어요.",
+        role: "백엔드 API 개발과 통합 테스트",
+        tasks: [
+          "예약 가능 시간 조회와 예약 생성·취소 API 구현",
+          "동일 요청이 재전송되면 기존 예약을 반환해 중복 생성을 방지",
+          "일반 회원의 관리자 전용 경로 접근이 차단되는지 통합 테스트",
+        ],
+        source: "github",
+        findingIds: ["demo-reservations", "demo-roles"],
+      },
+    ],
+    findings: [
+      {
+        id: "demo-reservations",
+        skill: "REST API 설계",
+        type: "implementation",
+        title: "src/api/reservations.ts",
+        quote:
+          "매장 ID와 예약 시간을 검증하고, 같은 요청 키로 다시 접수되면 새 예약을 만들지 않고 기존 예약 ID를 반환해요.",
+        url: "",
+        detectedAt: demoAnalyzedAt,
+        assessment: {
+          reason:
+            "필수 입력 검증과 네트워크 재시도에 대비한 중복 생성 방지 로직을 확인했어요.",
+          points: 2.7,
+          maxPoints: 3,
+        },
+      },
+      {
+        id: "demo-roles",
+        skill: "인증과 접근 권한",
+        type: "implementation",
+        title: "tests/auth/roles.test.ts",
+        quote:
+          "일반 회원의 관리자 경로 접근이 403으로 차단되는지 테스트했어요.",
+        url: "",
+        detectedAt: demoAnalyzedAt,
+        assessment: {
+          reason: "권한별 실패 응답을 테스트로 검증한 점을 반영했어요.",
+          points: 1.4,
+          maxPoints: 2,
+        },
+      },
+    ],
+  },
+  {
+    id: "example-classifier",
+    title: "프로젝트 포트폴리오.pdf",
+    at: demoAnalyzedAt,
+    simulated: true,
+    projects: [
+      {
+        title: "예약 문의 분류 실습",
+        description: "예약 변경과 취소 문의를 분류하는 모델을 검증한 프로젝트",
+        role: "분류 모델 검증과 오분류 분석",
+        source: "pdf",
+        findingIds: ["demo-classification"],
+      },
+    ],
+    findings: [
+      {
+        id: "demo-classification",
+        skill: "AI 기능 적용",
+        type: "career",
+        title: "프로젝트 포트폴리오.pdf",
+        sourcePage: 4,
+        quote: "문의 유형별 예측 결과를 비교하고 오분류 사례를 기록했어요.",
+        url: "",
+        detectedAt: demoAnalyzedAt,
+        assessment: {
+          reason:
+            "예측 결과를 비교했지만 개선 후 재검증 내용이 없어 1.8점을 반영했어요.",
+          points: 1.8,
+          maxPoints: 3,
+        },
+      },
+    ],
+  },
+];
+
 function git(
   location: string,
   method: string,
   result: string,
-  source = {
-    project: "예약 서비스 API",
-    document: "portfolio/reservation-api",
-  },
+  repository = reservationRepository,
 ): ReportFinding {
   return {
     kind: "GitHub",
-    ...source,
+    project: repository,
+    document: repository,
     location,
     method,
     result,
@@ -94,29 +186,26 @@ const items: Record<LvCategoryCode, DemoReportItem[]> = {
       "API 구현 2.7점과 실패 경로 검증 1.8점을 합산해 4.5점으로 반영했습니다.",
       [
         git(
-          "src/api/orders.ts",
-          "주문 API의 입력 검증과 오류 응답 확인",
-          "주문 생성 요청의 필수 필드를 검증하고 재요청 시 기존 주문 결과를 반환하도록 구현했습니다.",
+          "src/api/reservations.ts",
+          "예약 API의 입력 검증과 오류 응답 확인",
+          "예약 생성 요청의 매장 ID와 예약 시간을 검증하고, 동일한 요청 키로 다시 접수되면 기존 예약 ID를 반환하도록 구현했습니다.",
         ),
         git(
-          "tests/api/orders.test.ts",
+          "tests/api/reservations.test.ts",
           "정상·실패 응답을 검증하는 통합 테스트 확인",
-          "정상 주문, 빈 요청, 동일 요청 재전송에서 기대한 상태 코드와 응답이 나오는지 검증했습니다.",
+          "정상 예약, 필수 값 누락, 동일 요청 재전송의 응답을 각각 검증했습니다.",
         ),
         git(
           "src/routes/payments.ts",
           "결제 API의 오류 형식과 재요청 처리 확인",
           "승인 실패의 원인별 상태 코드를 구분하고 이미 처리한 요청에서 중복 결제를 방지했습니다.",
-          {
-            project: "결제 연동 서비스",
-            document: "portfolio/payment-gateway",
-          },
+          "portfolio/payment-gateway",
         ),
         git(
           "tests/integration/shipments.test.ts",
           "배송 상태 변경 API의 실패 시나리오 확인",
           "없는 주문에 배송 상태를 등록하거나 완료 상태를 되돌리는 요청을 테스트했습니다.",
-          { project: "배송 상태 관리", document: "portfolio/shipment-tracker" },
+          "portfolio/shipment-tracker",
         ),
       ],
     ),
@@ -232,7 +321,7 @@ const items: Record<LvCategoryCode, DemoReportItem[]> = {
 };
 
 export const demoMemberEvidence: LvMemberEvidence = {
-  analyzedAt: "2026-12-01T01:00:00Z",
+  analyzedAt: demoAnalyzedAt,
   repositoriesAnalyzed: 20,
   categories: visibleSkillCategories.map(({ code, name }) => {
     const key = code as LvCategoryCode;

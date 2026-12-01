@@ -259,10 +259,10 @@ export function AnalysisFlow({ children }: { children?: ReactNode }) {
           setSources([]);
         }}
       >
-        <MemberEvidence showChart />
         <SubmittedEvidence
           runs={sources.flatMap(({ run }) => (run ? [run] : []))}
         />
+        <MemberEvidence showChart />
       </AnalysisCompletion>
     );
 
