@@ -33,6 +33,23 @@ export function demoAxisLevel(axis: DemoPostingAxis) {
   return Math.round(total * 10) / 10;
 }
 
+export const demoOverviewLevels: Readonly<Record<LvCategoryCode, number>> = {
+  L: 3.4,
+  B: 4.2,
+  D: 3.8,
+  E: 2.1,
+  O: 3.1,
+  F: 2.6,
+  A: 1.8,
+};
+
+export function demoPostingScore(axes: readonly DemoPostingAxis[]) {
+  const total = axes.reduce((sum, axis) => sum + demoAxisLevel(axis), 0);
+  const max = axes.length * 5;
+  const score = Math.round((total / max) * 100);
+  return { total, max, score };
+}
+
 const serviceRepo: EvidenceSource = {
   kind: "GitHub",
   project: "예약 서비스 API",

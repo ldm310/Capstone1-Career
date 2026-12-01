@@ -126,7 +126,9 @@ function FileFindings({
                     </small>
                   </span>
                 </summary>
-                <p className="evidence-file-document">{document}</p>
+                {document !== project && (
+                  <p className="evidence-file-document">{document}</p>
+                )}
                 {group.map((finding) => {
                   const separator = finding.location.lastIndexOf("/");
                   const folder =

@@ -17,7 +17,7 @@ test("job rows retain existing fields without placeholder logos or reference-onl
     "서울",
     "정규직",
     "하이브리드 근무",
-    "공고의 역량 키워드와 내 경험을 비교해요",
+    "공고의 역량 요건을 확인해요",
     "마감일 미등록",
   ])
     await expect(first).toContainText(text);

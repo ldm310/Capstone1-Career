@@ -17,9 +17,7 @@ test("public capability experience uses one current posting, separate panels and
     )
       privateRequests.push(request.url());
   });
-  await page.goto("/#market-preview");
-  await page.getByRole("link", { name: "역량 체험하기", exact: true }).click();
-  await expect(page).toHaveURL(/\/experience$/);
+  await page.goto("/experience");
   await expect(
     page.getByRole("heading", { name: "백엔드 서비스 개발자", exact: true }),
   ).toBeVisible();

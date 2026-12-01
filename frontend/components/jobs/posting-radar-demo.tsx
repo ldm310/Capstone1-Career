@@ -6,6 +6,8 @@ import { ArrowRight, FileText, GitBranch } from "lucide-react";
 import { visibleSkillCategories } from "@/lib/skill-categories";
 import {
   demoAxisLevel,
+  demoOverviewLevels,
+  demoPostingScore,
   type DemoLvEvidence,
   type DemoPostingAxis,
   type DemoPostingBenchmark,
@@ -16,9 +18,7 @@ import {
   type RadarReference,
 } from "./posting-radar-chart";
 
-const profile = new Map(
-  Object.entries({ L: 3.4, B: 4.2, D: 3.8, E: 2.1, O: 3.1, F: 2.6, A: 1.8 }),
-);
+const profile = new Map(Object.entries(demoOverviewLevels));
 const overview = visibleSkillCategories.map((category) => ({
   id: category.code,
   name: category.name,
@@ -32,7 +32,7 @@ const benchmarkNames = {
   successful: "합격자 평균",
   competitors: "경쟁자 평균",
 };
-function LevelEvidence({ axis }: { axis: DemoPostingAxis }) {
+export function DemoEvidenceSources({ axis }: { axis: DemoPostingAxis }) {
   const sources = new Map<string, DemoLvEvidence[]>();
   for (const item of axis.evidence) {
     const key = JSON.stringify([item.kind, item.project, item.document]);
@@ -40,6 +40,51 @@ function LevelEvidence({ axis }: { axis: DemoPostingAxis }) {
     if (items) items.push(item);
     else sources.set(key, [item]);
   }
+  return (
+    <div className="posting-source-grid">
+      {Array.from(sources, ([key, items]) => {
+        const { kind, project, document } = items[0];
+        const Icon = kind === "GitHub" ? GitBranch : FileText;
+        const title = `${project} 프로젝트에서 찾은 근거`;
+        return (
+          <article key={key} className="posting-source-card" aria-label={title}>
+            <div className="posting-source-meta">
+              <span className="posting-source-kind">
+                <Icon aria-hidden="true" size={16} />
+                {kind}
+              </span>
+              <span className="posting-source-document">{document}</span>
+            </div>
+            <h5>{title}</h5>
+            <ul className="posting-source-findings">
+              {items.map((item, index) => (
+                <li key={`${item.location}-${item.criterion}-${index}`}>
+                  <div className="posting-finding-heading">
+                    <strong>{item.criterion}</strong>
+                    <span>
+                      {item.points.toFixed(1)} / {item.maxPoints}점
+                    </span>
+                  </div>
+                  <p>{item.observation}</p>
+                  <div className="posting-finding-location">
+                    <span>출처</span>
+                    {kind === "GitHub" ? (
+                      <code>{item.location}</code>
+                    ) : (
+                      <span>{`${document}, ${item.location}`}</span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+function LevelEvidence({ axis }: { axis: DemoPostingAxis }) {
   return (
     <section
       className="posting-level-evidence"
@@ -56,50 +101,7 @@ function LevelEvidence({ axis }: { axis: DemoPostingAxis }) {
           LV {demoAxisLevel(axis).toFixed(1)} / 5
         </strong>
       </header>
-      <div className="posting-source-grid">
-        {Array.from(sources, ([key, items]) => {
-          const { kind, project, document } = items[0];
-          const Icon = kind === "GitHub" ? GitBranch : FileText;
-          const title = `${project} 프로젝트에서 찾은 근거`;
-          return (
-            <article
-              key={key}
-              className="posting-source-card"
-              aria-label={title}
-            >
-              <div className="posting-source-meta">
-                <span className="posting-source-kind">
-                  <Icon aria-hidden="true" size={16} />
-                  {kind}
-                </span>
-                <span className="posting-source-document">{document}</span>
-              </div>
-              <h5>{title}</h5>
-              <ul className="posting-source-findings">
-                {items.map((item, index) => (
-                  <li key={`${item.location}-${item.criterion}-${index}`}>
-                    <div className="posting-finding-heading">
-                      <strong>{item.criterion}</strong>
-                      <span>
-                        {item.points.toFixed(1)} / {item.maxPoints}점
-                      </span>
-                    </div>
-                    <p>{item.observation}</p>
-                    <div className="posting-finding-location">
-                      <span>출처</span>
-                      {kind === "GitHub" ? (
-                        <code>{item.location}</code>
-                      ) : (
-                        <span>{`${document}, ${item.location}`}</span>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </article>
-          );
-        })}
-      </div>
+      <DemoEvidenceSources axis={axis} />
     </section>
   );
 }
@@ -165,12 +167,7 @@ export function PostingRadarDemo({
     eligible.find(({ kind }) => kind === "successful") ??
     eligible.find(({ kind }) => kind === "competitors");
   const referenceName = reference ? benchmarkNames[reference.kind] : undefined;
-  const score = Math.round(
-    (axes.reduce((sum, axis) => sum + demoAxisLevel(axis), 0) /
-      axes.length /
-      5) *
-      100,
-  );
+  const { score } = demoPostingScore(axes);
 
   return (
     <section

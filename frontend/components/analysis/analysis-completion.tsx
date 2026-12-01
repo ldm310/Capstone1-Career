@@ -14,26 +14,34 @@ export function AnalysisCompletion({
 }) {
   return (
     <section
-      className="analysis-flow analysis-complete"
+      className="analysis-complete"
       aria-labelledby="analysis-complete-title"
     >
-      <h2 id="analysis-complete-title" ref={headingRef} tabIndex={-1}>
-        분석 완료
-      </h2>
-      <p className="analysis-complete-count">자료 {count}개 분석 완료</p>
+      <header className="analysis-complete-header">
+        <h2 id="analysis-complete-title" ref={headingRef} tabIndex={-1}>
+          분석 결과
+        </h2>
+        <p className="analysis-complete-count">분석 자료 {count}개</p>
+      </header>
       <div className="analysis-complete-results">{children}</div>
-      <Link className="analysis-primary" href="/jobs">
-        채용공고에서 더 자세한 내 역량 확인하기
-      </Link>
-      {onAdd ? (
-        <button className="analysis-text-button" onClick={onAdd}>
-          자료 더 추가하기
-        </button>
-      ) : (
-        <Link className="analysis-text-button" href="/analysis">
-          자료 더 추가하기
+      <footer className="analysis-complete-actions">
+        <Link className="analysis-primary" href="/jobs">
+          채용공고에서 더 자세한 내 역량 확인하기
         </Link>
-      )}
+        {onAdd ? (
+          <button
+            type="button"
+            className="analysis-text-button"
+            onClick={onAdd}
+          >
+            자료 더 추가하기
+          </button>
+        ) : (
+          <Link className="analysis-text-button" href="/analysis">
+            자료 더 추가하기
+          </Link>
+        )}
+      </footer>
     </section>
   );
 }

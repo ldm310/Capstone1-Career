@@ -1,5 +1,41 @@
 import { expect, test } from "@playwright/test";
 
+test("공고 적합도 테스트에서 예시 점수와 항목별 근거를 확인한다", async ({
+  page,
+}) => {
+  const hydrationErrors: string[] = [];
+  page.on("pageerror", (error) => {
+    if (error.message.includes("Hydration failed")) {
+      hydrationErrors.push(error.message);
+    }
+  });
+  await page.goto("/jobs/test");
+  await expect(
+    page.getByRole("heading", { name: "공고 적합도 테스트" }),
+  ).toBeVisible();
+  const report = page.getByRole("region", { name: "공고 역량", exact: true });
+  await expect(
+    report
+      .getByRole("status", { name: "공고 적합도" })
+      .locator(".posting-score-number"),
+  ).toHaveText("74/ 100점");
+  await expect(report.locator("[data-radar-shape]")).toHaveCount(2);
+  await expect(
+    report.getByText("18.5 ÷ 25 × 100 = 74점", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    report.getByText("src/api/orders.ts", { exact: true }),
+  ).toBeVisible();
+  await report.locator("summary").filter({ hasText: "캐시 최적화" }).click();
+  await expect(
+    report.getByText("src/cache/availability.ts", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    report.getByText("이력서.pdf, 2쪽", { exact: true }),
+  ).toBeVisible();
+  expect(hydrationErrors).toEqual([]);
+});
+
 test("two postings in the same role have different custom radar axes", async ({
   page,
 }) => {

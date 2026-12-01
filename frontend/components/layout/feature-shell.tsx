@@ -11,10 +11,12 @@ import {
 export function FeatureShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname(),
     params = useSearchParams();
+  const isJobTest =
+    process.env.NODE_ENV === "development" && pathname === "/jobs/test";
   const section =
     (Object.keys(featureSections) as FeatureSection[]).find(
       (key) => featureSections[key].path === pathname,
-    ) || "skills";
+    ) || (isJobTest ? "jobs" : "skills");
   const info = featureSections[section],
     tab = selectedSectionTab(section, params.get("tab"));
   const evidenceParent =
@@ -36,7 +38,9 @@ export function FeatureShell({ children }: { children: React.ReactNode }) {
           }
         : null;
   const isJobDetail =
-    (section === "jobs" && !!params.get("job")) || section === "experience";
+    (section === "jobs" && !!params.get("job")) ||
+    section === "experience" ||
+    isJobTest;
   return (
     <div
       className={`feature-site sky-home${isJobDetail ? " is-job-detail" : ""}`}

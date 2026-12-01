@@ -134,9 +134,7 @@ export function BasicLvSummary({
                 strokeWidth="2"
                 data-analysis-point={code}
               >
-                <title>
-                  {name} LV {lv.toFixed(1)}
-                </title>
+                <title>{`${name} LV ${lv.toFixed(1)}`}</title>
               </circle>
             );
           })}

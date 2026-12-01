@@ -23,6 +23,7 @@ import {
   postingRadarExamples,
 } from "@/mock/posting-radar-demo";
 import { PostingRadarDemo } from "./posting-radar-demo";
+import { PostingCompetencyFramework } from "./posting-competency-framework";
 
 export function JobDetail({
   id,
@@ -207,8 +208,10 @@ export function JobDetail({
                 <Link href="/analysis">내 자료로 분석하기</Link>
               </div>
             </section>
-          ) : (
+          ) : tier || job.dummy ? (
             <PersonalJobComparison jobId={job.id} />
+          ) : (
+            <PostingCompetencyFramework key={job.id} job={job} />
           ))}
       </section>
     </div>
