@@ -3,6 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, LoaderCircle, Plus, X } from "lucide-react";
+import { visibleSkillCategories } from "@/lib/skill-categories";
+import type { PublicProfile } from "@/types/lv-public";
+import type { LvCategoryCode } from "@/types/lv-stat";
+import { BasicLvSummary } from "./basic-lv-summary";
 
 type Source = {
   id: string;
@@ -42,10 +46,39 @@ export function AnalysisFlow() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [complete, setComplete] = useState(false);
+  const [completionResult, setCompletionResult] = useState<{
+    categories?: PublicProfile["categories"];
+    error?: boolean;
+  } | null>(null);
   const [preview, setPreview] = useState(false);
   const lock = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const done = sources.filter((source) => source.state === "done").length;
+
+  useEffect(() => {
+    if (!complete) return;
+    const controller = new AbortController();
+    fetch("/api/lv-stat/analysis", {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (response.status === 401 || response.status === 404) return null;
+        if (!response.ok) throw new Error();
+        const { profile } = (await response.json()) as {
+          profile: PublicProfile | null;
+        };
+        return profile;
+      })
+      .then((profile) => {
+        if (!controller.signal.aborted)
+          setCompletionResult({ categories: profile?.categories });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCompletionResult({ error: true });
+      });
+    return () => controller.abort();
+  }, [complete]);
 
   function addGithub(value = url) {
     try {
@@ -219,31 +252,60 @@ export function AnalysisFlow() {
     }
   }
 
-  if (complete)
+  if (complete) {
+    const categories = visibleSkillCategories.map(({ code, name }) => ({
+      code: code as LvCategoryCode,
+      name,
+      lv: completionResult?.categories?.[code as LvCategoryCode]?.lv ?? null,
+    }));
     return (
       <section className="analysis-flow analysis-complete">
         <p className="analysis-eyebrow">ANALYSIS</p>
         <h2 ref={heading} tabIndex={-1}>
           분석 완료
         </h2>
-        <p>분석 결과는 각 채용 공고의 역량 비교에서 확인할 수 있습니다.</p>
         <div className="analysis-complete-summary">
           <span>자료 {done}개 분석 완료</span>
         </div>
-        <Link className="analysis-primary" href="/jobs">
-          채용 공고에서 내 역량 확인하기
-        </Link>
+        <section
+          className="analysis-complete-lv"
+          aria-label="기본 역량"
+          aria-busy={!completionResult}
+        >
+          <h3>기본 역량</h3>
+          {categories.every(({ lv }) => lv === null) && (
+            <p role="status">
+              {!completionResult
+                ? "기본 역량 LV를 불러오는 중이에요."
+                : completionResult.error
+                  ? "기본 역량 LV를 불러오지 못했어요."
+                  : "저장된 기본 역량 LV가 아직 없어요."}
+            </p>
+          )}
+          <BasicLvSummary categories={categories} />
+        </section>
         <button
+          type="button"
           className="analysis-text-button"
           onClick={() => {
             setComplete(false);
+            setCompletionResult(null);
             setSources([]);
           }}
         >
           자료 더 추가하기
         </button>
+        <nav className="analysis-complete-actions" aria-label="분석 완료 메뉴">
+          <Link className="analysis-primary analysis-home-link" href="/">
+            홈
+          </Link>
+          <Link className="analysis-primary" href="/jobs">
+            채용 공고 바로가기
+          </Link>
+        </nav>
       </section>
     );
+  }
 
   return (
     <section

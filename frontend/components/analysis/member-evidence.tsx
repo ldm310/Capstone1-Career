@@ -17,6 +17,7 @@ import type {
   LvEvidenceResponse,
   LvMemberEvidence,
 } from "@/types/lv-evidence";
+import { BasicLvSummary } from "./basic-lv-summary";
 
 const numbers = new Intl.NumberFormat("ko-KR");
 const dates = new Intl.DateTimeFormat("ko-KR", {
@@ -314,6 +315,13 @@ function EvidenceResult({
   }
   return (
     <>
+      <header className="evidence-report-heading">
+        <h2>기본 역량 분석 결과</h2>
+        <span>
+          분석한 저장소 {numbers.format(evidence.repositoriesAnalyzed)}개
+        </span>
+      </header>
+      <BasicLvSummary categories={categories} />
       <div role="tablist" aria-label="역량 카테고리" className="evidence-tabs">
         {categories.map((category, index) => (
           <button
@@ -324,11 +332,16 @@ function EvidenceResult({
             data-focus-key={"tab:" + category.code}
             aria-controls={"evidence-panel-" + category.code}
             aria-selected={category.code === code}
+            aria-label={category.name}
+            aria-describedby={"evidence-score-" + category.code}
             tabIndex={category.code === code ? 0 : -1}
             onKeyDown={(event) => moveTab(event, index)}
             onClick={() => selectCategory(category.code)}
           >
-            {category.name}
+            <span>{category.name}</span>
+            <strong id={"evidence-score-" + category.code}>
+              {category.lv === null ? "미산정" : `LV ${category.lv.toFixed(1)}`}
+            </strong>
           </button>
         ))}
       </div>
@@ -360,11 +373,27 @@ function EvidenceResult({
             "분석일 정보 없음"
           )}
         </span>
-        <span>
-          분석한 저장소 {numbers.format(evidence.repositoriesAnalyzed)}개
-        </span>
       </footer>
     </>
+  );
+}
+
+export function MemberEvidencePreview({
+  evidence,
+}: {
+  evidence: LvMemberEvidence;
+}) {
+  const [selection, setSelection] = useState(() =>
+    resolveSelection(evidence, { code: "B" }),
+  );
+  return (
+    <div className="member-evidence">
+      <EvidenceResult
+        evidence={evidence}
+        selection={selection}
+        onSelect={(next) => setSelection(resolveSelection(evidence, next))}
+      />
+    </div>
   );
 }
 

@@ -5,6 +5,7 @@ import { unknownLocation, type PublicJob } from "@/types/public-job";
 import { experienceLabels, jobExperience } from "@/lib/job-filters";
 import { useSavedJobs, type SaveResult } from "@/lib/saved-jobs";
 import { SaveFeedback } from "@/components/shared/save-feedback";
+import { JobApplicationButton } from "./job-application-button";
 
 const dayMs = 86400000;
 // 마감까지 남은 날짜. 마감일이 없으면 null, 지났으면 "마감".
@@ -45,15 +46,24 @@ function Rows({ rows }: { rows: [string, string | undefined | null][] }) {
 export function JobSummary({
   job,
   allowSave = true,
+  allowApply = true,
 }: {
   job: PublicJob;
   allowSave?: boolean;
+  allowApply?: boolean;
 }) {
   const saved = useSavedJobs();
   const [message, setMessage] = useState<SaveResult | null>(null);
-  const [now] = useState(() => Date.now());
+  const [left, setLeft] = useState(() => dDay(job.closesAt, Date.now()));
+  useEffect(() => {
+    if (!job.closesAt) return;
+    const timer = window.setInterval(
+      () => setLeft(dDay(job.closesAt, Date.now())),
+      1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [job.closesAt]);
   const d = job.details ?? {};
-  const left = dDay(job.closesAt, now);
   const isSaved = saved.isSaved(job.id);
   const experience = jobExperience(job)
     .map((k) => experienceLabels[k])
@@ -69,20 +79,31 @@ export function JobSummary({
           <h2>{job.title}</h2>
         </div>
         <div className="job-summary-actions">
-          {allowSave && (
-            <button
-              type="button"
-              className="plain-button job-save"
-              aria-pressed={isSaved}
-              aria-label={isSaved ? "공고 저장 취소" : "공고 저장"}
-              onClick={async () => setMessage(await saved.toggle(job))}
-            >
-              <Star size={22} fill={isSaved ? "currentColor" : "none"} />
-              <span>{isSaved ? "저장됨" : "저장"}</span>
-            </button>
+          {(allowSave || allowApply) && (
+            <div className="job-summary-action-buttons">
+              {allowSave && (
+                <button
+                  type="button"
+                  className="plain-button job-save"
+                  aria-pressed={isSaved}
+                  aria-label={isSaved ? "공고 저장 취소" : "공고 저장"}
+                  onClick={async () => setMessage(await saved.toggle(job))}
+                >
+                  <Star size={22} fill={isSaved ? "currentColor" : "none"} />
+                  <span>{isSaved ? "저장됨" : "저장"}</span>
+                </button>
+              )}
+              {allowApply && !job.dummy && (
+                <JobApplicationButton
+                  key={job.id}
+                  jobId={job.id}
+                  closed={left === "마감"}
+                />
+              )}
+            </div>
           )}
           <div className="job-apply">
-            {left && (
+            {left && !(left === "마감" && allowApply && !job.dummy) && (
               <b className={`job-dday${left === "마감" ? " is-closed" : ""}`}>
                 {left}
               </b>

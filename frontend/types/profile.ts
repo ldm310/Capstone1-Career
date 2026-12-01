@@ -21,6 +21,7 @@ export const emptyProfile: Profile = {
 export const educationOptions = [
   "고졸",
   "초대졸",
+  "대학 재학 중",
   "대졸(4년제)",
   "석사",
   "박사",

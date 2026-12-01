@@ -1,4 +1,12 @@
 import type { SupportedRole as RoleId } from "@/lib/roles";
+export interface PostingFocus {
+  seq: number;
+  focus: string;
+  criterion: string;
+  reason?: string;
+  companyQuote?: string;
+  postingQuote?: string;
+}
 export interface PublicJob {
   id: string;
   skills?: string[];

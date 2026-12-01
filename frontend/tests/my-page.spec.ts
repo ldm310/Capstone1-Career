@@ -82,7 +82,7 @@ test("a signed-in user edits profile and password", async ({
   expect(r.ok()).toBe(true);
   await page.goto("/my-page?tab=profile");
   await page.getByLabel("이름").fill("바뀐이름");
-  await page.getByLabel("최종 학력").selectOption("대졸(4년제)");
+  await page.getByLabel("최종 학력").selectOption("대학 재학 중");
   await page.getByLabel("희망 근무지").fill("부산");
   await page.getByLabel("GitHub").fill("not a url");
   await page.getByRole("button", { name: "저장", exact: true }).click();
@@ -97,6 +97,7 @@ test("a signed-in user edits profile and password", async ({
   await expect(page.locator(".mypage-summary strong")).toHaveText("바뀐이름");
   await expect(page.locator(".header-user")).toHaveText("바뀐이름님");
   await page.reload();
+  await expect(page.getByLabel("최종 학력")).toHaveValue("대학 재학 중");
   await expect(page.locator(".mypage-summary")).toContainText("부산");
   await page.getByLabel("현재 비밀번호").fill("wrong-password-1");
   await page

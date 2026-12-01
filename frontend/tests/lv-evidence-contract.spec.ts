@@ -7,6 +7,7 @@ import path from "node:path";
 import { mock } from "node:test";
 import type { LvAnyProfile, LvCategoryCode } from "@/types/lv-stat";
 import {
+  loadContractModule,
   answer,
   fakeRouteSession,
   registerServerOnlyHook,
@@ -115,11 +116,11 @@ const source = (
   privateText: marker,
 });
 async function category(p: LvAnyProfile, code: LvCategoryCode) {
-  const { memberEvidence } = await import("@/lib/server/lv-evidence");
+  const { memberEvidence } = loadContractModule("@/lib/server/lv-evidence");
   return memberEvidence(p).categories.find((c) => c.code === code)!;
 }
 test("기존 2판의 일곱 실제 LV와 단계, 언어와 소수 한 자리 평균", async () => {
-  const { memberEvidence } = await import("@/lib/server/lv-evidence");
+  const { memberEvidence } = loadContractModule("@/lib/server/lv-evidence");
   const e = memberEvidence(profile());
   expect(JSON.stringify(e)).not.toContain(marker);
   expect(e.categories.map((c) => c.code)).toEqual([
@@ -377,7 +378,7 @@ test.describe("본인 전용 route", () => {
     await rm(dir, { recursive: true, force: true });
   });
   async function get() {
-    const { GET } = await import("@/app/api/lv-stat/evidence/route");
+    const { GET } = loadContractModule("@/app/api/lv-stat/evidence/route");
     const response = await answer(
       await (GET as (req: Request) => Promise<Response>)(
         new Request(
@@ -396,7 +397,7 @@ test.describe("본인 전용 route", () => {
     expect((await get()).status).toBe(401);
     session.guest("guest");
     expect((await get()).status).toBe(401);
-    const { demoAccount } = await import("@/lib/server/demo-account");
+    const { demoAccount } = loadContractModule("@/lib/server/demo-account");
     session.as({ id: "shared", name: "합성 데모", email: demoAccount.email });
     await writeFile(path.join(dir, "lv-stat"), ""); // 접근하면 ENOTDIR
     expect(await get()).toMatchObject({
@@ -446,7 +447,7 @@ test.describe("본인 전용 route", () => {
       }),
     };
     try {
-      const { memberRole } = await import("@/lib/server/notices");
+      const { memberRole } = loadContractModule("@/lib/server/notices");
       expect(await memberRole(p.subjectId)).toBe("ADMIN");
       expect(await get()).toEqual(member);
     } finally {
@@ -559,7 +560,9 @@ test("언어 allowlist가 서비스의 Linguist 분류표와 확장자 예외·�
   );
   const exts = new Map<string, [string, string]>(),
     files = new Map<string, [string, string]>();
-  for (const block of linguist.split(/^(?=\S[^#\n]*:\s*$)/m)) {
+  for (const block of linguist
+    .replaceAll("\r\n", "\n")
+    .split(/^(?=\S[^#\n]*:\s*$)/m)) {
     const name = block.match(/^(\S[^\n]*):$/m)?.[1]?.replace(/^"|"$/g, "");
     if (!name) continue;
     const type = block.match(/^  type: (.+)$/m)?.[1] ?? "";

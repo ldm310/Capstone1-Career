@@ -12,6 +12,7 @@ import type { PublicPostingLevels } from "@/types/lv-public";
 import {
   closeDb,
   fakeRouteSession,
+  loadContractModule,
   registerServerOnlyHook,
 } from "./fixtures/contract-hooks";
 import {
@@ -157,9 +158,10 @@ const test = base.extend<object, { postingFixture: void }>({
 });
 
 test("두 합성 공고에서 근거의 축·각 줄 반영 점수가 회원 레이더 API와 일치한다", async () => {
-  const evidenceRoute =
-    await import("@/app/api/lv-stat/posting-evidence/route");
-  const levelsRoute = await import("@/app/api/jobs/my-levels/route");
+  const evidenceRoute = loadContractModule(
+    "@/app/api/lv-stat/posting-evidence/route",
+  );
+  const levelsRoute = loadContractModule("@/app/api/jobs/my-levels/route");
   for (const [id, expected] of [
     [
       73,
@@ -217,7 +219,9 @@ test.describe("공고 근거 브라우저 통합", () => {
     page,
   }) => {
     const harness = await buildPostingEvidenceHarness();
-    const { GET } = await import("@/app/api/lv-stat/posting-evidence/route");
+    const { GET } = loadContractModule(
+      "@/app/api/lv-stat/posting-evidence/route",
+    );
     await page.route("**/api/lv-stat/posting-evidence?*", async (route) => {
       const reply = await GET(new Request(route.request().url()));
       await route.fulfill({

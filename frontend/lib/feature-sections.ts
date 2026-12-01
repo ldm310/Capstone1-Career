@@ -77,9 +77,10 @@ export const featureSections = {
   mypage: {
     path: "/my-page",
     title: "마이페이지",
-    description: "저장한 공고와 회원 정보 관리",
+    description: "저장한 공고, 지원 기록 및 회원 정보",
     tabs: [
       ["saved", "저장한 공고"],
+      ["applied", "지원한 공고"],
       ["profile", "내 정보"],
     ],
   },
