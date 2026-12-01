@@ -49,6 +49,7 @@
 | `db/seed_dictionary.sql` | 빈 DB(테스트·새 DB)를 채우는 사전. DB에서 `export-dict`로 내려받은 것이라 직접 고치지 않는다. |
 | `db/schema.sql` | DB 표 만들기(PostgreSQL DDL). 설명은 [docs/physical-design.md](docs/physical-design.md) |
 | `team_categories.py` | 공고 카테고리(팀원 7개판): 줄마다 팀원 결과나 LLM 결과로 카테고리를 찾아 공고 단위로 모은다. 팀원 파일·LLM 결과는 `out/team_categories/`(로컬 전용) |
+| `company_focus.py` | 회사에 맞춘 평가: 회사 사업(웹 검색) × 공고 직무로 '이 회사에서 더 볼 쪽'을 공고마다 최대 3개(근거 구절 검사), `company_profile`·`posting_focus`에 넣음(`load`). 결과 파일은 `out/company_focus/`(로컬 전용) |
 | `db_load.py` | DB 저장: 표 만들기와 사전 채우기(`init`), 사전 내려받기(`export-dict`), 공고·추출 결과 넣기(`load`). 여러 번 돌려도 겹치지 않는다. |
 | `docker-compose.yml`, `.env.example` | 로컬 개발용 PostgreSQL(Docker). 비밀번호는 `.env`(올리지 않음) |
 | `collect.py` | Airflow 수집: 두 직무 목록을 경력 필터를 켜고 끝까지 보기, 새 공고 고르기(목록 − 아는 번호, 마감일, 버린 공고) |
