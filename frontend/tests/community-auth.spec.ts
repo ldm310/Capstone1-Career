@@ -86,7 +86,7 @@ test("notice permissions, one-time admin setup and GitHub preview persist in RDS
       .getByRole("button", { name: "분석 시작하기", exact: true })
       .click();
     await expect(
-      page.getByRole("heading", { name: "분석 결과", exact: true }),
+      page.getByRole("heading", { name: "분석 완료", exact: true }),
     ).toBeVisible();
     expect(liveAnalysis).toBe(0);
     const workspace = await (await page.request.get("/api/career")).json();

@@ -1,5 +1,4 @@
 import type { Page } from "@playwright/test";
-import { jobExperience, sortPublicJobs } from "../lib/job-filters";
 import type { PublicJob } from "../types/public-job";
 export const fixtureJobs: PublicJob[] = Array.from({ length: 7 }, (_, i) => ({
   id: `fixture-${i}`,
@@ -12,20 +11,17 @@ export const fixtureJobs: PublicJob[] = Array.from({ length: 7 }, (_, i) => ({
   postedAt: `2026-09-${25 - i}T00:00:00.000Z`,
   url: `https://jobs.lever.co/zoyi/fixture-${i}`,
 }));
-export async function mockPublicJobs(page: Page, fixtures = fixtureJobs) {
+export async function mockPublicJobs(page: Page) {
   await page.route("**/api/jobs?**", async (route) => {
     const p = new URL(route.request().url()).searchParams;
     const offset = Number(p.get("offset")),
-      limit = Number(p.get("limit") ?? fixtures.length),
+      limit = Number(p.get("limit")),
       role = p.get("role"),
       id = p.get("id");
-    const experience = (p.get("experience") || "").split(",").filter(Boolean);
-    const matching = fixtures.filter((job) =>
+    const jobs = fixtureJobs.filter((job) =>
       id
         ? job.id === id
         : (role === "all" || job.category === role) &&
-          (!experience.length ||
-            jobExperience(job).some((kind) => experience.includes(kind))) &&
           `${job.company} ${job.title} ${(job.skills || []).join(" ")}`
             .toLowerCase()
             .includes((p.get("q") || "").trim().toLowerCase()) &&
@@ -33,7 +29,6 @@ export async function mockPublicJobs(page: Page, fixtures = fixtureJobs) {
             .toLowerCase()
             .includes((p.get("location") || "").toLowerCase()),
     );
-    const jobs = sortPublicJobs(matching, p.get("sort") || "newest");
     await route.fulfill({
       json: {
         jobs: jobs.slice(offset, offset + limit),

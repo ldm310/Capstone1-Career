@@ -9,7 +9,7 @@ import {
   failure,
   rateLimit,
 } from "@/lib/server/store";
-import { analyzePdfProjects, pdfPageJoiner } from "@/lib/server/pdf-projects";
+import { extract } from "@/lib/server/analyze";
 export const runtime = "nodejs";
 export async function POST(req: Request) {
   try {
@@ -39,7 +39,7 @@ export async function POST(req: Request) {
       const { PDFParse } = await import("pdf-parse");
       const parser = new PDFParse({ data: bytes });
       try {
-        text = (await parser.getText({ pageJoiner: pdfPageJoiner })).text;
+        text = (await parser.getText()).text;
       } finally {
         await parser.destroy();
       }
@@ -65,7 +65,7 @@ export async function POST(req: Request) {
         sourceId: `document:${id}`,
         at,
         title: file.name,
-        ...analyzePdfProjects(
+        findings: extract(
           text,
           file.name,
           `/documents/${id}`,

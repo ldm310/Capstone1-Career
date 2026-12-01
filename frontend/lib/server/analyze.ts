@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { AnalysisProject, Finding, JobAnalysis } from "@/types/workspace";
+import type { Finding, JobAnalysis } from "@/types/workspace";
 import { patterns } from "@/lib/skill-patterns";
 export function extract(
   text: string,
   title: string,
   url: string,
   type: Finding["type"],
-  lineOffset = 0,
 ): Finding[] {
   const lines = text.split("\n");
   return Object.entries(patterns).flatMap(([skill, regex]) => {
@@ -26,7 +25,7 @@ export function extract(
             url:
               url +
               (url.includes("github.com/") || url.startsWith("/documents/")
-                ? `#L${lineOffset + line + 1}`
+                ? `#L${line + 1}`
                 : ""),
             detectedAt: new Date().toISOString(),
           },
@@ -103,19 +102,8 @@ export async function github(input: string) {
       ),
     );
   }
-  const retained = findings.slice(0, 120);
-  const project: AnalysisProject = {
-    title: `${owner}/${repo}`,
-    description:
-      typeof info.description === "string" && info.description.trim()
-        ? info.description.trim()
-        : undefined,
-    source: "github",
-    findingIds: retained.map(({ id }) => id),
-  };
   return {
-    findings: retained,
-    projects: [project],
+    findings: findings.slice(0, 120),
     title: `${owner}/${repo} · 최대 20개 파일 검사${tree.truncated ? " · 일부 트리만 조회" : ""}`,
   };
 }

@@ -30,34 +30,11 @@ export interface LvPostingEvidenceCategory {
   items: LvPostingEvidenceItem[];
 }
 
-export interface LvPostingRadarReference<Key extends string = string> {
-  count: number;
-  scores: Partial<Record<Key, number>>;
-}
-
-export interface LvPostingRadar {
-  basic: Record<LvCategoryCode, number | null>;
-  axes: {
-    id: string;
-    label: string;
-    text: string;
-    score: number;
-    requirements: LvPostingEvidenceItem["requirements"];
-  }[];
-  fitScore: number | null;
-  scoredRequirements: number;
-  references: {
-    basic: LvPostingRadarReference<LvCategoryCode> | null;
-    posting: LvPostingRadarReference | null;
-  };
-}
-
 export interface LvPostingEvidence {
   jobId: string;
   analyzedAt: string | null;
   status: "ready" | "no_profile" | "not_mapped" | "no_scores";
   categories: LvPostingEvidenceCategory[];
-  radar?: LvPostingRadar;
 }
 
 export interface LvPostingEvidenceResponse {

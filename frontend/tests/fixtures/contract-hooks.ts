@@ -1,5 +1,5 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createRequire, registerHooks } from "node:module";
+import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -21,46 +21,6 @@ export function registerServerOnlyHook(): () => void {
       ),
   });
   return () => serverOnly.deregister();
-}
-
-// Playwright transforms dynamic imports into CommonJS loaded by Node's ESM
-// translator. Its nested require() calls bypass the alias and test stub hooks.
-// Use the regular CommonJS loader after the fixtures have installed the hooks.
-const requireContract = createRequire(path.resolve("package.json"));
-
-type ContractModules = {
-  "@/app/api/jobs/keywords/route": typeof import("@/app/api/jobs/keywords/route");
-  "@/app/api/jobs/my-levels/route": typeof import("@/app/api/jobs/my-levels/route");
-  "@/app/api/lv-stat/analysis/route": typeof import("@/app/api/lv-stat/analysis/route");
-  "@/app/api/lv-stat/evidence/route": typeof import("@/app/api/lv-stat/evidence/route");
-  "@/app/api/lv-stat/mapping/lines/route": typeof import("@/app/api/lv-stat/mapping/lines/route");
-  "@/app/api/lv-stat/mapping/route": typeof import("@/app/api/lv-stat/mapping/route");
-  "@/app/api/lv-stat/posting-evidence/route": typeof import("@/app/api/lv-stat/posting-evidence/route");
-  "@/lib/lv-stat/lines": typeof import("@/lib/lv-stat/lines");
-  "@/lib/lv-stat/mapping-view": typeof import("@/lib/lv-stat/mapping-view");
-  "@/lib/server/demo-account": typeof import("@/lib/server/demo-account");
-  "@/lib/server/job-keywords": typeof import("@/lib/server/job-keywords");
-  "@/lib/server/lv-competitors": typeof import("@/lib/server/lv-competitors");
-  "@/lib/server/lv-evidence": typeof import("@/lib/server/lv-evidence");
-  "@/lib/server/lv-lines": typeof import("@/lib/server/lv-lines");
-  "@/lib/server/lv-mapping": typeof import("@/lib/server/lv-mapping");
-  "@/lib/server/lv-posting-evidence": typeof import("@/lib/server/lv-posting-evidence");
-  "@/lib/server/lv-stat": typeof import("@/lib/server/lv-stat");
-  "@/lib/server/notices": typeof import("@/lib/server/notices");
-  "@/lib/server/profile-levels": typeof import("@/lib/server/profile-levels");
-  "@/lib/server/store": typeof import("@/lib/server/store");
-};
-
-export function loadContractModule<Key extends keyof ContractModules>(
-  specifier: Key,
-): ContractModules[Key] {
-  return requireContract(specifier);
-}
-
-export function loadContractRoute(
-  file: string,
-): Record<string, (request: Request) => Promise<Response>> {
-  return requireContract(file);
 }
 
 // 서버 기록(console.error)을 모은다. 실패 경로 시험의 출력이 깨끗하고, 기록에 남는 것을 시험할 수 있다.

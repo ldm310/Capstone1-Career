@@ -1,25 +1,32 @@
 import { test, expect } from "@playwright/test";
-import { fixtureJobs, mockPublicJobs } from "./public-jobs-fixture";
+import { mockPublicJobs } from "./public-jobs-fixture";
 import { jobExperience, sortPublicJobs } from "../lib/job-filters";
 
-test("public listings stay separate from the comparison tutorial", async ({
+test("official cards show no verdict; only explicitly selected examples show satisfaction and skill levels", async ({
   page,
 }) => {
   await mockPublicJobs(page);
   await page.goto("/jobs");
   await expect(page.locator(".public-job-card")).toHaveCount(7);
   await expect(page.locator(".qualification-summary")).toHaveCount(0);
-  await page
-    .getByRole("navigation", { name: "주 메뉴" })
-    .getByRole("link", { name: "역량 비교", exact: true })
-    .click();
-  await expect(page).toHaveURL(/\/comparison$/);
-  await expect(page.getByTestId("saved-level-radar")).toHaveCount(0);
-  await page.getByRole("button", { name: "역량 비교 해보기" }).click();
+  await page.getByRole("link", { name: "역량 체험하기" }).click();
+  await expect(page).toHaveURL(/\/experience$/);
   await expect(page.getByTestId("saved-level-radar")).toBeVisible();
-  await page.goto("/jobs?demo=low");
-  await expect(page.locator(".public-job-card")).toHaveCount(7);
   await expect(page.locator(".qualification-summary")).toHaveCount(0);
+  // Older explicit scenario URLs remain available, but are no longer the experience entry.
+  await page.goto("/jobs?demo=low");
+  await expect(page.locator(".qualification-heading").first()).toContainText(
+    "만족",
+  );
+  await expect(page.locator(".qualification-heading").nth(1)).toContainText(
+    "불만족",
+  );
+  await page
+    .getByRole("navigation", { name: "예시 수준 선택" })
+    .getByRole("link", { name: "Middle", exact: true })
+    .click();
+  const first = page.locator(".public-job-card").first();
+  await expect(first.locator(".qualification-skills")).toHaveCount(0);
   await expect(
     page.getByRole("option", { name: "인기순", exact: true }),
   ).toHaveCount(0);
@@ -28,20 +35,10 @@ test("public listings stay separate from the comparison tutorial", async ({
   ).toHaveCount(0);
 });
 
-test("recruitment multi-select and closing order filter the public catalog with reset", async ({
+test("recruitment multi-select and closing order filter examples with reset", async ({
   page,
 }) => {
-  await mockPublicJobs(page, [
-    {
-      ...fixtureJobs[0],
-      experience: ["entry"],
-      location: "판교",
-      closesAt: "2099-09-29",
-    },
-    { ...fixtureJobs[1], experience: ["intern"], closesAt: "2099-09-28" },
-    { ...fixtureJobs[6], experience: ["experienced"], closesAt: "2099-09-27" },
-  ]);
-  await page.goto("/jobs");
+  await page.goto("/jobs?demo=low");
   await page.locator("summary").filter({ hasText: "채용구분" }).click();
   await page.getByLabel("신입", { exact: true }).check();
   await expect(page.locator(".public-job-card")).toHaveCount(1);
@@ -51,7 +48,7 @@ test("recruitment multi-select and closing order filter the public catalog with 
   await expect(page.locator(".public-job-card")).toHaveCount(3);
   await page.getByLabel("공고 정렬").selectOption("closing");
   await expect(page.locator(".public-job-card h3").first()).toHaveText(
-    fixtureJobs[6].title,
+    "데이터 파이프라인 엔지니어",
   );
   await page.locator("summary").filter({ hasText: "상세조건" }).click();
   await page.getByLabel("지역 검색").fill("판교");
@@ -110,7 +107,7 @@ test("dummy detail opens stats first and condition info separately", async ({
   await expect(page.locator(".category-radar")).toHaveCount(0);
 });
 
-test("detail omits lower bars and the catalog describes the requirements view", async ({
+test("detail omits lower bars while catalog keeps the cohort average", async ({
   page,
 }) => {
   await page.goto("/jobs?job=dummy%3Abackend-platform");
@@ -122,7 +119,7 @@ test("detail omits lower bars and the catalog describes the requirements view", 
   await page.goto("/jobs");
   await expect(
     page.locator(".public-job-card .passed-gap").first(),
-  ).toContainText("공고의 역량 요건을 확인해요");
+  ).toContainText("공고의 역량 키워드와 내 경험을 비교해요");
 });
 
 test("detail removes original lookup links and unavailable-source messages", async ({

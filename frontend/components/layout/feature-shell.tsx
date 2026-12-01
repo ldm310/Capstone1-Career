@@ -11,25 +11,15 @@ import {
 export function FeatureShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname(),
     params = useSearchParams();
-  const isJobTest =
-    process.env.NODE_ENV === "development" && pathname === "/jobs/test";
   const section =
     (Object.keys(featureSections) as FeatureSection[]).find(
       (key) => featureSections[key].path === pathname,
-    ) || (isJobTest ? "jobs" : "skills");
+    ) || "skills";
   const info = featureSections[section],
     tab = selectedSectionTab(section, params.get("tab"));
   const evidenceParent =
     section === "analysisEvidence"
-      ? {
-          href:
-            process.env.NODE_ENV === "development" &&
-            params.get("demo") === "radar"
-              ? "/analysis?demo=radar"
-              : "/analysis",
-          title: "분석",
-          back: "분석 결과로",
-        }
+      ? { href: "/analysis", title: "분석", back: "분석 결과로" }
       : section === "evidence"
         ? {
             href: comparisonHref(evidenceJobId(params.getAll("job"))),
@@ -38,9 +28,7 @@ export function FeatureShell({ children }: { children: React.ReactNode }) {
           }
         : null;
   const isJobDetail =
-    (section === "jobs" && !!params.get("job")) ||
-    section === "experience" ||
-    isJobTest;
+    (section === "jobs" && !!params.get("job")) || section === "experience";
   return (
     <div
       className={`feature-site sky-home${isJobDetail ? " is-job-detail" : ""}`}
