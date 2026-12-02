@@ -6,6 +6,7 @@ import { analysisEvidenceHref } from "@/lib/lv-evidence-navigation";
 import {
   githubAccountHelp,
   parseGithubAccount,
+  submissionIdHeader,
 } from "@/lib/lv-stat/github-account";
 import { signInUrl } from "@/lib/login-destination";
 import type { PublicProfile } from "@/types/lv-public";
@@ -28,6 +29,9 @@ const pollMs = 5000;
 // 작업자는 결과를 먼저 쓰므로 곧 온다. 그사이 실패한 읽기(401·404 말고)도 이만큼 중 하나로 센다. 다 써도 결과가 오지 않으면
 // 읽기를 멈추고, 마지막 읽기가 실패였으면 그 글을, 아니면 resultLost를 보인다.
 const extraReads = 3;
+// 정상 GET 세 번에 접수 기록이 없으면 회원이 다시 요청하도록 한다.
+const maxReceiptMisses = 3;
+const unconfirmed = "분석 요청의 접수를 확인하지 못했어요. 다시 시도해 주세요.";
 const resultLost = "분석 결과를 불러오지 못했어요.";
 // 이전 작업자가 done 뒤에도 기술별 계산을 하던 2판 프로필의 갱신 횟수다.
 // 새 작업은 기술별 계산까지 job이 running이고, 끝날 때까지 pollMs 간격으로 조회한다.
@@ -46,8 +50,12 @@ interface State {
   loginNote: string;
   job: LvJob | null;
   profile: PublicProfile | null;
-  // POST 접수 여부를 조회 중이면 제출 전의 작업 ID를 보관한다.
-  awaitingJob: { previousId: string | null } | null;
+  // 409면 기존 회원 작업을 따른다(receipt=null). 응답 유실 시에는 제출한 요청만 찾는다.
+  submission: {
+    previousId: string | null;
+    receipt: { id: string; login: string } | null;
+    misses: number;
+  } | null;
   // 실패한 읽기의 글: 200·401·404가 아닌 답이면 그 오류 글, 모양이 맞지 않는 200(JSON이 아님 등)과 결과·2단계를 기다리는
   // 중의 연결 끊김이면 offline. 다음 맞는 200이 지운다.
   readError: string;
@@ -119,7 +127,7 @@ const active = (status: LvJobStatus | undefined) =>
 function received(state: State, reply: Reply | null): State {
   const reads = state.reads + 1;
   const ended = {
-    awaitingJob: null,
+    submission: null,
     job: null,
     profile: null,
     stale: 0,
@@ -129,11 +137,12 @@ function received(state: State, reply: Reply | null): State {
   const waiting = state.stale > 0 || state.computing > 0;
   // 실패한 읽기를 지금의 기다림 한 번으로 센다(기다리지 않으면 둘 다 0 그대로).
   const counted = {
+    submission: state.submission && { ...state.submission, misses: 0 },
     stale: state.stale > 0 ? state.stale + 1 : 0,
     computing: state.computing > 0 ? state.computing + 1 : 0,
   };
   if (!reply)
-    return waiting || state.awaitingJob
+    return waiting || state.submission
       ? { ...state, reads, readError: offline, ...counted, busyNote: "" }
       : { ...state, reads, signedIn: state.signedIn ?? true };
   if (reply.status === 404) return { ...state, reads, off: true, ...ended };
@@ -155,8 +164,26 @@ function received(state: State, reply: Reply | null): State {
       busyNote: "",
     };
   const { job, profile } = reply.body;
-  if (state.awaitingJob && (!job || job.id === state.awaitingJob.previousId))
-    return { ...state, reads, readError: "" };
+  if (state.submission) {
+    const { receipt, previousId, misses } = state.submission;
+    const matches =
+      job &&
+      job.id !== previousId &&
+      (!receipt ||
+        (job.clientRequestId === receipt.id &&
+          typeof job.login === "string" &&
+          job.login.toLowerCase() === receipt.login.toLowerCase()));
+    if (!matches) {
+      const nextMisses = misses + 1;
+      return {
+        ...state,
+        reads,
+        submission: { ...state.submission, misses: nextMisses },
+        readError: nextMisses >= maxReceiptMisses ? unconfirmed : "",
+        busyNote: nextMisses >= maxReceiptMisses ? "" : state.busyNote,
+      };
+    }
+  }
   // GET은 회원의 최신 작업을 돌려준다. 다른 탭에서 작업을 제출했거나 응답이
   // 늦게 온 경우에도 현재 추적하는 요청이 다른 결과로 완료되지 않게 한다.
   if (
@@ -182,7 +209,7 @@ function received(state: State, reply: Reply | null): State {
     readError: "",
     job,
     profile,
-    awaitingJob: null,
+    submission: null,
     stale: stale ? state.stale + 1 : 0,
     computing: computing ? state.computing + 1 : 0,
     busyNote: job && !active(job.status) ? "" : state.busyNote,
@@ -216,7 +243,7 @@ export function GithubLvAnalysis() {
     loginNote: "",
     job: null,
     profile: null,
-    awaitingJob: null,
+    submission: null,
     readError: "",
     busyNote: "",
     reads: 0,
@@ -229,7 +256,9 @@ export function GithubLvAnalysis() {
   // 같은 순간의 두 번 누름이 요청 두 개가 되지 않게(state는 다음 그리기에야 바뀐다).
   const lock = useRef(false);
   const running = active(state.job?.status);
-  const awaitingJob = state.awaitingJob !== null;
+  const awaitingJob =
+    state.submission !== null && state.submission.misses < maxReceiptMisses;
+  const retrySubmission = state.submission !== null && !awaitingJob;
   // done인데 그 요청의 결과를 아직 받지 못함: extraReads번까지 더 읽는다.
   const settling = state.stale > 0 && state.stale <= extraReads;
   // done인 요청의 2판 결과가 아직 기술별 계산 중: phase2Reads번까지 더 읽는다.
@@ -275,14 +304,19 @@ export function GithubLvAnalysis() {
       setSendError(githubAccountHelp);
       return;
     }
+    const requestId = crypto.randomUUID();
     lock.current = true;
+    setUrl(account.url);
     setSending(true);
     setSendError("");
     setState((current) => ({ ...current, busyNote: "" }));
     try {
       const reply = await call({
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          [submissionIdHeader]: requestId,
+        },
         body: JSON.stringify({ url: account.url }),
       }).catch(() => null);
       const job = (reply?.body as { job?: LvJob } | null)?.job;
@@ -291,7 +325,7 @@ export function GithubLvAnalysis() {
           ...current,
           job,
           profile: null,
-          awaitingJob: null,
+          submission: null,
           stale: 0,
           computing: 0,
           readError: "",
@@ -301,7 +335,7 @@ export function GithubLvAnalysis() {
           ...current,
           signedIn: false,
           loginNote: errorText(reply.body),
-          awaitingJob: null,
+          submission: null,
           job: null,
           profile: null,
           stale: 0,
@@ -311,8 +345,17 @@ export function GithubLvAnalysis() {
         // 서버가 이미 접수했을 수 있다. POST는 다시 보내지 않고 새 작업을 찾는다.
         setState((current) => ({
           ...current,
-          awaitingJob: current.awaitingJob ?? {
-            previousId: current.job?.id ?? current.profile?.jobId ?? null,
+          submission: {
+            previousId:
+              current.job?.id ??
+              current.profile?.jobId ??
+              current.submission?.previousId ??
+              null,
+            receipt:
+              reply?.status === 409
+                ? null
+                : { id: requestId, login: account.login },
+            misses: 0,
           },
           job: null,
           profile: null,
@@ -381,7 +424,7 @@ export function GithubLvAnalysis() {
             disabled={sending || running}
           />
           <button type="submit" disabled={!url.trim() || sending || running}>
-            분석 시작
+            {retrySubmission ? "다시 시도" : "분석 시작"}
           </button>
         </form>
       )}

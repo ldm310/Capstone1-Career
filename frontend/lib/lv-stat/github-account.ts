@@ -2,6 +2,8 @@
 const accountAddress =
   /^ *https:\/\/(?:www\.)?github\.com\/([a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38})\/?(?:\?tab=[a-z0-9_-]+)? *$/i;
 
+export const submissionIdHeader = "X-Analysis-Request-Id";
+
 export const githubAccountHelp =
   "GitHub 계정 주소를 넣어 주세요. 예: https://github.com/아이디";
 

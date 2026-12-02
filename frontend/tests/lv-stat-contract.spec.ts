@@ -2676,6 +2676,62 @@ test.describe("analysis api", () => {
     expect(errors.calls).toEqual([]);
   });
 
+  test("the member's submission receipt survives real worker progress and completion", async () => {
+    member("member-a");
+    const receipt = "00000000-0000-4000-8000-000000000023";
+    const created = await post(
+      { url: "https://github.com/synthetic-user" },
+      { ...sameSite, "x-analysis-request-id": receipt },
+    );
+    expect(created.status).toBe(202);
+    const job = created.body.job as LvJob;
+    expect(job.clientRequestId).toBe(receipt);
+    expect(job.id).not.toBe(receipt);
+    const python =
+      process.env.LV_REVIEW_TEST_PYTHON ||
+      (process.platform === "darwin"
+        ? "/opt/homebrew/bin/python3.12"
+        : "python3");
+    execFileSync(
+      python,
+      [
+        "-c",
+        `
+import json, sys
+from pathlib import Path
+import worker
+dirs = worker.Dirs(sys.argv[1])
+name, job = worker.next_job(dirs)
+def analyze(request, root, deadline, progress):
+    progress("색인", 1, 1)
+    running = json.loads((Path(dirs.jobs) / name).read_text())
+    assert (running["status"], running["clientRequestId"]) == ("running", sys.argv[2])
+    return json.load(sys.stdin)
+worker.process(dirs, name, job, 1, analyze_fn=analyze)
+`,
+        path.join(dataDir, "lv-stat"),
+        receipt,
+      ],
+      {
+        cwd: path.resolve("../lv-stat/service"),
+        env: {
+          PATH: process.env.PATH,
+          NODE_ENV: "test",
+          PYTHONDONTWRITEBYTECODE: "1",
+        },
+        input: JSON.stringify(resultOf("member-a", job.id)),
+        timeout: 30000,
+      },
+    );
+    expect((await get()).body.job).toMatchObject({
+      id: job.id,
+      status: "done",
+      clientRequestId: receipt,
+    });
+    member("member-b");
+    expect(await get()).toEqual(found(null));
+  });
+
   test("GET separates the v2 member summary from admin diagnostics and stays public if role lookup fails", async () => {
     member("member-a");
     const raw = v2Profile("member-a", (p) => {

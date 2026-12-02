@@ -1,6 +1,7 @@
 import {
   githubAccountHelp,
   parseGithubAccount,
+  submissionIdHeader,
 } from "@/lib/lv-stat/github-account";
 import { canReadOwnDiagnostics, publicProfile } from "@/lib/server/lv-public";
 import { demoAccount } from "@/lib/server/demo-account";
@@ -92,6 +93,7 @@ export async function POST(req: Request) {
       subjectId: current.id,
       login: account.login,
       input: account.url,
+      clientRequestId: req.headers.get(submissionIdHeader) ?? undefined,
     });
     return reply(202, { job });
   } catch (error) {

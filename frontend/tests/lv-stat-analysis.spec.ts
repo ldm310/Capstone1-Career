@@ -468,13 +468,14 @@ test.describe("analysis screen", () => {
 
   // /api/lv-stat/analysis 흉내. GET·POST마다 지금 정해 둔 답을 주고, 읽은 횟수(끊은 GET 포함)와 보낸 본문을 센다.
   async function analysisApi(page: Page) {
-    const calls = { get: 0, posts: [] as unknown[] };
+    const calls = { get: 0, posts: [] as unknown[], receipts: [] as string[] };
     let get: Answer = { status: 200, json: { job: null, profile: null } };
     let post: Answer = { status: 202, json: { job: job({}) } };
     await page.route("**/api/lv-stat/analysis", (route) => {
       const sent = route.request();
       if (sent.method() === "POST") {
         calls.posts.push(sent.postDataJSON());
+        calls.receipts.push(sent.headers()["x-analysis-request-id"]);
         return post === "lost"
           ? route.abort("connectionreset")
           : route.fulfill(post);
@@ -947,7 +948,14 @@ test.describe("analysis screen", () => {
       await expect.poll(() => api.calls.get).toBe(first + 2);
       await expect(evidence).toHaveCount(0);
       api.answerGet(
-        reading({ status: "running", stage: "색인" }, previous.json.profile),
+        reading(
+          {
+            status: "running",
+            stage: "색인",
+            clientRequestId: api.calls.receipts[0],
+          },
+          previous.json.profile,
+        ),
       );
       await page.clock.runFor(5000);
       await expect(block.getByRole("status")).toHaveText("색인");
@@ -962,6 +970,84 @@ test.describe("analysis screen", () => {
       await expect(evidence).toBeVisible();
       await expect(block.getByRole("listitem")).toHaveText(summary);
       expect(api.calls.posts).toEqual([{ url: address }]);
+    });
+  }
+
+  for (const latest of [
+    "previous",
+    "empty",
+    "other account",
+    "same account, other request",
+  ] as const) {
+    test(`an unacknowledged POST with ${latest} stays unconfirmed and retries only on request`, async ({
+      page,
+    }) => {
+      await account(page, true);
+      const api = await analysisApi(page);
+      const previousId = "00000000-0000-4000-8000-000000000014";
+      const previous = reading(
+        { id: previousId, status: "done" },
+        syntheticProfile("screen-member", previousId),
+      );
+      api.answerGet(previous);
+      await page.clock.install({ time: loaded });
+      await page.goto("/analysis");
+      const block = page.getByRole("region", { name: title });
+      const evidence = block.getByRole("link", { name: "역량 근거" });
+      await expect(evidence).toBeVisible();
+      await block.getByPlaceholder("https://github.com/아이디").fill(address);
+      await page.clock.pauseAt(paused);
+      api.answerPost("lost");
+      const otherLogin =
+        latest === "other account" ? "synthetic-other" : "synthetic-user";
+      const other = reading(
+        {
+          status: "done",
+          login: otherLogin,
+          clientRequestId: "00000000-0000-4000-8000-000000000015",
+        },
+        {
+          ...syntheticProfile("screen-member", screenJobId),
+          login: otherLogin,
+        },
+      );
+      api.answerGet(
+        latest === "previous"
+          ? previous
+          : latest === "empty"
+            ? { status: 200, json: { job: null, profile: null } }
+            : other,
+      );
+      const before = api.calls.get;
+      await block
+        .getByRole("button", { name: "분석 시작", exact: true })
+        .click();
+      await expect.poll(() => api.calls.get).toBe(before + 1);
+      await expect(evidence).toHaveCount(0);
+      for (let completed = 2; completed <= 3; completed++) {
+        await settle(page);
+        await page.clock.runFor(5000);
+        await expect.poll(() => api.calls.get).toBe(before + completed);
+        await expect(evidence).toHaveCount(0);
+      }
+      await expect(block.getByRole("alert")).toContainText(
+        "분석 요청의 접수를 확인하지 못했어요.",
+      );
+      const retry = block.getByRole("button", {
+        name: "다시 시도",
+        exact: true,
+      });
+      await expect(retry).toBeEnabled();
+      await page.clock.runFor(30000);
+      await settle(page);
+      expect(api.calls.get).toBe(before + 3);
+      expect(api.calls.posts).toHaveLength(1);
+      api.answerPost({ status: 202, json: { job: job({}) } });
+      await retry.click();
+      await expect(block.getByRole("status")).toHaveText("대기");
+      expect(api.calls.posts).toEqual([{ url: address }, { url: address }]);
+      expect(api.calls.receipts[0]).toMatch(uuid);
+      expect(api.calls.receipts[1]).not.toBe(api.calls.receipts[0]);
     });
   }
 
