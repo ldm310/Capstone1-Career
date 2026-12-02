@@ -615,6 +615,31 @@
   cursor: default;
   opacity: 0.5;
 }
+.github-lv-analysis .github-lv-registered:disabled {
+  background: #e3f2ed;
+  color: #20564c;
+  opacity: 1;
+}
+.github-lv-registration-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 4px;
+}
+.github-lv-analysis .github-lv-registration-actions button {
+  min-height: 32px;
+  padding: 4px;
+  background: transparent;
+  color: #315e7e;
+  font-size: 13px;
+}
+.github-lv-analysis .github-lv-registration-actions button:last-child {
+  color: #923f2d;
+}
+.github-lv-analysis .github-lv-registration-actions button:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
 .github-lv-login {
   margin: 0;
   padding: 16px 20px;

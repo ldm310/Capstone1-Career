@@ -260,7 +260,9 @@ export function useGithubLvAnalysis() {
   const [removeError, setRemoveError] = useState("");
   // 같은 순간의 두 번 누름이 요청 두 개가 되지 않게(state는 다음 그리기에야 바뀐다).
   const lock = useRef(false);
-  const running = active(state.job?.status);
+  const { job, profile } = state;
+  const running = active(job?.status);
+  const editableQueue = job?.status === "queued" && !job.startedAt && !profile;
   const awaitingJob =
     state.submission !== null && state.submission.misses < maxReceiptMisses;
   const retrySubmission = state.submission !== null && !awaitingJob;
@@ -271,15 +273,13 @@ export function useGithubLvAnalysis() {
   // done인 요청의 2판 결과가 아직 기술별 계산 중: phase2Reads번까지 더 읽는다.
   const computing = state.computing > 0 && state.computing <= phase2Reads;
   const busy = sending || running || awaitingJob || settling || computing;
-  const analysisId = state.job?.id ?? state.profile?.jobId;
+  const analysisId = job?.id ?? profile?.jobId;
   const canRemove =
     state.signedIn === true &&
     !!analysisId &&
-    !busy &&
-    !(
-      state.profile?.schema === "lv-stat-profile/2" &&
-      state.profile.phase2 === "running"
-    );
+    !sending &&
+    (!busy || editableQueue) &&
+    !(profile?.schema === "lv-stat-profile/2" && profile.phase2 === "running");
   // 처음 한 번 바로 읽고, 그 뒤로는 대기·진행 중이거나 결과를 기다릴 때만 5초마다, 2판 결과의 기술별 계산을 기다릴 때만
   // 30초마다 읽는다. 끝·실패면 멈추고, 화면을 떠나면 잡아 둔 읽기와 보낸 요청을 모두 거둔다.
   useEffect(() => {
@@ -421,13 +421,10 @@ export function useGithubLvAnalysis() {
 
   async function remove() {
     if (lock.current || !canRemove || !analysisId) return false;
-    const login = state.job?.login ?? state.profile?.login;
-    if (
-      !window.confirm(
-        `${login ? login + " 계정의" : "등록한"} GitHub 링크와 현재 GitHub 분석 결과를 삭제할까요?`,
-      )
-    )
-      return false;
+    const login = job?.login ?? profile?.login;
+    const link = login ? `${login} 계정의 GitHub 링크` : "등록한 GitHub 링크";
+    const result = profile ? "와 현재 GitHub 분석 결과" : "";
+    if (!window.confirm(`${link}${result}를 삭제할까요?`)) return false;
     lock.current = true;
     setRemoving(true);
     setRemoveError("");
@@ -473,7 +470,6 @@ export function useGithubLvAnalysis() {
     }
   }
 
-  const { job, profile } = state;
   const registeredLogin = job?.login ?? profile?.login;
   const registeredUrl = registeredLogin
     ? `https://github.com/${registeredLogin}`
@@ -486,7 +482,6 @@ export function useGithubLvAnalysis() {
       ? enteredLogin.toLowerCase() !== registeredLogin.toLowerCase()
       : url.trim() !== registeredUrl),
   );
-  const editableQueue = job?.status === "queued" && !job.startedAt && !profile;
   async function submit() {
     const account = parseGithubAccount(url);
     if (!account) {
@@ -496,7 +491,7 @@ export function useGithubLvAnalysis() {
     const switching =
       registeredLogin &&
       account.login.toLowerCase() !== registeredLogin.toLowerCase();
-    if (switching && canRemove && !(await remove())) return;
+    if (switching && !editableQueue && canRemove && !(await remove())) return;
     await send(account.url, switching && editableQueue ? job.id : undefined);
   }
   const failed = job?.status === "failed";
@@ -556,6 +551,7 @@ export function GithubLvAnalysis({
   analysis: ReturnType<typeof useGithubLvAnalysis>;
 }) {
   const titleId = useId();
+  const urlInput = useRef<HTMLInputElement>(null);
   if (!analysis.visible) return null;
   const {
     initialRetry,
@@ -569,6 +565,8 @@ export function GithubLvAnalysis({
     failedJob,
     result,
   } = analysis;
+  const registrationComplete =
+    analysis.running && analysis.registered && !analysis.changed;
   return (
     <section className="github-lv-analysis" aria-labelledby={titleId}>
       <h2 id={titleId}>GitHub 계정 분석</h2>
@@ -599,6 +597,7 @@ export function GithubLvAnalysis({
           }}
         >
           <input
+            ref={urlInput}
             type="url"
             autoComplete="url"
             aria-label="GitHub 개인 계정 URL"
@@ -614,9 +613,13 @@ export function GithubLvAnalysis({
             }}
             placeholder="https://github.com/아이디"
             disabled={sending || analysis.removing}
+            readOnly={analysis.running && !analysis.editableQueue}
           />
           <button
             type="submit"
+            className={
+              registrationComplete ? "github-lv-registered" : undefined
+            }
             disabled={
               !url.trim() ||
               sending ||
@@ -628,17 +631,45 @@ export function GithubLvAnalysis({
           >
             {analysis.changed
               ? "GitHub 변경"
-              : result
-                ? "다시 분석"
-                : retrySubmission
-                  ? "다시 시도"
-                  : "GitHub 등록"}
+              : registrationComplete
+                ? "등록 완료"
+                : result
+                  ? "다시 분석"
+                  : retrySubmission
+                    ? "다시 시도"
+                    : "GitHub 등록"}
           </button>
         </form>
+      )}
+      {signedIn && (analysis.registered || failedJob) && (
+        <div className="github-lv-registration-actions">
+          <button
+            type="button"
+            disabled={!analysis.canRemove || analysis.removing}
+            onClick={() => {
+              urlInput.current?.focus();
+              urlInput.current?.select();
+            }}
+          >
+            수정하기
+          </button>
+          <button
+            type="button"
+            disabled={!analysis.canRemove || analysis.removing}
+            onClick={() => void analysis.remove()}
+          >
+            {analysis.removing ? "삭제 중" : "삭제하기"}
+          </button>
+        </div>
       )}
       {problem && (
         <p className="github-lv-error" role="alert">
           {problem}
+        </p>
+      )}
+      {analysis.removeError && (
+        <p className="github-lv-error" role="alert">
+          {analysis.removeError}
         </p>
       )}
       {failedJob && (
@@ -660,7 +691,6 @@ export function GithubLvAnalysis({
       {result && (
         <GithubLvResult profile={result} previous={analysis.previousResult} />
       )}
-      <GithubLvRemoveControl analysis={analysis} />
     </section>
   );
 }
