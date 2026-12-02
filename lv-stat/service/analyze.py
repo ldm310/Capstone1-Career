@@ -9,10 +9,8 @@ analyze(job, work_root, deadline, progress)가 CONTRACT.md의 profile 2판(1단�
 - 2단계 규칙 코드(s2/)는 고치지 않고 감싼다. s2 모듈은 불러올 때 작업 폴더(LV_S2_HOME)를 정하므로, 단계마다 새 프로세스
   (python3 -I -B, LV_S2_HOME = 요청 작업 폴더의 절대 경로)로 돌린다. 계산(calc)도 자식 프로세스에서 한다(요청끼리 섞이지 않게).
   -B: -I는 PYTHONDONTWRITEBYTECODE를 읽지 않으므로, 코드 폴더에 컴파일 파일을 쓰지 않게 따로 준다.
-- 레포 찾기(GitHub API, GET만): 본인 소유 공개·포크 아닌 레포 중 기본 브랜치에 내 커밋이 있는 것(「제안」 확인이 GitHub 오류면
-  그 레포와 뒤의 본인 소유 레포는 더 묻지 않고 넣음) + 커밋 검색으로 찾은 남의 공개·포크 아닌 레포(옛 이름으로 찾은 레포는 정식
-  이름으로 한 번만). 최근 push 순으로 자른다.
-  커밋 검색은 best-effort(한도·오류면 notes에 남기고 계속).
+- 레포 찾기(GitHub API, GET만): 본인 소유 공개 레포와 작성한 공개 커밋·PR에서 발견한 레포를 정식 이름·ID로 한 번씩 본다.
+  포크와 기본 브랜치 밖의 본인 기여도 색인 대상으로 넘긴다. 검색이 잘리거나 한도에 닿으면 완료로 처리하지 않는다.
 - 받기: git clone --no-checkout. 1MB 넘는 파일 내용은 받지 않고, 큰 레포는 내용 없이 받은 뒤 .git/lv-partial을 만든다(s2_index가
   내 경로만 받는다). 토큰 없이 받는다(s2lib.GENV). 토큰은 GitHub API(이 프로세스의 ghapi, 색인 단계)에만 쓴다.
   받은 레포의 코드는 실행하지 않는다(git 명령만).
@@ -46,6 +44,7 @@ import defs  # noqa: E402  서비스 폴더의 defs.py(defs/ 폴더에는 __init
 import lines  # noqa: E402  write_json(같은 폴더 임시 파일 → fsync → os.replace)만 쓴다
 import review_pipeline  # noqa: E402
 import member_evidence  # noqa: E402
+import repo_discovery  # noqa: E402
 from lines import now_iso  # noqa: E402  지금 시각 글은 lines의 것 하나다(worker도 이 이름을 쓴다)
 
 METHOD = 'lv-stat-s2-20261128'     # 2판(고침 5로 F 값이 바뀜)
@@ -61,10 +60,6 @@ VARS_OF = {'prog': 'cat_prog_deploy', 'deploy': 'cat_prog_deploy', 'backend_a': 
 CODES = ('L', 'O', 'B', 'E', 'D', 'F', 'A')    # CONTRACT categories
 PID = 'P01'                                    # people.json의 사람 번호(cat_ai는 ^P\d\d$만 받는다)
 
-# 「Claude 임시값」(CLAUDE.md '스테이징 LV 서비스': 레포 수·분석 시간 상한)
-MAX_REPOS = 40             # 분석할 레포 수
-OWN_PAGES = 3              # 본인 소유 레포 목록 쪽 수(쪽마다 100개)
-SEARCH_PAGES = 3           # 커밋 검색 쪽 수(쪽마다 100개)
 BIG_KB = 400 * 1024        # GitHub size(KB)가 이보다 크면 큰 레포(400MB 넘음): --filter=blob:none + .git/lv-partial
 CLONE_MIN_S = 60           # 받기 몫이 이만큼(초) 남지 않으면 더 받지 않는다
 # 시간 계획: 모든 단계가 마감(deadline) 안에 끝난다. 끝의 마무리(s2_final)·계산(calc) 몫(각 FINISH_S)을 먼저 떼고, 시작할 때
@@ -84,7 +79,6 @@ MSG_ORG = '개인 GitHub 계정 주소를 넣어 주세요(조직 계정은 분�
 MSG_NO_REPOS = '공개 레포에서 이 계정의 커밋을 찾지 못했습니다.'
 MSG_NO_CLONE = '레포를 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.'
 MSG_NO_INDEX = '레포를 색인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.'
-NOTE_SEARCH = '커밋 검색을 하지 못해 남의 레포를 다 찾지 못함'
 NOTE_DISK_CLONE = '디스크 여유가 모자라 레포 {n}개는 받지 못함'
 NOTE_DISK_INDEX = '디스크 여유가 모자라 레포 {n}개는 색인하지 못함'
 
@@ -127,92 +121,19 @@ def _s2lib():
 
 
 # ---------------- 레포 찾기
-def _repo(info, owned):
-    size = info.get('size')
-    repo = dict(full_name=info['full_name'], default_branch=info.get('default_branch') or 'main',
-                size=size if isinstance(size, int) else 0, pushed_at=info.get('pushed_at'), owned=owned)
-    repo_id = info.get('id')
-    if (info.get('private') is False and info.get('visibility', 'public') == 'public'
-            and type(repo_id) is int and repo_id > 0):
-        repo['repoId'] = repo_id
-    return repo
-
-
-def _repo_path(full_name):
-    """'owner/name' → API 경로 조각(이름마다 인코딩)."""
-    return '/'.join(G.q(part) for part in full_name.split('/', 1))
-
-
-def _searched(login, names, notes):
-    """커밋 검색(작성자 = login)으로 찾은 레포 중 names(이미 찾은 레포, 소문자)에 없는 공개·포크 아닌 레포. 정보는 repos/{full}로
-    받는다. 커밋 검색은 옛 이름(이름 바꿈·옮김)을 줄 수 있고 repos/{옛 이름}은 지금 레포의 정보를 주므로, 정식 이름(그 정보의
-    full_name)이 검색 이름과 다르고 이미 찾은 레포면 넣지 않는다.
-    best-effort: 호출 한도(RateLimited)나 그 밖의 GitHub 오류(2차 한도 403 + Retry-After 등)면 notes에 남기고 찾은 만큼."""
-    found, me = [], login.lower()
-    try:
-        items = G.get_all(f'search/commits?q=author:{G.q(login)}&sort=committer-date&order=desc&per_page=100',
-                          max_pages=SEARCH_PAGES)
-        for item in items:
-            repo = item.get('repository') or {}
-            full = repo.get('full_name')
-            if not full or full.lower() in names or repo.get('fork') or repo.get('private'):
-                continue
-            names.add(full.lower())
-            info = G.get(f'repos/{_repo_path(full)}')
-            if info and not info.get('fork') and not info.get('private'):
-                canon = info['full_name'].lower()
-                if canon != full.lower() and canon in names:
-                    continue                 # 옛 이름으로 찾은, 이미 찾은 레포
-                names.add(canon)
-                found.append(_repo(info, owned=(info.get('owner') or {}).get('login', '').lower() == me))
-    except (G.RateLimited, G.GitHubError):
-        notes.append(NOTE_SEARCH)
-    return found
-
-
 def discover(login, notes):
-    """계정의 분석할 레포 -> (정식 login, [{full_name, default_branch, size(KB), pushed_at, owned}]).
-    pushed_at 최근 순으로 MAX_REPOS개까지. 본인 소유 레포는 기본 브랜치에 내 커밋이 있는 것만(차례대로 물어 자른 뒤로는 묻지 않음).
-    계정이 없거나 조직이면 UserError. 호출 한도(RateLimited)는 그대로 올린다(커밋 검색만 best-effort). 「제안」 본인 소유 레포의
-    내 커밋 확인이 그 밖의 GitHub 오류(GitHubError)면 그 레포를 넣고, 이 실행에서는 더 묻지 않고 뒤의 본인 소유 레포도 넣는다(색인이
-    내 커밋을 다시 묻는다). ghapi의 다시 시도(5xx·연결 오류면 첫 시도 + 3번, 1·2·4초 쉼)는 한 번만 쓴다: 레포마다 다시 시도하면
-    레포 찾기가 시간 상한을 넘을 수 있다. 그렇게 멈추면 작업자 로그에 경고 한 줄(오류, 확인 없이 넣은 본인 소유 레포 수)."""
+    """분석할 공개 레포를 최근 push 순으로 돌려준다. 소유 레포의 실제 기여는 브랜치 색인 때 확인한다."""
     user = G.get(f'users/{G.q(login)}')
     if not isinstance(user, dict) or not user.get('login'):
         raise UserError(MSG_NO_USER)
     if user.get('type') != 'User':
         raise UserError(MSG_ORG)
     login = user['login']
-    owned, forks = [], 0
-    for r in G.get_all(f'users/{G.q(login)}/repos?type=owner&sort=pushed&per_page=100', max_pages=OWN_PAGES):
-        if not r.get('full_name') or r.get('private'):
-            continue
-        if r.get('fork'):
-            forks += 1
-        else:
-            owned.append(_repo(r, owned=True))
-    if forks:
-        notes.append(f'포크 레포 {forks}개는 뺌')
-    found = owned + _searched(login, {r['full_name'].lower() for r in owned}, notes)
-    found.sort(key=lambda r: r['pushed_at'] or '', reverse=True)
-    repos, error, unchecked = [], None, 0
-    for r in found:
-        if len(repos) == MAX_REPOS:
-            notes.append(f'레포가 많아 최근 {MAX_REPOS}개만 봄')
-            break
-        if r['owned']:
-            if error is None:
-                try:
-                    if not G.get(f"repos/{_repo_path(r['full_name'])}/commits?author={G.q(login)}&per_page=1"
-                                 f"&sha={G.q(r['default_branch'])}"):
-                        continue             # 기본 브랜치에 내 커밋이 없음(빈 레포는 409 → 없음)
-                except G.GitHubError as e:   # 「제안」 확인하지 못함(5xx를 다시 해도 실패, 2차 한도 403 등): 넣는다. 이 실행에서는
-                    error = e                # 더 묻지 않는다(ghapi의 다시 시도는 한 번만). 호출 한도(RateLimited)는 그대로 올라간다
-            if error is not None:
-                unchecked += 1               # 확인 없이 넣는 본인 소유 레포(오류가 난 레포와 그 뒤). 색인이 다시 묻는다
-        repos.append(r)
-    if error is not None:                    # 작업자 로그(journal)에만 남긴다(사용자 메모 없음, 레포 이름 없음)
-        log.warning('내 커밋 확인을 GitHub 오류로 멈춤(%s): 본인 소유 레포 %d개는 확인 없이 넣음', error, unchecked)
+    try:
+        repos = repo_discovery.repositories(login, user.get('public_repos'))
+    except (G.GitHubError, G.NotFound):
+        raise UserError(repo_discovery.INCOMPLETE) from None
+    repos.sort(key=lambda r: r['pushed_at'] or '', reverse=True)
     return login, repos
 
 

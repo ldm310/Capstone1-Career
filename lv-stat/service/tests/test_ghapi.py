@@ -162,6 +162,45 @@ class GhApiTest(unittest.TestCase):
         with self.assertRaises(ghapi.RateLimited):
             ghapi.get("/slow")
 
+    def test_secondary_limit_uses_retry_after(self):
+        now = int(time.time())
+        self.fake.routes["/slow"] = [resp(403, {}, {"Retry-After": "15"})]
+        with self.assertRaises(ghapi.RateLimited) as cm:
+            ghapi.get("/slow")
+        self.assertTrue(now + 15 <= cm.exception.reset_epoch <= now + 17)
+
+    def test_strict_list_rejects_missing_or_invalid_responses(self):
+        with self.assertRaises(ghapi.NotFound):
+            ghapi.get_all("/absent", max_pages=None, strict=True)
+        for body in (None, {"message": "missing list"}, {"items": [], "incomplete_results": True}):
+            with self.subTest(body=body):
+                self.fake.routes["/list"] = [resp(200, body)]
+                with self.assertRaises(ghapi.GitHubError):
+                    ghapi.get_all("/list", max_pages=None, strict=True)
+
+    def test_wait_for_rate_limit_retries_only_current_page(self):
+        self.fake.routes["/first"] = [resp(200, [1], {"Link": '</second>; rel="next"'})]
+        self.fake.routes["/second"] = [resp(429, {}, {"Retry-After": "8"}), resp(200, [2])]
+        waited = []
+        with ghapi.wait_for_rate_limit(waited.append):
+            self.assertEqual(ghapi.get_all("/first", max_pages=None), [1, 2])
+        self.assertEqual(len(waited), 1)
+        self.assertEqual([p for p, _ in self.fake.seen], ["/first", "/second", "/second"])
+        self.fake.routes["/second"] = [resp(429, {})]
+        with self.assertRaises(ghapi.RateLimited):
+            ghapi.get("/second")
+
+    def test_truncated_index_list_cannot_return_partial_items(self):
+        self.fake.routes["/first"] = [resp(200, [1], {"Link": '</missing>; rel="next"'})]
+        with self.assertRaises(ghapi.GitHubError):
+            ghapi.get_all("/first")
+        for link in (self.other.base + "/foreign", "/first"):
+            with self.subTest(link=link):
+                self.fake.routes["/first"] = [resp(200, [1], {"Link": '<%s>; rel="next"' % link})]
+                with self.assertRaises(ghapi.GitHubError):
+                    ghapi.get_all("/first")
+        self.assertEqual(self.other.seen, [])
+
     def test_token_header_only_when_set(self):
         self.fake.routes["/me"] = [resp(200, {})]
         os.environ["LV_GITHUB_TOKEN"] = "abc"

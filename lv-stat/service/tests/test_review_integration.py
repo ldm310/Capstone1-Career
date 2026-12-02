@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import urllib.parse
 import uuid
 from unittest.mock import patch
 
@@ -92,19 +93,15 @@ class LocalWorker:
             metadata.append(dict(id=repo_id, full_name=login + "/" + name, private=False,
                                  default_branch="main", size=1, fork=False, pushed_at=None))
 
-        def api_get(path):
+        def api_request(url):
+            path = urllib.parse.urlsplit(url).path.lstrip("/")
             if path == "users/" + login:
-                return {"login": login, "type": "User"}
-            if "/commits?" in path:
-                return [{"sha": "fixture"}]
+                return {"login": login, "type": "User"}, {}
+            if path == "users/" + login + "/repos":
+                return metadata, {}
+            if path in ("search/commits", "search/issues"):
+                return {"total_count": 0, "incomplete_results": False, "items": []}, {}
             raise AssertionError("unexpected synthetic API request")
-
-        def api_list(path, **kwargs):
-            if path.startswith("users/" + login + "/repos?"):
-                return metadata
-            if path.startswith("search/commits?"):
-                return []
-            raise AssertionError("unexpected synthetic API list")
 
         def clone(full, dest, big, timeout):
             git_run(["clone", "-q", "--no-checkout", str(local / full.split("/")[1]), dest], env)
@@ -114,7 +111,7 @@ class LocalWorker:
             return analyze.analyze(request, root, deadline, progress, clone_fn=clone, phase2=True)
 
         with patch.dict(os.environ, {"LV_GITHUB_OFFLINE": "1", "LV_GITHUB_TOKEN": ""}), \
-                patch.object(analyze.G, "get", api_get), patch.object(analyze.G, "get_all", api_list):
+                patch.object(analyze.G, "request", api_request):
             result = worker.process(self.dirs, job["id"] + ".json", job, 20, analyze_fn=run)
             if result["status"] == "done" and finish:
                 self.finish(job)
@@ -167,7 +164,7 @@ class IntegrationTest(unittest.TestCase):
         for repo_id, private, expected in [(73, False, 73), (73, True, None), (73, None, None),
                                            (True, False, None), ("73", False, None), (-3, False, None)]:
             info = dict(full_name="synthetic/example", id=repo_id, private=private)
-            self.assertEqual(analyze._repo(info, owned=True).get("repoId"), expected)
+            self.assertEqual(analyze.repo_discovery.repo_info(info, owned=True).get("repoId"), expected)
 
     def test_exact_omissions_and_previously_capped_ai_use_local_waiting(self):
         import subset

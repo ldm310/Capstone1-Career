@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 import uuid
 from unittest import mock
 
@@ -34,7 +35,8 @@ import analyze  # noqa: E402
 
 GITHUB_ENV = ("LV_GITHUB_API", "LV_GITHUB_TOKEN", "LV_GITHUB_OFFLINE")
 OWNED = "/users/tester/repos?type=owner&sort=pushed&per_page=100"
-SEARCH = "/search/commits?q=author:tester&sort=committer-date&order=desc&per_page=100"
+SEARCH = "/search/commits?q=author%3Atester%20is%3Apublic&sort=committer-date&order=desc&per_page=100"
+PR_SEARCH = "/search/issues?q=author%3Atester%20is%3Apublic%20is%3Apr&sort=created&order=desc&per_page=100"
 BIG_KB = 400 * 1024 + 1      # GitHub size는 KB. 400MB를 넘음
 LABELS = ["2단계 규칙", "LLM 보충 끔", "제안 기준", "본인 확인 안 됨"]
 NAMES = {"L": "프로그래밍 활용", "O": "운영 배포", "B": "백엔드 개발", "E": "데이터 엔지니어", "D": "데이터베이스",
@@ -162,11 +164,6 @@ def repo_obj(full, pushed, size=10, fork=False, private=False, branch="main"):
     """GitHub 레포 정보(목록·repos/{full} 응답에서 analyze가 읽는 칸)."""
     return {"full_name": full, "fork": fork, "private": private, "size": size, "default_branch": branch,
             "pushed_at": pushed, "owner": {"login": full.split("/")[0]}}
-
-
-def commit_check(r):
-    """본인 소유 레포에 내 커밋이 있는지 묻는 요청(기본 브랜치, 한 개만)."""
-    return "/repos/%s/commits?author=tester&per_page=1&sha=%s" % (r["full_name"], r["default_branch"])
 
 
 def index_commits(full, branch="main"):
@@ -392,12 +389,11 @@ class AnalyzeTest(unittest.TestCase):
     def user(self, asked="tester", login="tester", kind="User"):
         self.api.routes["/users/" + asked] = (200, {"login": login, "type": kind}, {})
 
-    def owned(self, repos, without_mine=()):
-        """본인 소유 목록(한 쪽). without_mine 말고는 기본 브랜치에 내 커밋이 있다."""
+        for path in (SEARCH, PR_SEARCH):
+            self.api.routes[path] = (200, {"total_count": 0, "incomplete_results": False, "items": []}, {})
+
+    def owned(self, repos):
         self.api.routes[OWNED] = (200, repos, {})
-        for r in repos:
-            if r["full_name"] not in without_mine:
-                self.api.routes[commit_check(r)] = (200, [{"sha": "a" * 40}], {})
 
     def search(self, repos):
         """커밋 검색 결과(레포마다 커밋 하나)와 그 레포 정보(repos/{full})."""
@@ -502,25 +498,18 @@ class AnalyzeTest(unittest.TestCase):
         notes = []
         login, repos = analyze.discover("Tester", notes)
         self.assertEqual(login, "tester")
-        self.assertEqual([r["full_name"] for r in repos], ["someone/lib", "tester/app"])  # pushed_at 최근 순
-        self.assertEqual({r["full_name"]: r["owned"] for r in repos}, {"someone/lib": False, "tester/app": True})
-        self.assertEqual(notes, ["포크 레포 1개는 뺌"])
-        # 포크·비공개는 내 커밋도 정보도 묻지 않는다. 남의 레포는 내 커밋을 묻지 않는다(검색이 찾은 커밋이 있음).
-        for target in (commit_check(fork), commit_check(private), commit_check(other), "/repos/someone/forklib"):
-            self.assertNotIn(target, self.api.seen)
-        self.assertIn("/repos/someone/lib", self.api.seen)
+        self.assertEqual([(r["full_name"], r["owned"]) for r in repos],
+                         [("tester/forked", True), ("someone/forklib", False), ("someone/lib", False), ("tester/app", True)])
+        self.assertEqual(notes, [])
 
-    def test_discover_drops_owned_without_my_commits(self):
+    def test_discover_keeps_owned_when_only_develop_has_my_work(self):
         self.user()
-        has = repo_obj("tester/has", "2026-03-01T00:00:00Z")
-        none = repo_obj("tester/none", "2026-03-02T00:00:00Z")
-        empty = repo_obj("tester/empty", "2026-03-03T00:00:00Z", branch="dev#1")
-        self.owned([has, none, empty], without_mine={"tester/none", "tester/empty"})
-        self.api.routes[commit_check(none)] = (200, [], {})            # 그 브랜치에 내 커밋 없음
-        self.api.routes[commit_check(empty).replace("dev#1", "dev%231")] = (409, {"message": "Git Repository is empty."}, {})
+        project = repo_obj("tester/branch-work", "2026-03-01T00:00:00Z")
+        self.owned([project])
+        self.api.routes[index_commits("tester/branch-work")] = (200, [], {})
+        self.api.routes[index_commits("tester/branch-work", "develop")] = (200, [{"sha": "a" * 40}], {})
         _, repos = analyze.discover("tester", [])
-        self.assertEqual([r["full_name"] for r in repos], ["tester/has"])
-        self.assertIn(commit_check(empty).replace("dev#1", "dev%231"), self.api.seen)  # 브랜치 이름은 인코딩해 묻는다
+        self.assertEqual([r["full_name"] for r in repos], ["tester/branch-work"])
 
     def test_discover_org_rejected(self):
         self.user(asked="acme", login="acme", kind="Organization")
@@ -535,55 +524,116 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual(str(cm.exception), "GitHub 계정을 찾을 수 없습니다. 주소를 확인해 주세요.")
         self.assertEqual(self.api.seen, ["/users/ghost"])
 
-    def test_discover_caps_40_with_note(self):
+    def test_discover_keeps_all_45_owned_repositories(self):
         self.user()
         start = datetime.datetime(2026, 1, 1)
-        repos = [repo_obj("tester/r%02d" % i, (start + datetime.timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        repos = [repo_obj("tester/r%02d" % i, (start + datetime.timedelta(hours=i)).isoformat())
                  for i in range(45)]
-        self.owned(repos)  # 목록 차례(오래된 것부터)와 관계없이 pushed_at으로 줄 세운다
+        self.owned(repos)
         notes = []
         _, got = analyze.discover("tester", notes)
-        newest = sorted(repos, key=lambda r: r["pushed_at"], reverse=True)
-        self.assertEqual([r["full_name"] for r in got], [r["full_name"] for r in newest[:40]])
-        self.assertEqual(notes, ["레포가 많아 최근 40개만 봄"])
-        # 자른 레포는 내 커밋을 묻지 않는다(호출 한도를 아낌)
-        self.assertEqual([t for t in self.api.seen if t.startswith("/repos/")], [commit_check(r) for r in newest[:40]])
+        self.assertEqual([r["full_name"] for r in got], [r["full_name"] for r in reversed(repos)])
+        self.assertEqual(notes, [])
 
-    def test_discover_reads_three_pages(self):
+    def test_discover_reads_four_pages_of_each_source(self):
         self.user()
-        own = [repo_obj("tester/o%d" % n, "2026-01-%02dT00:00:00Z" % n) for n in range(1, 5)]
-        others = [repo_obj("someone/s%d" % n, "2026-02-%02dT00:00:00Z" % n) for n in range(1, 5)]
-        self.owned(own)      # 내 커밋 확인 경로
-        self.search(others)  # 레포 정보 경로
-        # 목록을 한 쪽에 하나씩 4쪽으로 나눈다(다음 쪽은 Link rel="next")
+        own = [repo_obj("tester/o%d" % n, None) for n in range(4)]
+        others = [repo_obj("someone/s%d" % n, None) for n in range(4)]
+        self.search(others)
         for first, bodies in ((OWNED, [[r] for r in own]),
-                              (SEARCH, [{"items": [{"sha": "b" * 40, "repository": r}]} for r in others])):
+                              (SEARCH, [dict(total_count=4, incomplete_results=False,
+                                             items=[{"sha": "b" * 40, "repository": r}]) for r in others])):
             for n, body in enumerate(bodies, 1):
                 target = first if n == 1 else "%s&page=%d" % (first, n)
-                self.api.routes[target] = (200, body, {"Link": '<%s%s&page=%d>; rel="next"' % (self.api.base, first, n + 1)})
+                headers = {"Link": '<%s&page=%d>; rel="next"' % (first, n + 1)} if n < 4 else {}
+                self.api.routes[target] = (200, body, headers)
         _, got = analyze.discover("tester", [])
-        self.assertEqual(sorted(r["full_name"] for r in got), ["someone/s1", "someone/s2", "someone/s3",
-                                                                "tester/o1", "tester/o2", "tester/o3"])
-        self.assertNotIn(OWNED + "&page=4", self.api.seen)   # 본인 소유 목록은 3쪽까지
-        self.assertNotIn(SEARCH + "&page=4", self.api.seen)  # 커밋 검색도 3쪽까지
+        self.assertCountEqual([r["full_name"] for r in got], [r["full_name"] for r in own + others])
 
-    def test_discover_search_failure_is_note(self):
-        # 커밋 검색은 best-effort: 한도(RateLimited)·그 밖의 GitHub 오류(2차 한도 403 + Retry-After 등)면 notes에 남기고 계속한다.
-        secondary = (403, {"message": "You have exceeded a secondary rate limit."}, {"Retry-After": "60", "X-RateLimit-Remaining": "25"})
-        cases = {"search rate limited": {SEARCH: rate_limited()},
-                 "search secondary limit": {SEARCH: secondary},
-                 "repo info secondary limit": {"/repos/someone/lib": secondary}}
-        for name, broken in cases.items():
-            with self.subTest(name):
-                self.api.routes.clear()
-                self.user()
-                self.owned([repo_obj("tester/app", "2026-03-01T00:00:00Z")])
-                self.search([repo_obj("someone/lib", "2026-03-03T00:00:00Z")])
-                self.api.routes.update(broken)
-                notes = []
-                _, repos = analyze.discover("tester", notes)
-                self.assertEqual([r["full_name"] for r in repos], ["tester/app"])
-                self.assertEqual(notes, ["커밋 검색을 하지 못해 남의 레포를 다 찾지 못함"])
+    def test_discover_rejects_incomplete_or_unavailable_pages(self):
+        self.user()
+        self.owned([])
+        repo = repo_obj("someone/lib", None)
+        self.api.routes["/repos/someone/lib"] = (200, repo, {})
+        item = {"sha": "b" * 40, "repository": repo}
+        for path, response in [
+                (SEARCH, (200, dict(total_count=1, incomplete_results=True, items=[item]), {})),
+                (SEARCH, (200, dict(total_count=2, incomplete_results=False, items=[item]), {})),
+                (SEARCH, (200, dict(total_count=2, incomplete_results=False, items=[item, item]), {})),
+                (PR_SEARCH, (404, {}, {})),
+                (OWNED, (200, [], {"Link": '</missing>; rel="next"'})),
+                (OWNED, (200, [], {"Link": '<https://outside.invalid/x>; rel="next"'})),
+                (OWNED, (200, [], {"Link": '<%s>; rel="next"' % OWNED}))]:
+            with self.subTest(path=path, response=response), mock.patch.dict(self.api.routes, {path: response}):
+                with self.assertRaises(analyze.UserError):
+                    analyze.discover("tester", [])
+
+    def test_discover_search_rate_limits_and_metadata_failures_stop_the_job(self):
+        self.user()
+        self.owned([repo_obj("tester/app", None)])
+        self.search([repo_obj("someone/lib", None)])
+        for path, response, error in [
+                (SEARCH, rate_limited(), analyze.G.RateLimited),
+                ("/repos/someone/lib", (403, {}, {"Retry-After": "60"}), analyze.G.RateLimited),
+                ("/repos/someone/lib", (404, {}, {}), analyze.UserError)]:
+            with self.subTest(path=path), mock.patch.dict(self.api.routes, {path: response}):
+                with self.assertRaises(error):
+                    analyze.discover("tester", [])
+
+    def test_discover_uses_known_owned_total_to_detect_a_missing_repository(self):
+        self.user()
+        self.api.routes["/users/tester"] = (200, {"login": "tester", "type": "User", "public_repos": 2}, {})
+        self.owned([repo_obj("tester/one", None)])
+        with self.assertRaises(analyze.UserError):
+            analyze.discover("tester", [])
+
+    def test_discover_collects_unmerged_authored_pr_head_and_base(self):
+        self.user()
+        self.owned([])
+        base, head = repo_obj("group/product", None), repo_obj("other/proposed", None, fork=True)
+        url = self.api.base + "/repos/group/product/pulls/17"
+        pr = {"id": 7, "pull_request": {"url": url}}
+        self.api.routes[PR_SEARCH] = (200, dict(total_count=1, incomplete_results=False, items=[pr]), {})
+        self.api.routes["/repos/group/product/pulls/17"] = (200, {"base": {"repo": base}, "head": {"repo": head}}, {})
+        _, repos = analyze.discover("tester", [])
+        self.assertCountEqual([r["full_name"] for r in repos], ["group/product", "other/proposed"])
+        head.update(private=True)
+        _, repos = analyze.discover("tester", [])
+        self.assertEqual([r["full_name"] for r in repos], ["group/product"])
+
+    def test_discover_splits_over_1000_commits_and_checks_children(self):
+        self.user()
+        self.owned([])
+        first = "2010-01-01T00:00:00Z"
+        last = "2010-01-01T00:00:01Z"
+        repos = [repo_obj("other/old", None), repo_obj("other/new", None)]
+        self.search(repos)
+
+        def commits(ts, n, r):
+            return [{"sha": "%040x" % i, "commit": {"committer": {"date": ts}}, "repository": r} for i in range(n)]
+
+        def page(total, items, nxt=None):
+            return (200, dict(total_count=total, incomplete_results=False, items=items),
+                    {"Link": '<%s>; rel="next"' % nxt} if nxt else {})
+
+        oldest = SEARCH.replace("order=desc&per_page=100", "order=asc&per_page=1")
+        self.api.routes[oldest] = page(1001, commits(first, 1, repos[0]))
+        self.api.routes[SEARCH] = page(1001, commits(last, 100, repos[1]))
+        for stamp, count, repo in ((first, 500, repos[0]), (last, 501, repos[1])):
+            term = urllib.parse.quote(" committer-date:" + stamp + ".." + stamp, safe="")
+            path = SEARCH.replace("&sort=", term + "&sort=")
+            items = commits(stamp, count, repo)
+            for offset in range(0, count, 100):
+                n = offset // 100 + 1
+                target = path if n == 1 else path + "&page=%d" % n
+                nxt = path + "&page=%d" % (n + 1) if offset + 100 < count else None
+                self.api.routes[target] = page(count, items[offset:offset + 100], nxt)
+        _, found = analyze.discover("tester", [])
+        self.assertCountEqual([r["full_name"] for r in found], ["other/old", "other/new"])
+
+        self.api.routes[oldest] = page(1001, commits(last, 1, repos[1]))
+        with self.assertRaises(analyze.UserError):
+            analyze.discover("tester", [])
 
     def test_search_result_renamed_to_a_known_repo_is_counted_once(self):
         # 커밋 검색이 옛 이름을 줄 수 있다. repos/{옛 이름}은 지금 이름의 정보를 준다. 이미 찾은 레포면 다시 넣지 않는다.
@@ -605,91 +655,26 @@ class AnalyzeTest(unittest.TestCase):
         _, repos = analyze.discover("tester", [])
         self.assertEqual([r["full_name"] for r in repos], ["someone/lib", "tester/app"])
 
-    def test_owned_commit_check_error_keeps_the_repo(self):
-        # 「제안」 내 커밋 확인이 GitHub 오류(5xx를 3번 다시 해도 실패, 2차 한도 403)면 그 레포를 넣는다(색인이 다시 묻는다)
-        for name, broken in (("5xx", (502, {"message": "Bad Gateway"}, {})),
-                             ("secondary limit", (403, {"message": "You have exceeded a secondary rate limit."},
-                                                  {"Retry-After": "60", "X-RateLimit-Remaining": "25"}))):
-            with self.subTest(name), mock.patch.object(analyze.G, "_sleep", lambda s: None):
-                self.api.routes.clear()
-                self.user()
-                good, flaky = repo_obj("tester/good", "2026-03-01T00:00:00Z"), repo_obj("tester/flaky", "2026-03-02T00:00:00Z")
-                self.owned([good, flaky])
-                self.api.routes[commit_check(flaky)] = broken
-                _, repos = analyze.discover("tester", [])
-                self.assertEqual([r["full_name"] for r in repos], ["tester/flaky", "tester/good"])
-
-    def test_owned_commit_check_stops_after_the_first_error(self):
-        # 「제안」 내 커밋 확인이 GitHub 오류면 이 실행에서는 더 묻지 않고 그 레포와 뒤의 본인 소유 레포를 모두 넣는다. ghapi의 다시
-        # 시도는 한 번만 쓴다(5xx는 첫 시도 + 3번, 2차 한도 403은 한 번). 레포마다 다시 시도하면 레포 찾기가 시간 상한을 넘을 수
-        # 있다. 실행마다 새로 묻는다(두 번째 subTest도 첫 레포는 묻는다).
-        secondary = (403, {"message": "You have exceeded a secondary rate limit."}, {"Retry-After": "60", "X-RateLimit-Remaining": "25"})
-        for name, broken, sent, waits in (("5xx", (502, {"message": "Bad Gateway"}, {}), 4, [1, 2, 4]),
-                                          ("secondary limit", secondary, 1, [])):
-            with self.subTest(name):
-                self.api.routes.clear()
-                self.api.seen.clear()
-                self.user()
-                repos = [repo_obj("tester/r%d" % n, "2026-03-%02dT00:00:00Z" % n) for n in (3, 2, 1)]   # 앞일수록 최근
-                self.owned(repos)
-                for r in repos:
-                    self.api.routes[commit_check(r)] = broken
-                sleeps = []
-                # 묻는 수는 assertLogs 안에서 본다(틀리면 경고가 없다는 실패보다 이 실패가 먼저 보인다)
-                with mock.patch.object(analyze.G, "_sleep", sleeps.append), self.assertLogs("analyze", "WARNING"):
-                    _, got = analyze.discover("tester", [])
-                    self.assertEqual([t for t in self.api.seen if t.startswith("/repos/")], [commit_check(repos[0])] * sent)
-                    self.assertEqual(sleeps, waits)
-                self.assertEqual([r["full_name"] for r in got], ["tester/r3", "tester/r2", "tester/r1"])
-
-    def test_owned_commit_check_stop_is_one_warning_with_the_count(self):
-        # 확인을 멈추면 작업자 로그(journal)에만 경고 한 줄을 남긴다(사용자 메모 없음, 레포 이름 없음). 수는 확인 없이 넣은 본인 소유
-        # 레포(오류가 난 레포와 그 뒤)다. 오류 전에 확인한 레포(넣음·뺌), 남의 레포, 40개(「Claude 임시값」 MAX_REPOS)로 자른 레포는 세지 않는다.
-        bad = (502, {"message": "Bad Gateway"}, {})
-        warning = "내 커밋 확인을 GitHub 오류로 멈춤(HTTP 502, 3번 다시 시도 뒤 실패): 본인 소유 레포 %d개는 확인 없이 넣음"
-        with self.subTest("checked, dropped, other people's"), mock.patch.object(analyze.G, "_sleep", lambda s: None):
-            self.user()
-            a, b, c, d, e = (repo_obj("tester/" + n, "2026-03-%02dT00:00:00Z" % day)
-                             for n, day in (("a", 6), ("b", 5), ("c", 4), ("d", 2), ("e", 1)))
-            self.owned([a, b, c, d, e], without_mine={"tester/b"})
-            self.api.routes[commit_check(b)] = (200, [], {})    # 확인함: 기본 브랜치에 내 커밋 없음(뺌)
-            self.api.routes[commit_check(c)] = bad
-            self.search([repo_obj("someone/lib", "2026-03-03T00:00:00Z")])
-            notes = []
-            with self.assertLogs("analyze", "WARNING") as logs:
-                _, got = analyze.discover("tester", notes)
-            self.assertEqual([r["full_name"] for r in got], ["tester/a", "tester/c", "someone/lib", "tester/d", "tester/e"])
-            self.assertEqual([t for t in self.api.seen if "/commits?author=" in t],
-                             [commit_check(a), commit_check(b)] + [commit_check(c)] * 4)
-            self.assertEqual(notes, [])
-            self.assertEqual([r.getMessage() for r in logs.records], [warning % 3])
-        with self.subTest("cut at 40"), mock.patch.object(analyze.G, "_sleep", lambda s: None):
-            self.api.routes.clear()
-            self.api.seen.clear()
-            self.user()
-            start = datetime.datetime(2026, 1, 1)
-            repos = [repo_obj("tester/r%02d" % i, (start + datetime.timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M:%SZ"))
-                     for i in range(45)]
-            self.owned(repos)
-            newest = sorted(repos, key=lambda r: r["pushed_at"], reverse=True)
-            self.api.routes[commit_check(newest[0])] = bad
-            notes = []
-            with self.assertLogs("analyze", "WARNING") as logs:
-                _, got = analyze.discover("tester", notes)
-            self.assertEqual([r["full_name"] for r in got], [r["full_name"] for r in newest[:40]])
-            self.assertEqual([t for t in self.api.seen if t.startswith("/repos/")], [commit_check(newest[0])] * 4)
-            self.assertEqual(notes, ["레포가 많아 최근 40개만 봄"])
-            self.assertEqual([r.getMessage() for r in logs.records], [warning % 40])
+    def test_discover_uses_stable_repository_id_after_name_reuse(self):
+        self.user()
+        self.owned([])
+        old = dict(repo_obj("other/old-name", None), id=78)
+        renamed = dict(old, full_name="group/new-name")
+        replacement = dict(old, id=79)
+        self.search([old])
+        self.api.routes[SEARCH] = (200, dict(total_count=1, incomplete_results=False,
+                                              items=[{"sha": "a" * 40, "repository": old}]), {})
+        self.api.routes["/repos/other/old-name"] = (200, replacement, {})
+        self.api.routes["/repositories?since=77"] = (200, [renamed], {})
+        self.api.routes["/repos/group/new-name"] = (200, renamed, {})
+        _, projects = analyze.discover("tester", [])
+        self.assertEqual([(r["full_name"], r["repoId"]) for r in projects], [("group/new-name", 78)])
 
     def test_discover_rate_limit_is_raised(self):
-        # 계정·본인 소유 목록·내 커밋 확인의 호출 한도는 그대로 올린다(작업자가 그 글로 요청을 닫음). 커밋 검색만 best-effort.
-        app = repo_obj("tester/app", "2026-03-01T00:00:00Z")
-        for name, target in (("user", "/users/tester"), ("owned list", OWNED), ("commit check", commit_check(app))):
-            with self.subTest(name):
-                self.api.routes.clear()
-                self.user()
-                self.owned([app])
-                self.api.routes[target] = rate_limited()
+        self.user()
+        self.owned([])
+        for path in ("/users/tester", OWNED, PR_SEARCH):
+            with self.subTest(path=path), mock.patch.dict(self.api.routes, {path: rate_limited()}):
                 with self.assertRaisesRegex(analyze.G.RateLimited, RATE_MESSAGE):
                     analyze.discover("tester", [])
 
@@ -852,7 +837,7 @@ class AnalyzeTest(unittest.TestCase):
 
     def test_no_repos_user_error(self):
         self.user()
-        self.owned([repo_obj("tester/none", "2026-03-01T00:00:00Z")], without_mine={"tester/none"})
+        self.owned([])
         clone = LocalClone({}, self.genv)
         job = new_job()
         with self.assertRaises(analyze.UserError) as cm:
