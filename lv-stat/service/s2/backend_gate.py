@@ -602,8 +602,8 @@ def project_gate(repo):
     if len(views) == 1:
         return gate_repo(views[0])
     results = [gate_repo(v) for v in views]
-    best = max(results, key=lambda g: (g['pass'], g['my_backend_lines']))
-    result = dict(best, frameworks={}, evidence=list(best['evidence']))
+    best, selected = max(zip(results, views), key=lambda pair: (pair[0]['pass'], pair[0]['my_backend_lines']))
+    result = dict(best, frameworks={}, evidence=list(best['evidence']), snapshotRef=selected.snapshot_ref)
     # 게이트는 한 실제 트리의 라우트-DB 연결과 본인 코드 50줄을 함께 요구한다.
     for g in results:
         for fw, check in g['frameworks'].items():

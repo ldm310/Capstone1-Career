@@ -1650,7 +1650,6 @@ def half_pass(num, den):
 
 def extract(person, gate=None):
     t0 = time.time()
-    reviewed_gate = gate is not None
     if gate is None:
         gate = G.gate(person)
     rcs = []
@@ -1663,8 +1662,11 @@ def extract(person, gate=None):
                     actual = G.gate_repo(view)
                     if actual['pass']:
                         rcs.append(RC(view, actual))
-                    elif reviewed_gate and actual['frameworks'].get(g.get('framework'), {}).get('my_backend_lines', 0) >= 50:
-                        rcs.append(RC(view, g))
+                    elif g.get('reviewRef') == view.snapshot_ref:
+                        framework = actual['frameworks'].get(g['framework'])
+                        if framework and framework['my_backend_lines'] >= 50:
+                            framework['pass'] = True
+                            rcs.append(RC(view, actual))
                 else:
                     rcs.append(RC(view, g))
     data = dict(category=CAT, pid=person.pid, variables={}, s5_targets=[], definition_choices=[], stats={},
@@ -1680,7 +1682,7 @@ def extract(person, gate=None):
         T.append(dict(target_id=tid, var=var, repo=rc.key if rc else None, template=template,
                       material=dict(files=files or [], commits=commits or [], **({'text': text[:600]} if text else {})),
                       rule_result=rule_result, trace=trace, priority=priority, group=group, stop_rule=stop_rule, unit=unit))
-        if rc and rc.repo.snapshot_ref:
+        if files and rc and rc.repo.snapshot_ref:
             T[-1]['snapshotRef'] = rc.repo.snapshot_ref
         return tid
 
@@ -1700,7 +1702,7 @@ def extract(person, gate=None):
         try:
             occurrences = collections.Counter()
             for api in build_apis(rc):
-                route = (rc.key, api['fw'], api['verb'], api['path'])
+                route = (rc.key, api['verb'], api['path'])
                 identity = route + (occurrences[route],)
                 occurrences[route] += 1
                 group = groups.setdefault(identity, [])
@@ -1713,7 +1715,6 @@ def extract(person, gate=None):
                 context_of[id(api)] = rc
         except Exception as e:
             data['stats'].setdefault('errors', []).append(f'{rc.key}: build_apis {repr(e)[:120]}')
-    rc_of = {rc.key: rc for rc in rcs}
     models = {rc: RepoModel(rc) for rc in rcs}
     apis = [max(group, key=lambda a: bool(a['mine'])) for group in groups.values()]
     own_versions = [a for group in groups.values() for a in group if a['mine'] and not a['health']]
@@ -1743,7 +1744,7 @@ def extract(person, gate=None):
     by_repo = dict(collections.Counter(a['repo'] for a in my))
     V['backend.api.API1'] = _item('API 기본(내 실질 API 5개 이상)', 1, api1, 'value_rule', ratio=dict(count=n_my, need=5, near_edge=abs(n_my - 5) <= 1), by_repo=by_repo,
                                   definition='「문서」 내 실질 API 5개 이상(헬스 체크·자동 생성 API 제외). 내 API = 「제안」[B-43] 라우트 정의 + 핸들러 본문 줄(빈 줄·주석 뺌) 중 내 줄 과반. '
-                                             '레포 합계, (프레임워크, 메서드, 정규화한 경로, 핸들러 위치)로 한 번. Django ModelViewSet·router가 만드는 동작도 센다(규칙 16)',
+                                             '레포 합계, (프레임워크, 메서드, 정규화한 경로, 핸들러 위치)로 한 번. 브랜치 간 같은 메서드·경로는 한 번. Django ModelViewSet·router가 만드는 동작도 센다(규칙 16)',
                                   inst=[inst(a, 'counted', 'mine') for a in my] + [inst(a, 'excluded', 'not mine') for a in sub if a['mine'] is False][:100] +
                                        [inst(a, 'excluded', 'health/docs') for a in apis if a['health']][:20],
                                   notes=f'blame 없는 API {len(unknown_mine)}개는 세지 않음(못 뽑힌 것)')
@@ -1891,20 +1892,20 @@ def extract(person, gate=None):
                                                          '다섯 종류만': f"{sum(1 for x in s7_five if x['state'] == 'pass')}/{len(s7_five)}"}))
 
     # API8 캐시(가점형)
-    a8 = {}
+    a8, cache_sources = {}, {}
     for rc in rcs:
         try:
             found = api8_repo(rc)
-            rank = ('unused', 'wrong', 'unclear', 'pass')
-            if rc.key not in a8 or rank.index(found['state']) > rank.index(a8[rc.key]['state']):
-                a8[rc.key] = found
         except Exception as e:
-            a8[rc.key] = dict(state='unused', why='분석 실패 ' + repr(e)[:60], ev=None, trace=None)
+            found = dict(state='unused', why='분석 실패 ' + repr(e)[:60], ev=None, trace=None)
+        rank = ('unused', 'wrong', 'unclear', 'pass')
+        if rc.key not in a8 or rank.index(found['state']) > rank.index(a8[rc.key]['state']):
+            a8[rc.key], cache_sources[rc.key] = found, rc
     st8 = 'pass' if any(v['state'] == 'pass' for v in a8.values()) else ('unclear' if any(v['state'] == 'unclear' for v in a8.values()) else
                                                                         ('wrong' if any(v['state'] == 'wrong' for v in a8.values()) else 'unused'))
     for k, v in a8.items():
         if v['state'] == 'unclear' and v['trace']:
-            v['t'] = target('backend.api.API8', rc_of[k], 'API8.cache', files=[dict(path=v['trace'][0], start=max(1, v['trace'][1] - 30), end=v['trace'][1] + 40)],
+            v['t'] = target('backend.api.API8', cache_sources[k], 'API8.cache', files=[dict(path=v['trace'][0], start=max(1, v['trace'][1] - 30), end=v['trace'][1] + 40)],
                             rule_result=dict(why=v['why']), priority=6, group='API8', stop_rule='first_yes')
     V['backend.api.API8'] = _item('캐시(가점형)', 1, 1 if st8 == 'pass' else 0, 'value_rule' if st8 in ('pass', 'wrong') else ('zero_unused' if st8 == 'unused' else None),
                                   by_repo={k: v['state'] for k, v in a8.items()}, ev_=[v['ev'] for v in a8.values() if v['ev']],
@@ -1945,7 +1946,7 @@ def extract(person, gate=None):
             c1[a['repo']].append((a, r_))
     for k, lst in c1.items():
         for i, (a, r_) in enumerate([x for x in lst if x[1] == 'unclear'][:3]):
-            a['tc1'] = target('backend.api.API-C1', rc_of[k], 'API-C1.password_response', files=[dict(path=a['hfile'], start=max(1, a['hstart'] - 5), end=a['hend'] + 2)],
+            a['tc1'] = target('backend.api.API-C1', context_of[id(a)], 'API-C1.password_response', files=[dict(path=a['hfile'], start=max(1, a['hstart'] - 5), end=a['hend'] + 2)],
                               rule_result=dict(api=f"{a['verb']} {a['path']}", rule='unclear'), priority=2, group='API-C1.' + k, stop_rule='first_yes')
     V['backend.api.API-C1'] = _item('상한: 비밀번호가 응답에 나감', None, None, 'value_rule', role='cap',
                                     by_repo={k: ('certain' if any(r_ == 'certain' for _, r_ in v) else 'unclear') for k, v in c1.items()},
@@ -1956,14 +1957,14 @@ def extract(person, gate=None):
 
     # ---------------- 로그
     def strongest(rule, rank):
-        outputs = {}
+        outputs, sources = {}, {}
         for rc in rcs:
             value = rule(rc)
             if rc.key not in outputs or rank(value) > rank(outputs[rc.key]):
-                outputs[rc.key] = value
-        return outputs
+                outputs[rc.key], sources[rc.key] = value, rc
+        return outputs, sources
 
-    l1 = strongest(log1_repo, lambda x: (x['used'], x['my_calls']))
+    l1, _ = strongest(log1_repo, lambda x: (x['used'], x['my_calls']))
     used1 = [k for k, v in l1.items() if v['used']]
     tot_calls = sum(v['my_calls'] for v in l1.values())
     tot_prints = sum(v['my_prints'] for v in l1.values())
@@ -2003,14 +2004,14 @@ def extract(person, gate=None):
                                            alternatives={'빈 catch로 봄(고름)': 1 if ok2 else 0, '빈 catch 아님': 1 if any(v['ok_lenient'] for v in l2.values()) else 0,
                                                          '주석만 catch 수': sum(v['comment_only'] for v in l2.values())}))
 
-    l3 = strongest(log3_repo, lambda x: (bool(x[0] or x[1]), bool(x[2])))
+    l3, source3 = strongest(log3_repo, lambda x: (bool(x[0] or x[1]), bool(x[2])))
     own3 = {k: v[0] for k, v in l3.items() if v[0]}
     lib3 = {k: v[1] for k, v in l3.items() if v[1]}
     ok3 = bool(own3 or lib3)
     V['backend.log.LOG3'] = _item('요청 로그', 1, 1 if ok3 else 0, 'value_rule' if ok3 else ('zero_unused' if not any(v[2] for v in l3.values()) else 'value_rule'),
                                   by_repo={k: dict(own=len(v[0]), library=len(v[1])) for k, v in l3.items()},
-                                  ev_=[ev(rc_of[k], path=p, line=ln, rule='backend.log.LOG3.own-mw' + RULE_V) for k, v in own3.items() for p, ln in v[:1]] +
-                                      [ev(rc_of[k], path=p, line=ln, rule='backend.log.LOG3.lib-mw' + RULE_V) for k, v in lib3.items() for p, ln in v[:1]],
+                                  ev_=[ev(source3[k], path=p, line=ln, rule='backend.log.LOG3.own-mw' + RULE_V) for k, v in own3.items() for p, ln in v[:1]] +
+                                      [ev(source3[k], path=p, line=ln, rule='backend.log.LOG3.lib-mw' + RULE_V) for k, v in lib3.items() for p, ln in v[:1]],
                                   definition='「문서」 요청마다 경로·상태 코드·처리 시간을 미들웨어·필터 한 곳에서 기록. 내 코드: 필터·인터셉터·미들웨어 한 파일에 시각 재기 + 경로 + 상태 + 로그 호출(내 줄). '
                                              '「Claude 정의」[B-50] 라이브러리 미들웨어(morgan dev·tiny 등 처리 시간이 든 형식, pino-http)와 켠 access 로그(처리 시간 패턴)도 인정',
                                   inst=[dict(repo=k, path=p, line=ln, what='own', status='counted') for k, v in own3.items() for p, ln in v[:3]] +
@@ -2019,39 +2020,40 @@ def extract(person, gate=None):
                                            why='문서는 직접 만들라고 하지 않았고 경로·상태·시간 셋이 한 곳에서 찍히면 목적을 채운다. morgan combined처럼 시간이 없는 형식은 뺀다',
                                            alternatives={'라이브러리 인정(고름)': 1 if ok3 else 0, '직접 만든 것만': 1 if own3 else 0}))
 
-    l4 = strongest(log4_repo, lambda x: (bool(x[0] and x[1]), len(x[2])))
+    l4, source4 = strongest(log4_repo, lambda x: (bool(x[0] and x[1]), len(x[2])))
     ok4 = [k for k, (lv, kp, hits) in l4.items() if lv and kp]
     V['backend.log.LOG4'] = _item('로그 설정', 1, 1 if ok4 else 0, 'value_rule', by_repo={k: dict(level=len(lv), keep=len(kp), seen=len(h)) for k, (lv, kp, h) in l4.items()},
-                                  ev_=[ev(rc_of[k], path=x['path'], line=x['line'], rule='backend.log.LOG4.cfg' + RULE_V) for k in ok4 for x in (l4[k][0][:1] + l4[k][1][:1])],
+                                  ev_=[ev(source4[k], path=x['path'], line=x['line'], rule='backend.log.LOG4.cfg' + RULE_V) for k in ok4 for x in (l4[k][0][:1] + l4[k][1][:1])],
                                   definition='「문서」 운영 로그 레벨 + 보관(파일·보관 기간, 또는 stdout + 로그 드라이버). 한 레포 안에서 레벨 설정 + 보관 설정(롤링·maxHistory·backupCount·compose logging driver 등). '
                                              '설정 파일은 내 줄 과반(규칙 9), dev·local·test 이름 파일은 운영 설정 아님',
                                   inst=[dict(repo=k, path=x['path'], line=x['line'], what=f"level={x['level']} keep={x['keep']} mine={x['mine']} prod={x['prod']}", status='counted') for k, (lv, kp, h) in l4.items() for x in h[:6]])
     for k, (lv, kp, h) in l4.items():
         if not (lv and kp) and any(x['keep'] or x['level'] for x in h):
             x = next(x for x in h if x['keep'] or x['level'])
-            target('backend.log.LOG4', rc_of[k], 'LOG4.log_config', files=[dict(path=x['path'], start=1, end=200)], rule_result=dict(level=bool(lv), keep=bool(kp)), priority=7,
+            target('backend.log.LOG4', source4[k], 'LOG4.log_config', files=[dict(path=x['path'], start=1, end=200)], rule_result=dict(level=bool(lv), keep=bool(kp)), priority=7,
                    group='LOG4', stop_rule='first_yes')
             break
 
-    l5 = strongest(log5_repo, lambda x: (bool(x[0] and any(h[2] for h in x[1])), bool(x[0] or x[1])))
+    l5, source5 = strongest(log5_repo, lambda x: (bool(x[0] and any(h[2] for h in x[1])), bool(x[0] or x[1])))
     ok5_ = [k for k, (s, f, tr) in l5.items() if s and any(x[2] for x in f)]
     V['backend.log.LOG5'] = _item('요청 추적 ID', 2, 2 if ok5_ else 0, 'value_rule' if (ok5_ or any(s or f for s, f, tr in l5.values())) else 'zero_unused',
                                   by_repo={k: dict(set=len(s), format=len(f)) for k, (s, f, tr) in l5.items()},
-                                  ev_=[ev(rc_of[k], path=l5[k][0][0][0], line=l5[k][0][0][1], rule='backend.log.LOG5.set' + RULE_V) for k in ok5_],
+                                  ev_=[ev(source5[k], path=l5[k][0][0][0], line=l5[k][0][0][1], rule='backend.log.LOG5.set' + RULE_V) for k in ok5_],
                                   definition='「문서」 요청마다 ID를 붙여 그 요청의 모든 로그에 남김. 요청 진입 코드에서 ID 넣기(MDC.put·AsyncLocalStorage·ContextVar set 등, 내 줄) + 로그 형식에 ID(%X{..}·포매터, 내 줄 또는 공용 설정 과반)',
                                   inst=[dict(repo=k, path=p, line=ln, what='set', status='counted') for k, (s, f, tr) in l5.items() for p, ln, _ in s[:3]] +
                                        [dict(repo=k, path=p, line=ln, what=f'format mine={m_}', status='counted') for k, (s, f, tr) in l5.items() for p, ln, m_ in f[:3]])
     for k, (s, f, tr) in l5.items():
         if (s or f) and k not in ok5_:
             x = (s or f)[0]
-            target('backend.log.LOG5', rc_of[k], 'LOG5.trace_id', files=[dict(path=x[0], start=max(1, x[1] - 30), end=x[1] + 40)], rule_result=dict(set=len(s), format=len(f)), priority=6,
+            target('backend.log.LOG5', source5[k], 'LOG5.trace_id', files=[dict(path=x[0], start=max(1, x[1] - 30), end=x[1] + 40)], rule_result=dict(set=len(s), format=len(f)), priority=6,
                    group='LOG5', stop_rule='first_yes')
             break
 
     # LOG6
     cands = []
     loose_n = 0
-    for rc in rc_of.values():
+    projects = {rc.key: rc for rc in rcs}  # LOG6은 브랜치에서 공유하는 커밋과 PR 목록을 읽는다.
+    for rc in projects.values():
         cs = log6_candidates(rc.repo)
         loose_n += sum(1 for c in log6_candidates(rc.repo, loose=True) if c['test_in_commit'] or c['test_in_pr'])
         for c in cs:
@@ -2060,11 +2062,11 @@ def extract(person, gate=None):
     send6 = [c for c in cands if c['test_in_commit'] or c['test_in_pr']]
     send6.sort(key=lambda c: (not c['cause_word'], not c['pr_body'], c['date']))
     for i, c in enumerate(send6[:25]):
-        repo = rc_of[c['repo']].repo
+        repo = projects[c['repo']].repo
         extra = []
         if c['pr'] and not c['test_in_commit']:       # 같은 PR의 테스트 커밋(분석 브랜치 안에 있는 것만, 「제안」[B-20])
             extra = [x['sha'] for x in repo.commits if x.get('pr') == c['pr'] and x['sha'] != c['sha'] and any(L.TEST.search(f['path']) for f in x['files'])][:2]
-        c['t'] = target('backend.log.LOG6', rc_of[c['repo']], 'LOG6.cause_record', commits=[c['sha']] + extra, files=[],
+        c['t'] = target('backend.log.LOG6', projects[c['repo']], 'LOG6.cause_record', commits=[c['sha']] + extra, files=[],
                         text=(f"같은 PR #{c['pr']}. " if c['pr'] else '') + (f"같은 커밋에서 바꾼 문서: {', '.join(c['docs'])}. " if c['docs'] else '') +
                              f"테스트 변경: {', '.join(c['tests'][:4])}",
                         rule_result=dict(test_in_commit=c['test_in_commit'], test_in_pr=c['test_in_pr'], cause_word=c['cause_word'], pr=c['pr'], pr_body=c['pr_body'], tests=c['tests'][:4]),
@@ -2513,7 +2515,7 @@ def prepare_review_gate(person, data, a_final):
             if not framework or framework['my_backend_lines'] < 50:
                 unavailable[rk] = 'insufficient_material'
                 continue
-            rec.update({'pass': True}, framework=fw, fail_reason=None)
+            rec.update({'pass': True}, framework=fw, fail_reason=None, reviewRef=gates[rk].get('snapshotRef'))
             framework['pass'] = True
         out = extract(person, local_gate)
     for rk, g in gates.items():

@@ -884,11 +884,117 @@ class AnalyzeTest(unittest.TestCase):
         self.assertIn(index_commits(full, sha), self.api.seen)
         self.assertNotIn(index_commits(full), self.api.seen)
 
+    def index_branch_fixture(self, src):
+        from pathlib import Path
+        import s2_index
+        import s2lib
+        home, key = Path(self.work), "01-branches"
+        clone = str(home / "repos" / key)
+        git_run(["clone", "-q", "--no-checkout", src, clone], self.genv)
+        entry = dict(dir=clone, key=key, full_name="tester/branches", default_branch="main", has_develop=True)
+        with mock.patch.object(s2_index, "api_shas", return_value=[]):
+            rec = s2_index.index_repo("P01", "tester", entry, strict=True)
+        idx = home / "index" / "P01"
+        idx.mkdir(parents=True)
+        analyze.lines.write_json(idx / (key + ".json"), rec)
+        analyze.lines.write_json(idx / "person.json", dict(pid="P01", login="tester", role=None, level=None, repo_keys=[key]))
+        analyze.lines.write_json(home / "people.json", [dict(pid="P01", login="tester", role=None, level=None, repos=[entry])])
+        repo = s2lib.Repo("P01", rec)
+        return repo, home
+
+    def commit_branch_files(self, src, tip, files):
+        from pathlib import Path
+        git_run(["-C", src, "checkout", "-q", tip], self.genv)
+        for path, body in files.items():
+            dest = Path(src, path)
+            if body is None:
+                dest.unlink()
+            else:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(body)
+        git_run(["-C", src, "add", "-A"], self.genv)
+        git_run(["-C", src, "commit", "-qm", tip], dict(self.genv, GIT_AUTHOR_EMAIL=OWN_EMAIL))
+
+    def test_disjoint_branch_trees_cannot_satisfy_gate_together(self):
+        import backend_gate
+        from s2fixture import express_api, out_json, run_s2
+        src = self.make_src("disjoint", [(OTHER_EMAIL, "base", {"README.md": "fixture"})], branches=("develop",))
+        files = express_api(routes=1, schedule=False, queue=False)[0][2]
+        self.commit_branch_files(src, "main", files)
+        other = "const express = require('express');\n" + "".join("const v%d = %d;\n" % (i, i) for i in range(55))
+        self.commit_branch_files(src, "develop", {"helpers.js": other})
+        repo, home = self.index_branch_fixture(src)
+        self.assertFalse(backend_gate.project_gate(repo)["pass"])
+        views = {v.refs[0]["name"]: {f["path"] for f in v.files} for v in repo.snapshots()}
+        self.assertEqual(views, {"main": {"README.md", "package.json", "server.js"}, "develop": {"README.md", "helpers.js"}})
+        run_s2(str(home), "cat_backend_a.py")
+        candidates = [t for t in out_json(str(home), "vars-backend_a.json")["s5_targets"] if t["var"] == "backend.gate"]
+        self.assertEqual([(t.get("snapshotRef"), [f["path"] for f in t["material"]["files"]]) for t in candidates],
+                         [(repo.refs[1]["ref"], ["helpers.js"])])
+
+    def test_renamed_branch_file_counts_only_unique_original_lines(self):
+        from s2fixture import out_json, run_s2
+        common = "".join("common%d = %d\n" % (i, i) for i in range(4))
+        src = self.make_src("renamed", [(OWN_EMAIL, "base", {"old.py": common})], branches=("develop",))
+        self.commit_branch_files(src, "develop", {"old.py": None, "renamed.py": common + "added = 1\n"})
+        repo, home = self.index_branch_fixture(src)
+        run_s2(str(home), "cat_prog_deploy.py")
+        prog = out_json(str(home), "vars-prog.json")
+        self.assertEqual(prog["stats"]["languages"]["Python"]["lines_remaining"], 5)
+        views = list(repo.snapshots())
+        self.assertEqual(views[0].line_key("old.py", 2), views[1].line_key("renamed.py", 2))
+
+    def test_backend_cap_reads_confirmed_hit_on_later_tip(self):
+        from s2fixture import express_api, out_json, run_s2
+        main = express_api(routes=52, schedule=True, queue=False)[0][2]
+        src = self.make_src("cap", [(OWN_EMAIL, "base", main)], branches=("develop",))
+        changes = express_api(routes=52, schedule=False, queue=True)[0][2]
+        changes["server.js"] += "app.post('/items', async (req, res) => { res.json(await Item.find()); });\n"
+        changes["Dockerfile"] = "FROM node\nCMD node server.js --reload\n"
+        self.commit_branch_files(src, "develop", changes)
+        repo, home = self.index_branch_fixture(src)
+        run_s2(str(home), "cat_backend_a.py")
+        variables = out_json(str(home), "vars-backend_a.json")["variables"]
+        with self.subTest("확실한 상한"):
+            cap = variables["backend.was.WAS-C1"]
+            self.assertEqual(cap["by_repo"], {repo.key: True})
+            self.assertEqual(cap["value"], 2)
+            self.assertIn("Dockerfile", [i["path"] for i in cap["instances"]])
+        with self.subTest("쓰기 API 적용 대상"):
+            self.assertEqual(variables["backend.login.SEC2"]["by_repo"][repo.key]["score"], 0)
+        with self.subTest("각자 점수를 얻은 두 작업 갈래"):
+            jobs = variables["backend.was.WAS4"]
+            self.assertEqual(jobs["value"], 1)
+            self.assertEqual(jobs["detail_by_repo"][repo.key]["branches"], ["async", "schedule"])
+
+    def test_same_api_migrated_between_frameworks_keeps_actual_source(self):
+        from s2fixture import express_api, fastapi_api, out_json, run_s2
+        src = self.make_src("migration", [(OTHER_EMAIL, "base", {"README.md": "base"})], branches=("develop",))
+        main = express_api(routes=4, schedule=False, queue=False)[0][2]
+        main["server.js"] += "".join("const v%d = %d;\n" % (i, i) for i in range(55))
+        main["server.js"] += "const level = LOG_LEVEL;\nconst keep = maxFiles;\ncache.set('item', item);\n"
+        self.commit_branch_files(src, "main", main)
+        develop = fastapi_api()[0][2]
+        develop["main.py"] = develop["main.py"].split("@app.get('/items4')", 1)[0] + "".join("v%d = %d\n" % (i, i) for i in range(55))
+        self.commit_branch_files(src, "develop", develop)
+        repo, home = self.index_branch_fixture(src)
+        run_s2(str(home), "cat_backend_b.py")
+        result = out_json(str(home), "vars-backend_b.json")
+        with self.subTest("두 프레임워크의 동일 라우트"):
+            count = result["variables"]["backend.api.API1"]
+            self.assertEqual((count["by_repo"][repo.key], count["value"]), (4, 0))
+        with self.subTest("로그 설정의 실제 판"):
+            log = result["variables"]["backend.log.LOG4"]
+            self.assertEqual(log["value"], 1)
+            self.assertEqual({(e["path"], e.get("ref")) for e in log["evidence"]}, {("server.js", repo.refs[0]["ref"])})
+        with self.subTest("캐시 검토의 실제 판"):
+            candidates = [t for t in result["s5_targets"] if t["var"] == "backend.api.API8"]
+            self.assertEqual([(t["material"]["files"][0]["path"], t.get("snapshotRef")) for t in candidates],
+                             [("server.js", repo.refs[0]["ref"])])
+
     def test_divergent_branch_blobs_keep_own_lines_and_shared_apis_once(self):
         from pathlib import Path
         from s2fixture import express_api, out_json, run_rules
-        import s2_index
-        import s2lib
         files = {"package.json": '{"dependencies":{"react":"18"}}',
                  "src/pages/Home.jsx": "export const common = () => fetch('/api/common');\n",
                  "app.py": "common = 1\n"}
@@ -923,18 +1029,8 @@ class AnalyzeTest(unittest.TestCase):
                 Path(src, "same.rb").write_text("puts 1\n")
                 git_run(["-C", src, "add", "same.rb"], self.genv)
                 git_run(["-C", src, "commit", "-qm", "other ruby"], dict(self.genv, GIT_AUTHOR_EMAIL=OTHER_EMAIL))
-        home, key = Path(self.work), "01-branches"
-        clone = str(home / "repos" / key)
-        git_run(["clone", "-q", "--no-checkout", src, clone], self.genv)
-        entry = dict(dir=clone, key=key, full_name="tester/branches", default_branch="main", has_develop=True)
-        with mock.patch.object(s2_index, "api_shas", return_value=[]):
-            rec = s2_index.index_repo("P01", "tester", entry, strict=True)
-        idx = home / "index" / "P01"
-        idx.mkdir(parents=True)
-        analyze.lines.write_json(idx / (key + ".json"), rec)
-        analyze.lines.write_json(idx / "person.json", dict(pid="P01", login="tester", role=None, level=None, repo_keys=[key]))
-        analyze.lines.write_json(home / "people.json", [dict(pid="P01", login="tester", role=None, level=None, repos=[entry])])
-        repo = s2lib.Repo("P01", rec)
+        repo, home = self.index_branch_fixture(src)
+        key = repo.key
         run_rules(str(home))
         pvars = out_json(str(home), "vars-prog.json")
         fe = out_json(str(home), "final-fe.json")["variables"]["api_calls"]
@@ -967,7 +1063,7 @@ class AnalyzeTest(unittest.TestCase):
             self.assertEqual(repo.file("same.rb", ref="develop")["my_lines"], 1)
             self.assertEqual(pvars["stats"]["languages"]["Ruby"]["lines_remaining"], 1)
         with self.subTest("실제 브랜치 파일"):
-            for ref in rec["refs"]:
+            for ref in repo.refs:
                 self.assertIn(ref["name"] + " = 1", repo.text("app.py", ref=ref["ref"]))
                 self.assertEqual(repo.file("app.py", ref=ref["ref"])["commit"], ref["sha"])
 

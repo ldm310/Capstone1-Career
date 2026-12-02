@@ -13,7 +13,6 @@ usage: python3 -I s2_index.py P01 [P02 ...]
   실패한 파일은 내 줄을 세지 않고(my_ranges None) 기록만 한다. 색인 레코드에 partial {paths, blobs, fetched, numstat_ok, blame_failed}를
   더한다. 표시 없는 레포는 2단계 그대로다(numstat이 실패하면 git_lazy로 받아서 다시).
 """
-from collections import Counter
 import json
 import os
 import re
@@ -403,7 +402,7 @@ def blame(d, f, own, origins=None):
     rc, out = L.git(d, 'blame', '--line-porcelain' if origins is not None else '--porcelain', f['commit'], '--', f['path'], timeout=300)
     if rc != 0:
         return None, None
-    lines, mine, unique, inherited, cur = 0, [], [], [], None
+    lines, mine, unique, spans, cur = 0, [], [], [], None
     for line in out.decode('utf-8', errors='replace').splitlines():
         m = re.match(r'^([0-9a-f]{40}) (\d+) (\d+)', line)
         if m:
@@ -416,24 +415,26 @@ def blame(d, f, own, origins=None):
             if cur[0] in own:
                 mine.append(cur[2])
                 if origins is not None:
-                    origin = cur[0], original_path, cur[1]
-                    old = origins.get(origin)
-                    if old is None:
-                        unique.append(cur[2])
-                        origins[origin] = (f['sha'], cur[2])
+                    sha, original, current = cur
+                    # 연속 원본 줄은 한 구간이다. 현재 이름이 바뀌어도 원본 좌표는 같다.
+                    if (spans and spans[-1][1] + 1 == current and spans[-1][2] == sha
+                            and spans[-1][3] == original_path and spans[-1][4] + current - spans[-1][0] == original):
+                        spans[-1][1] = current
                     else:
-                        blob, line_no = old
-                        n = cur[2]
-                        if (inherited and inherited[-1][1] + 1 == n and inherited[-1][2] == blob
-                                and inherited[-1][3] + n - inherited[-1][0] == line_no):
-                            inherited[-1][1] = n
-                        else:
-                            inherited.append([n, n, blob, line_no])
+                        spans.append([current, current, sha, original_path, original])
+                    # 큰 레포 전체의 줄별 튜플 대신 원본 256줄 단위의 비트 집합을 보관한다.
+                    block, offset = divmod(original, 256)
+                    key = (sha, original_path, block)
+                    seen = origins.get(key, 0)
+                    bit = 1 << offset
+                    if not seen & bit:
+                        unique.append(current)
+                        origins[key] = seen | bit
             cur = None
     if origins is not None:
         f['unique_ranges'] = L.line_ranges(unique)
-        if inherited:
-            f['inherited'] = inherited
+        if spans:
+            f['origins'] = spans
     return L.line_ranges(mine), lines
 
 
@@ -467,19 +468,15 @@ def index_repo(pid, login, r, strict=False):
     touched = {f['path'] for c in cs if c['own'] for f in c['files']}
     files = snapshot(d, refs, strict, touched if strict else ())
     failed = []                      # blame이 실패한 파일. 표시한 레포만 partial.blame_failed에 남긴다
-    variants = Counter(f['path'] for f in files)
-    # 한 경로의 원본 줄 식별자만 메모리에 둔다.
-    previous, origins = None, {}
-    for f in sorted(files, key=lambda row: row['path']):
-        if f['path'] != previous:
-            previous, origins = f['path'], {}
+    origins = {} if strict and len({r['sha'] for r in refs}) > 1 else None
+    for f in files:  # 기본 브랜치 순서로 원본 줄의 첫 판을 정한다.
         f['my_ranges'], f['lines'] = None, None
         # Astro는 Linguist markup(other)이지만 F 검토에 실제 본인 줄이 필요하다.
         review_astro = (f['kind'] == 'other' and f['path'].lower().endswith('.astro')
                         and f.get('mode') in ('100644', '100755') and safe_path(f['path']))
         blameable = f['kind'] in ('code', 'config', 'migration', 'test') or review_astro
         if blameable and (f.get('size') or 0) <= MAX_BLAME and f['path'] in touched:
-            f['my_ranges'], f['lines'] = blame(d, f, own_shas, origins if variants[f['path']] > 1 else None)
+            f['my_ranges'], f['lines'] = blame(d, f, own_shas, origins)
             if f['my_ranges'] is None:
                 failed.append(f['path'])
         elif blameable and f['path'] not in touched:

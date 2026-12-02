@@ -279,8 +279,8 @@ class Repo:
         return self._path_maps[ref]
 
     def snapshots(self):
-        """경로가 갈라진 전체 계정 색인만 실제 브랜치 트리별로 읽는다. 각 판의 레포 키·경로는 같다."""
-        if len(self.files) == len(self.versions):
+        """브랜치 소속을 기록한 전체 계정 색인은 서로 다른 실제 커밋별로 읽는다."""
+        if len({r['sha'] for r in self.refs}) < 2 or not any('tips' in f for f in self.versions):
             yield self
             return
         seen = set()
@@ -305,6 +305,9 @@ class Repo:
         f = self.file(path)
         if not f:
             return path, None, line
+        for start, end, sha, original_path, original in f.get('origins', ()):
+            if start <= line <= end:
+                return original_path, sha, original + line - start
         for start, end, sha, original in f.get('inherited', ()):
             if start <= line <= end:
                 return path, sha, original + line - start
