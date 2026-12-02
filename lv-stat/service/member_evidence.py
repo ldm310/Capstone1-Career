@@ -61,7 +61,7 @@ def _public_names(people, profile, pid):
         key = repo['key']
         keys[key] += 1
         name, repo_id = repo.get('full_name'), repo.get('repoId')
-        # analyze._repo는 GitHub가 private=False와 양의 ID를 함께 준 레포에만 repoId를 보관한다.
+        # 레포 탐색에서 GitHub가 private=False와 양의 ID를 함께 준 레포에만 repoId를 보관한다.
         if (repo.get('private', False) is False and repo.get('public', True) is True
                 and repo.get('visibility', 'public') == 'public' and _count(repo_id) and repo_id
                 and isinstance(name, str) and REPO_NAME.fullmatch(name)

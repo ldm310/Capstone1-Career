@@ -326,6 +326,63 @@ def _new_lang():
                 ai_co=0, bulk_lines=0, web_lines=0, unblamed=0)
 
 
+def count_remaining(repo, cx, agg, prior_blobs):
+    # ③ 지금 남은 내 줄(분석 브랜치 끝 blame), 관련 코드 T 재료
+    cand = [p for p, f in cx.tip.items() if any(cx.lab(p)[s] for s in SCOPES) and (f.get('my_lines') or needs_quote(p) or f.get('my_ranges') is None)]
+    texts = cx.texts(cand)
+    seen_blob = set()
+    for p in cand:
+        f = cx.tip[p]
+        mine = cx.own_lines(p)
+        unique = repo.unique_ranges(f)
+        if unique is not None and mine is not None:
+            mine = {n for a, b in unique for n in range(a, b + 1)}
+        lab = cx.lab(p)
+        if mine is None:
+            for s in SCOPES:
+                if lab[s]:
+                    agg[s][lab[s]]['unblamed'] += 1
+            continue
+        if not mine:
+            continue
+        if f['sha'] in seen_blob:
+            continue
+        seen_blob.add(f['sha'])
+        if f['sha'] in prior_blobs:
+            ranges = prior_blobs[f['sha']]
+            known = {n for start, end in ranges for n in range(start, end + 1)}
+            new = mine - known
+            prior_blobs[f['sha']] = L.line_ranges(sorted(known | new))
+            mine = new
+            if not mine:
+                continue
+        t = texts.get(p)
+        is_test = lab['kind'] == 'test' or bool(EXAMPLE.search(p))
+        for s in SCOPES:
+            lg = lab[s]
+            if not lg:
+                continue
+            rec = agg[s][lg]
+            rec['rem'] += len(mine)
+            rec['by_repo_rem'][repo.key] += len(mine)
+            if t is None:
+                rec['unblamed'] += 1
+                continue
+            cl = code_lines(t, lab['lang'] if lab['lang'] not in ('Vue', 'Svelte') else 'Vue')
+            nb = len(mine & cl)
+            rec['rem_nbnc'] += nb
+            if not is_test:
+                rec['rem_nontest'] += nb
+                dl, parser, err = def_lines(t, lg if lab['lang'] not in ('Vue', 'Svelte') else 'JavaScript')
+                if dl is None:
+                    rec['defs_unknown'] = True
+                else:
+                    rec['defs'] += len(dl & mine)
+                    rec['def_parsers'].add(parser + (':has_error' if err else ''))
+            if s == 'C':
+                rec['files'].append(dict(repo=repo.key, path=p, line=min(mine), mine=len(mine), nbnc=nb, test=is_test))
+
+
 def extract_prog(person, ctxs):
     t0 = time.time()
     agg = {s: collections.defaultdict(_new_lang) for s in SCOPES}
@@ -335,7 +392,7 @@ def extract_prog(person, ctxs):
     nb_lines = 0
     dup_commits = []
     for repo in person.repos:
-        cx = ctxs[repo.key]
+        cx = ctxs[repo.key][0][1]
         own = sorted(repo.own_commits, key=lambda c: c['date'])
         add_code, tot = {}, 0
         for c in own:
@@ -399,49 +456,12 @@ def extract_prog(person, ctxs):
                 if s == 'C':
                     rec['cinst'].append(dict(repo=repo.key, sha=c['sha'], path=p0, date=c['date_kst'], add=a, dele=dl,
                                              flags=[x for x, y in (('bulk', bulk), ('web-upload', web), ('ai-coauthor', c.get('ai_coauthor'))) if y]))
-        # ③ 지금 남은 내 줄(분석 브랜치 끝 blame), 관련 코드 T 재료
-        cand = [p for p, f in cx.tip.items() if any(cx.lab(p)[s] for s in SCOPES) and (f.get('my_lines') or needs_quote(p) or f.get('my_ranges') is None)]
-        texts = cx.texts(cand)
-        seen_blob = set()
-        for p in cand:
-            f = cx.tip[p]
-            mine = cx.own_lines(p)
-            lab = cx.lab(p)
-            if mine is None:
-                for s in SCOPES:
-                    if lab[s]:
-                        agg[s][lab[s]]['unblamed'] += 1
-                continue
-            if not mine:
-                continue
-            if f['sha'] in seen_blob:
-                continue
-            seen_blob.add(f['sha'])
-            t = texts.get(p)
-            is_test = lab['kind'] == 'test' or bool(EXAMPLE.search(p))
-            for s in SCOPES:
-                lg = lab[s]
-                if not lg:
-                    continue
-                rec = agg[s][lg]
-                rec['rem'] += len(mine)
-                rec['by_repo_rem'][repo.key] += len(mine)
-                if t is None:
-                    rec['unblamed'] += 1
-                    continue
-                cl = code_lines(t, lab['lang'] if lab['lang'] not in ('Vue', 'Svelte') else 'Vue')
-                nb = len(mine & cl)
-                rec['rem_nbnc'] += nb
-                if not is_test:
-                    rec['rem_nontest'] += nb
-                    dl, parser, err = def_lines(t, lg if lab['lang'] not in ('Vue', 'Svelte') else 'JavaScript')
-                    if dl is None:
-                        rec['defs_unknown'] = True
-                    else:
-                        rec['defs'] += len(dl & mine)
-                        rec['def_parsers'].add(parser + (':has_error' if err else ''))
-                if s == 'C':
-                    rec['files'].append(dict(repo=repo.key, path=p, line=min(mine), mine=len(mine), nbnc=nb, test=is_test))
+        prior_blobs = {}
+        if len(ctxs[repo.key]) > 1:
+            by_blob = collections.Counter(f['sha'] for f in repo.versions)
+            prior_blobs = {sha: [] for sha, count in by_blob.items() if count > 1}
+        for view, cx in ctxs[repo.key]:
+            count_remaining(view, cx, agg, prior_blobs)
     # ---- 변수로
     variables, langs = {}, {}
     prim = agg['C']
@@ -523,7 +543,7 @@ def extract_prog(person, ctxs):
     ]
     stats = dict(languages=langs, scope_table=scope_tab, related_code_F_count=rc_rates, excluded_lines=dict(excluded), notebook_lines=nb_lines,
                  unknown_language_ext=dict(unknown_ext.most_common(15)), duplicate_commits=len(dup_commits),
-                 reblamed_files=sum(c.reblamed for c in ctxs.values()), seconds=round(time.time() - t0, 1),
+                 reblamed_files=sum(cx.reblamed for views in ctxs.values() for _, cx in views), seconds=round(time.time() - t0, 1),
                  parsers=dict(comment=COMMENT_PARSER, defs='python-ast + regex-def@spike1', vue_script_lang='regex <script lang>@spike1'),
                  s5='없음: 부록 A1·[B-08] 제안(git 기록만으로 잼). 받기·읽기 실패는 도구로만 다시 시도.')
     return dict(category='prog', pid=person.pid, variables=variables, s5_targets=[], definition_choices=choices, stats=stats,
@@ -1106,17 +1126,33 @@ def extract_deploy(person, ctxs):
     tn = 0
     proj_seen = {}
     for repo in person.repos:
-        cx = ctxs[repo.key]
+        cx = ctxs[repo.key][0][1]
         own = repo.own_commits
         info = dict(own_commits=len(own))
         if not own or not repo.refs:
             info.update(status='본인 커밋 0' if repo.refs else '못 본 레포(빈 레포·받기 실패)', counted={})
             repos[repo.key] = info
             continue
-        sc = scan_deploy_repo(repo, cx)
-        for it in sc['items']:
-            if it['cls'] in ('deploy', 'other-ci', 'pages', 'registry', 'disabled', 'unknown', 'reusable-remote'):
-                it['mine'] = _mine_flags(cx, it)
+        sc = dict(items=[], wf=[], errors=[], wf_paths=set(), deploy_dirs=set(), files=set())
+        seen_items = set()
+        for view, context in ctxs[repo.key]:
+            result = scan_deploy_repo(view, context)
+            for item in result['items']:
+                if item['cls'] in ('deploy', 'other-ci', 'pages', 'registry', 'disabled', 'unknown', 'reusable-remote'):
+                    item['mine'] = _mine_flags(context, item)
+                if len(ctxs[repo.key]) > 1:
+                    item['ref'] = view.snapshot_ref
+                    identity = view.line_key(item['path'], item['line']), item['rule'], tuple(item['providers'])
+                    if identity in seen_items:
+                        continue
+                    seen_items.add(identity)
+                sc['items'].append(item)
+            for field in ('wf_paths', 'deploy_dirs', 'files'):
+                sc[field].update(result[field])
+            for field in ('wf', 'errors'):
+                sc[field].extend(result[field])
+        for field in ('wf_paths', 'deploy_dirs', 'files'):
+            sc[field] = sorted(sc[field])
         wf_first = min((cx.first_touch(p)[3] for p in cx.touch if re.fullmatch(r'\.github/workflows/[^/]+\.ya?ml', p) and cx.first_touch(p)), default=None)
         my_dates = sorted(c['date_kst'] for c in own)
         my_first, my_last = my_dates[0], my_dates[-1]
@@ -1174,7 +1210,10 @@ def extract_deploy(person, ctxs):
             targets.append(dict(target_id=f'{person.pid}.deploy.repos.{tn}', var='deploy.repos', repo=repo.key, template='deploy.step@1',
                                 material=dict(files=fr, commits=[], text=f"규칙 분류: {i['cls']}:{i['kind']} ({i['rule']}), 줄 {i['line']}"),
                                 rule_result=f"안 셈({i['cls']})", trace='has_trace', priority=1, group=g, stop_rule='first_yes'))
-            proof = _review_transfer(cx, i, sc['wf_paths'])
+            source = next((context for view, context in ctxs[repo.key] if view.snapshot_ref == i.get('ref')), cx)
+            if source.r.snapshot_ref:
+                targets[-1]['snapshotRef'] = source.r.snapshot_ref
+            proof = _review_transfer(source, i, sc['wf_paths'])
             if proof:
                 targets[-1]['review'] = proof
         for e in sc['errors'][:2]:
@@ -1384,7 +1423,7 @@ S5_TEMPLATES = {
 
 # ======================================================================= 묶음 API
 def _ctxs(person):
-    return {r.key: RepoCtx(r) for r in person.repos}
+    return {r.key: [(v, RepoCtx(v)) for v in r.snapshots()] for r in person.repos}
 
 
 def extract(person):

@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import urllib.parse
 import uuid
 from unittest.mock import patch
 
@@ -92,19 +93,15 @@ class LocalWorker:
             metadata.append(dict(id=repo_id, full_name=login + "/" + name, private=False,
                                  default_branch="main", size=1, fork=False, pushed_at=None))
 
-        def api_get(path):
+        def api_request(url):
+            path = urllib.parse.urlsplit(url).path.lstrip("/")
             if path == "users/" + login:
-                return {"login": login, "type": "User"}
-            if "/commits?" in path:
-                return [{"sha": "fixture"}]
+                return {"login": login, "type": "User"}, {}
+            if path == "users/" + login + "/repos":
+                return metadata, {}
+            if path in ("search/commits", "search/issues"):
+                return {"total_count": 0, "incomplete_results": False, "items": []}, {}
             raise AssertionError("unexpected synthetic API request")
-
-        def api_list(path, **kwargs):
-            if path.startswith("users/" + login + "/repos?"):
-                return metadata
-            if path.startswith("search/commits?"):
-                return []
-            raise AssertionError("unexpected synthetic API list")
 
         def clone(full, dest, big, timeout):
             git_run(["clone", "-q", "--no-checkout", str(local / full.split("/")[1]), dest], env)
@@ -114,7 +111,7 @@ class LocalWorker:
             return analyze.analyze(request, root, deadline, progress, clone_fn=clone, phase2=True)
 
         with patch.dict(os.environ, {"LV_GITHUB_OFFLINE": "1", "LV_GITHUB_TOKEN": ""}), \
-                patch.object(analyze.G, "get", api_get), patch.object(analyze.G, "get_all", api_list):
+                patch.object(analyze.G, "request", api_request):
             result = worker.process(self.dirs, job["id"] + ".json", job, 20, analyze_fn=run)
             if result["status"] == "done" and finish:
                 self.finish(job)
@@ -167,7 +164,7 @@ class IntegrationTest(unittest.TestCase):
         for repo_id, private, expected in [(73, False, 73), (73, True, None), (73, None, None),
                                            (True, False, None), ("73", False, None), (-3, False, None)]:
             info = dict(full_name="synthetic/example", id=repo_id, private=private)
-            self.assertEqual(analyze._repo(info, owned=True).get("repoId"), expected)
+            self.assertEqual(analyze.repo_discovery.repo_info(info, owned=True).get("repoId"), expected)
 
     def test_exact_omissions_and_previously_capped_ai_use_local_waiting(self):
         import subset
@@ -395,16 +392,15 @@ class IntegrationTest(unittest.TestCase):
             self.assertEqual(service.profile(job), replaced)
             self.assertEqual(service.observation(job), before)
 
-    def test_recovery_closes_current_observation_with_interrupted_phase2(self):
+    def test_recovery_resumes_current_observation_with_interrupted_phase2(self):
         with tempfile.TemporaryDirectory() as tmp:
             service = LocalWorker(tmp)
             job = service.job()
             self.assertEqual(service.process(job, finish=False)["status"], "done")
             worker.recover(service.dirs)
-            self.assertEqual(service.profile(job)["phase2"], "skipped")
-            ob = service.observation(job)
-            self.assertEqual(ob["phase2"], "skipped")
-            self.assertTrue(any(i["reason"] == "phase2_cut" for i in ob["items"]))
+            self.assertEqual(service.profile(job)["phase2"], "running")
+            self.assertEqual(service.finish(job), "done")
+            self.assertEqual(service.observation(job)["phase2"], "done")
 
     def test_backend_gate_reextraction_error_keeps_its_diagnostic(self):
         record = {"variables": {"backend.was": {"reviewReasons": {"synthetic": "extraction_failed"}}}}
@@ -446,7 +442,8 @@ def fixture_cli(args):
         job = next(j for _, j in worker.list_jobs(service.dirs) if j["status"] == "queued" and j["subjectId"] == subject)
     else:
         raise ValueError("unknown fixture operation")
-    interrupt = "interrupt" in rest[1:]
+    missing = "interrupt-missing-state" in rest[1:]
+    interrupt = missing or "interrupt" in rest[1:]
     result = service.process(job, finish=not interrupt, change="changed" in rest[1:])
     if result["status"] != "done":
         raise AssertionError("synthetic worker failed")
@@ -469,6 +466,8 @@ def fixture_cli(args):
                 raise AssertionError("final profile write was not reached")
         if service.profile(job)["phase2"] != "running" or not service.observation(job)["applications"]:
             raise AssertionError("expected interruption between observation and final profile")
+        if missing:
+            (service.root / "work" / job["id"] / analyze.PHASE2_STATE).unlink()
     service.drain()
     print(json.dumps(dict(jobId=job["id"], memberId=worker.profile_key(NAMESPACE, subject))))
 

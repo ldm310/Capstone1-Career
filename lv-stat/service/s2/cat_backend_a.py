@@ -1579,54 +1579,92 @@ def _gate_target_material(repo, ctx, gv):
     return files[:8]
 
 
+def project_items(repo, fw):
+    """각 항목은 한 끝 판의 완성된 판정으로 비교한다. 서로 다른 판의 전제들을 조합하지 않는다."""
+    views = list(repo.snapshots())
+    if len(views) == 1:
+        return repo_items(views[0], fw, G.context(views[0]))
+    records = []
+    for view in views:
+        gate = G.gate_repo(view)
+        if gate['pass']:
+            records.append(repo_items(view, gate['framework'], G.context(view)))
+    result = records[0]
+    for other in records[1:]:
+        for name, item in other.items():
+            if name.startswith('_') or name == 'SEC4':
+                continue
+            old = result[name]
+            score, previous = item.get('score'), old.get('score')
+            if score is not None and (previous is None or score > previous):
+                result[name] = item
+            elif name == 'WAS4' and score == previous == 1:
+                branches = set(old.get('branches', [])) | set(item.get('branches', []))
+                if branches:
+                    old['branches'] = sorted(branches)
+        # 본인 확인 비율의 동일 API는 한 번만 넣고 실제로 확인을 수행한 판을 보존한다.
+        routes = {}
+        for api in result['SEC4']['apis'] + other['SEC4']['apis']:
+            key = api['verb'], api['path']
+            if key not in routes or api['cls'] == 'num' and routes[key]['cls'] != 'num':
+                routes[key] = api
+        result['SEC4'] = dict(result['SEC4'], apis=list(routes.values()))
+        for name, cap in other['_caps'].items():
+            current = result['_caps'][name]
+            current['hit'] = current['hit'] or cap['hit']
+            for field in ('certain', 'unclear'):
+                for hit in cap.get(field, []):
+                    if hit not in current.get(field, []):
+                        current.setdefault(field, []).append(hit)
+    return result
+
+
 def extract(person):
     t0 = time.time()
     pid = person.pid
     gate = G.gate(person)
     raw, info, gate_targets = {}, {}, []
-    db_trace_rx = re.compile(r'(?i)spring-boot-starter-data|mybatis|jdbc|mongoose|typeorm|sequelize|prisma|knex|"pg"|mysql|sqlite|mongodb|sqlalchemy|psycopg|pymysql|motor|DATABASES|tortoise|peewee|firebase|supabase')
     for r in person.repos:
         gv = gate[r.key]
         info[r.key] = gv
         if gv['pass']:
-            ctx = G.context(r)
             fw = gv['framework']
             try:
-                raw[r.key] = repo_items(r, fw, ctx)
+                raw[r.key] = project_items(r, fw)
             except Exception as e:      # 레포 하나가 실패해도 계속(그 레포 항목은 모름)
                 raw[r.key] = {'_error': repr(e)[:200]}
                 print(pid, r.key, '항목 실패', repr(e)[:200], file=sys.stderr)
             continue
+        if gv.get('snapshotRef'):
+            r = next(v for v in r.snapshots() if v.snapshot_ref == gv['snapshotRef'])
+            gv = G.gate_repo(r)
         # 게이트 S5: DB까지 안 이어짐 + DB 흔적 / 규칙 없는 스택 흔적(「제안」 [B-54])
-        if gv.get('fail_reason') == 'DB까지 안 이어짐' and gv['my_backend_lines'] >= 50:
+        if gv.get('review_template') == 'gate_db':
             ctx = G.context(r)
-            bt = ' '.join((t or '') for t in ctx['build_texts'].values())
-            cfgs = [f['path'] for f in r.files if L.CONFIG_NAME.search(f['path'])]
-            trace = bool(db_trace_rx.search(bt))
-            if trace:
-                gate_targets.append((r, dict(template='gate_db', files=_gate_target_material(r, ctx, gv), rule_result=dict(fail_reason=gv['fail_reason'], my_backend_lines=gv['my_backend_lines'],
-                                                                                                                              frameworks={k: dict(routes=v['routes']) for k, v in gv['frameworks'].items()}))))
-                # 게이트가 S5에서 통과로 바뀔 때를 위해 항목을 미리 잰다(tentative)
-                fw = max(gv['frameworks'], key=lambda k: gv['frameworks'][k]['my_backend_lines'])
-                try:
-                    raw[r.key] = repo_items(r, fw, ctx)
-                    raw[r.key]['_tentative'] = True
-                except Exception as e:
-                    print(pid, r.key, '항목 실패(tentative)', repr(e)[:200], file=sys.stderr)
-        elif gv.get('fail_reason') == 'API 없음' and gv['my_backend_lines'] >= 50:
+            gate_targets.append((r, dict(template='gate_db', files=_gate_target_material(r, ctx, gv), rule_result=dict(fail_reason=gv['fail_reason'], my_backend_lines=gv['my_backend_lines'],
+                                                                                                                          frameworks={k: dict(routes=v['routes']) for k, v in gv['frameworks'].items()}))))
+            # 게이트가 S5에서 통과로 바뀔 때를 위해 항목을 미리 잰다(tentative)
+            fw = max(gv['frameworks'], key=lambda k: gv['frameworks'][k]['my_backend_lines'])
+            try:
+                raw[r.key] = repo_items(r, fw, ctx)
+                raw[r.key]['_tentative'] = True
+            except Exception as e:
+                print(pid, r.key, '항목 실패(tentative)', repr(e)[:200], file=sys.stderr)
+        elif gv.get('review_template') == 'gate_other_stack' and gv['frameworks']:
             # 라우트를 못 찾음(파서 한계일 수 있음, 부록 A-2.1) → 그 프레임워크 파일 중 내 줄이 많은 것을 보낸다
             ctx = G.context(r)
             fw = max(gv['frameworks'], key=lambda k: gv['frameworks'][k]['my_backend_lines'])
             fl = sorted(ctx['backend_files'][fw], key=lambda p: -len(G.own_set(r, p) or ()))
             gate_targets.append((r, dict(template='gate_other_stack', files=[(p, 1, 150) for p in fl[:4]],
                                          rule_result=dict(fail_reason='API 없음(규칙 라우트 0개)', framework=fw, my_backend_lines=gv['my_backend_lines']))))
-        elif gv.get('state') == 'unknown_no_rule' and (gv.get('other_stack_my_lines') or 0) >= 50:
-            ctx = G.context(r)
+        elif gv.get('review_template') == 'gate_other_stack':
             fl = [f for f in r.files if G.kind_of(f) == 'code' and (f.get('my_lines') or 0) > 0]
             fl.sort(key=lambda f: -(f.get('my_lines') or 0))
             files = [(f['path'], 1, 150) for f in fl[:4]]
             gate_targets.append((r, dict(template='gate_other_stack', files=files, rule_result=dict(other_fw=gv.get('other_fw'), my_code_lines=gv.get('other_stack_my_lines')))))
     for repo, candidate in gate_targets:
+        if repo.snapshot_ref:
+            candidate['snapshotRef'] = repo.snapshot_ref
         if candidate['template'] == 'gate_db':
             proof = review.express_gate_proof(repo, G.context(repo), candidate['files'])
             if proof:
@@ -1654,6 +1692,8 @@ def build(person, raw, info, gate_targets, answers):
     for i, (r, g) in enumerate(gate_targets, 1):
         t = dict(target_id=gtids[r.key], var='backend.gate', repo=r.key, template=g['template'],
                  material=dict(files=[dict(path=p, start=a, end=b_) for p, a, b_ in g['files']][:8], commits=[]), rule_result=g['rule_result'], trace='has_trace', priority=1)
+        if g.get('snapshotRef'):
+            t['snapshotRef'] = g['snapshotRef']
         if g.get('review'):
             t['review'] = g['review']
             t['unit'] = g['review']['anchors'][0]['unitId']
@@ -1917,8 +1957,18 @@ def _review_gate_data(person, data, answers):
         if not entry or rk not in repos:
             answers.pop(tid)
             continue
+        repo = repos[rk]
+        ref = t.get('snapshotRef')
+        if ref:
+            repo = next((v for v in repo.snapshots() if v.snapshot_ref == ref), None)
+            if repo is None:
+                answers.pop(tid)
+                continue
         facts = t.get('rule_result') or {}
         options = [f for f, v in entry['frameworks'].items() if f in G.RULE_FW and v.get('my_lines', 0) >= 50]
+        if ref:
+            gate = G.gate_repo(repo)
+            options = [f for f in options if gate['frameworks'].get(f, {}).get('my_backend_lines', 0) >= 50]
         fw = facts.get('framework')
         if fw not in options:
             fw = options[0] if len(options) == 1 else None
@@ -1926,12 +1976,14 @@ def _review_gate_data(person, data, answers):
             answers.pop(tid)
             continue
         gates[rk] = dict(framework=fw, source=a['source'])
+        if ref:
+            gates[rk]['snapshotRef'] = ref
         if not fw:
             reasons[rk] = 'unsupported_stack' if not options else 'ambiguous_stack'
             raw.pop(rk, None)
         elif (raw.get(rk, {}).get('_meta') or {}).get('fw') != fw:
             try:
-                raw[rk] = dict(repo_items(repos[rk], fw, G.context(repos[rk])), _tentative=True)
+                raw[rk] = dict(repo_items(repo, fw, G.context(repo)), _tentative=True)
             except Exception:
                 reasons[rk] = 'extraction_failed'
                 raw.pop(rk, None)

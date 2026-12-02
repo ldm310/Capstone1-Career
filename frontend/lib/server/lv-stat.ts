@@ -48,19 +48,6 @@ export function profileKey(namespace: string, subjectId: string) {
     .slice(0, 32);
 }
 
-// GitHub 아이디 규칙(작업자와 같음): 영문·숫자, '-'는 그 사이에 하나씩, 39자 이하.
-const loginPattern = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
-// https://github.com/<아이디>[/<레포>][/] 꼴만 받는다(www. 허용, 스킴·호스트 대소문자 무관). 입력 전체가
-// 이 꼴이어야 하므로 사용자·암호(@)·포트(:)·쿼리(?)·조각(#)·공백·더 깊은 경로가 있으면 맞지 않는다.
-// 레포 이름은 GitHub 규칙(영문·숫자·_·.·-, 100자 이하)이라 끝의 .git도 여기에 든다.
-const githubUrl =
-  /^https:\/\/(?:www\.)?github\.com\/([^/]+)(?:\/[\w.-]{1,100})?\/?$/i;
-
-export function parseGithubLogin(input: string): string | null {
-  const login = githubUrl.exec(input)?.[1];
-  return login && loginPattern.test(login) ? login : null;
-}
-
 const statuses: readonly LvJobStatus[] = [
   "queued",
   "running",
@@ -69,6 +56,9 @@ const statuses: readonly LvJobStatus[] = [
 ];
 const stages: readonly LvJobStage[] = [
   "대기",
+  "분석 재개 대기",
+  "GitHub 호출 한도 대기",
+  "기술별 계산",
   "레포 찾기",
   "레포 받기",
   "색인",
@@ -78,8 +68,12 @@ const stages: readonly LvJobStage[] = [
   "실패",
 ];
 // 요청 파일 이름은 uuid v4 + .json뿐이다(작업자 list_jobs와 같음). 임시 파일과 다른 이름은 읽지 않는다.
-const jobName =
-  /^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/;
+const uuidV4 =
+  /[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/;
+const jobName = new RegExp(`^(${uuidV4.source})\\.json$`);
+const requestIdPattern = new RegExp(`^${uuidV4.source}$`);
+const isClientRequestId = (value: unknown): value is string =>
+  typeof value === "string" && requestIdPattern.test(value);
 // 「Claude 임시값」 전체 대기(queued) 요청은 20건까지 받는다.
 const maxQueued = 20;
 
@@ -98,6 +92,7 @@ export async function createJob(request: {
   subjectId: string;
   login: string;
   input: string;
+  clientRequestId?: string;
 }): Promise<LvJob> {
   const { namespace, subjectId, login, input } = request;
   return oneAtATime(() =>
@@ -130,6 +125,8 @@ export async function createJob(request: {
         status: "queued",
         createdAt: new Date().toISOString(),
       };
+      if (isClientRequestId(request.clientRequestId))
+        job.clientRequestId = request.clientRequestId;
       // CONTRACT: 같은 폴더의 임시 파일에 쓴 뒤 rename으로 바꾼다. 임시 파일 이름은 점으로 시작해
       // 요청 파일 이름 규칙에 맞지 않으므로 웹도 작업자도 요청으로 읽지 않는다.
       const dir = jobsDir();
@@ -241,6 +238,8 @@ function toJob(value: unknown, id: string): LvJob | null {
     status,
     createdAt,
   };
+  if (isClientRequestId(value.clientRequestId))
+    job.clientRequestId = value.clientRequestId;
   if (isOneOf(stages, value.stage)) job.stage = value.stage;
   if (value.progress === null || isProgress(value.progress))
     job.progress = value.progress;

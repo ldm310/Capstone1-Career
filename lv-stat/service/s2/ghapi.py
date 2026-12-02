@@ -6,6 +6,8 @@
 - 토큰은 환경 변수 LV_GITHUB_TOKEN에서만 읽고, 어디에도 찍지 않는다.
 - 시험용 환경 변수: LV_GITHUB_API(기본 https://api.github.com), LV_GITHUB_OFFLINE=1(모든 호출을 NotFound로).
 """
+import contextlib
+import contextvars
 import http.client
 import json
 import math
@@ -19,6 +21,7 @@ import urllib.request
 # 5xx·연결 오류 뒤 다시 시도하는 횟수(첫 시도 뒤 3번). 시험에서는 이 함수를 바꿔 기다림을 없앤다.
 _sleep = time.sleep
 RETRY_LIMIT = 3
+_rate_waiter = contextvars.ContextVar("github_rate_waiter", default=None)
 
 
 class NotFound(Exception):
@@ -30,10 +33,11 @@ class GitHubError(Exception):
 
 
 class RateLimited(Exception):
-    """GitHub 호출 한도(429, 또는 403 + X-RateLimit-Remaining: 0)."""
+    """GitHub가 알린 기본·2차 호출 한도."""
 
-    def __init__(self, reset_epoch):
+    def __init__(self, reset_epoch, secondary=False):
         self.reset_epoch = reset_epoch
+        self.secondary = secondary
         minutes = max(1, math.ceil((reset_epoch - time.time()) / 60))
         super().__init__(f"GitHub 호출 한도에 걸렸습니다({minutes}분 뒤 다시 시도)")
 
@@ -74,14 +78,70 @@ class _TokenSafeRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _reset_epoch(headers):
+    if "retry-after" in headers:
+        try:
+            return time.time() + max(1, int(headers["retry-after"]))
+        except ValueError:
+            pass
+    if headers.get("x-ratelimit-remaining") == "0":
+        try:
+            return int(headers["x-ratelimit-reset"])
+        except (KeyError, ValueError):
+            pass
+    return time.time() + 60
+
+
+def _rate_limit(error, headers):
+    if error.code not in (403, 429):
+        return None
+    exhausted = headers.get("x-ratelimit-remaining") == "0"
+    secondary = not exhausted and (error.code == 429 or "retry-after" in headers)
+    if not secondary:
+        # 오류 본문을 메시지에 싣지 않는다. GitHub의 2차 한도 표지만 작은 JSON에서 확인한다.
+        try:
+            body = json.loads(error.read(8192))
+        except (ValueError, RecursionError, OSError, http.client.HTTPException):
+            body = None
+        message = body.get("message") if isinstance(body, dict) else None
+        secondary = isinstance(message, str) and "secondary rate limit" in message.lower()
+    if exhausted or secondary:
+        return RateLimited(_reset_epoch(headers), secondary=secondary)
+    return None
+
+
+@contextlib.contextmanager
+def wait_for_rate_limit(callback):
+    """한도에 도달하면 callback(reset_epoch)이 기다린 뒤, 진행 중인 요청부터 다시 받는다."""
+    token = _rate_waiter.set(callback)
     try:
-        return int(headers.get("x-ratelimit-reset"))
-    except (TypeError, ValueError):
-        return time.time() + 60
+        yield
+    finally:
+        _rate_waiter.reset(token)
 
 
 def request(path, timeout=30):
-    """경로(gh api처럼 'repos/…'·'/repos/…' 둘 다 됨) 또는 전체 URL을 GET해 (본문 JSON, 소문자 헤더 dict)를 돌려준다."""
+    """GET 응답 JSON과 소문자 헤더. 대기는 호출한 작업이 명시했을 때만 한다."""
+    secondary_retries = 0
+    previous_delay = 0
+    while True:
+        try:
+            return _request(path, timeout)
+        except RateLimited as e:
+            wait = _rate_waiter.get()
+            if wait is None:
+                raise
+            reset = e.reset_epoch
+            if e.secondary:
+                if secondary_retries >= RETRY_LIMIT:
+                    raise GitHubError("GitHub 2차 호출 한도가 계속되어 요청을 중단했습니다") from None
+                now = time.time()
+                previous_delay = max(1, reset - now, previous_delay * 2)
+                reset = now + previous_delay
+                secondary_retries += 1
+            wait(reset)
+
+
+def _request(path, timeout):
     if os.environ.get("LV_GITHUB_OFFLINE") == "1":
         raise NotFound("오프라인 시험 모드")
     url = _url(path)
@@ -95,11 +155,14 @@ def request(path, timeout=30):
         except urllib.error.HTTPError as e:
             status = e.code
             headers = {k.lower(): v for k, v in e.headers.items()} if e.headers else {}
-            e.close()
+            try:
+                limit = _rate_limit(e, headers)
+            finally:
+                e.close()
             if status in (404, 409, 451):
                 raise NotFound(f"HTTP {status}") from None
-            if status == 429 or (status == 403 and headers.get("x-ratelimit-remaining") == "0"):
-                raise RateLimited(_reset_epoch(headers)) from None
+            if limit is not None:
+                raise limit from None
             if status >= 500:
                 if attempt < RETRY_LIMIT:
                     _sleep(2 ** attempt)
@@ -153,28 +216,57 @@ def _next_link(link_header):
     return None
 
 
-def get_all(path, max_pages=10):
-    """목록을 Link rel="next"를 따라 최대 max_pages쪽까지 모은다. 없으면 []."""
+def api_path(url):
+    """설정한 API 출처·기본 경로 아래의 전체 URL만 상대 경로로 돌려준다."""
+    prefix = _base() + "/"
+    if not isinstance(url, str) or not url.startswith(prefix):
+        raise GitHubError("GitHub 응답 주소가 올바르지 않습니다")
+    return url[len(prefix):]
+
+
+def pages(path, max_pages=None):
+    """페이지 원문을 차례로 읽는다. None은 마지막 페이지까지이며 잘못된 다음 링크는 실패다."""
+    url = _url(path)
+    visited = set()
+    while max_pages is None or len(visited) < max_pages:
+        if url in visited or _origin(url) != _origin(_base()):
+            raise GitHubError("GitHub의 다음 페이지 주소가 올바르지 않습니다")
+        visited.add(url)
+        body, headers = request(url)
+        yield body
+        link = _next_link(headers.get("link"))
+        if link is None:
+            return
+        url = urllib.parse.urljoin(url, link)
+
+
+def get_all(path, max_pages=10, *, strict=False):
+    """목록 항목. strict인 목록 API는 JSON 배열을 요구하고 첫 페이지의 NotFound도 전달한다."""
     items = []
-    base_netloc = urllib.parse.urlsplit(_url("/")).netloc
-    url = path
-    for _ in range(max_pages):
-        try:
-            body, headers = request(url)
-        except NotFound:
-            break
-        items.extend(_items(body))
-        nxt = _next_link(headers.get("link"))
-        if not nxt:
-            break
-        nxt = urllib.parse.urljoin(_url(url), nxt)
-        # 토큰을 다른 호스트로 보내지 않도록 같은 호스트만 따라간다.
-        if urllib.parse.urlsplit(nxt).netloc != base_netloc:
-            break
-        url = nxt
+    first = True
+    try:
+        for body in pages(path, max_pages):
+            first = False
+            if strict and not isinstance(body, list):
+                raise GitHubError("GitHub 목록의 응답 형식이 올바르지 않습니다")
+            items.extend(_items(body))
+    except NotFound:
+        if strict:
+            raise
+        if not first:
+            raise GitHubError("GitHub 목록의 다음 페이지를 받지 못했습니다") from None
     return items
 
 
 def q(s):
     """검색어·쿼리 값을 URL 인코딩한다."""
     return urllib.parse.quote(str(s), safe="")
+
+
+def sleep_until_reset(reset_epoch):
+    """서버의 재시도 시각까지 짧게 나눠 잔다. OS에는 유한한 초만 넘긴다."""
+    while True:
+        remaining = reset_epoch - int(time.time()) + 1
+        _sleep(min(60, max(1, remaining)))
+        if time.time() >= reset_epoch:
+            return

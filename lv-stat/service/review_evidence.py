@@ -108,7 +108,7 @@ class _Sources:
             # 같은 파일에서 다른 브랜치·경로·설정이나 가상 분석 범위에 닿지 않도록
             # 인덱스의 (분석 브랜치, 선택된 경로, 객체, mode)도 결속한다. 파일 내용은 읽지 않는다.
             selected = sorted((f.get("ref", ""), f.get("path", ""), f.get("sha", ""), f.get("mode", ""))
-                              for f in self.repo.files)
+                              for f in self.repo.versions)
             trees = []
             for ref in self.repo.refs:
                 if not _match(SHA, ref.get("sha")):
@@ -123,7 +123,10 @@ class _Sources:
     def file(self, path):
         if not safe_path(path):
             raise _Missing("sensitive_source")
-        cache_key = (self.repo.key, path)
+        if (self.repo.snapshot_ref is None and len(self.repo.versions) != len(self.repo.files)
+                and sum(f['path'] == path for f in self.repo.versions) > 1):
+            raise _Missing("source_missing")
+        cache_key = (self.repo.key, self.repo.snapshot_ref, path)
         if cache_key in self.cache:
             return self.cache[cache_key]
         if self.meta.get("public") is not True or type(self.meta.get("repoId")) is not int or self.meta["repoId"] <= 0:
@@ -445,12 +448,22 @@ def observe(person, module_key, data, source_index):
         return []
     repo_inputs = source_index.get("repos") or {}
     cache = {}
-    readers = {repo.key: _Sources(repo, repo_inputs[repo.key], source_index, cache)
-               for repo in person.repos if isinstance(repo_inputs.get(repo.key), dict)}
     targets = [t for t in data.get("s5_targets", []) if isinstance(t, dict)
                and t.get("trace") != "no_trace" and isinstance(t.get("target_id"), str)]
+    needed = {(t.get("repo"), t.get("snapshotRef")) for t in targets}
+    readers = {}
+    for repo in person.repos:
+        metadata = repo_inputs.get(repo.key)
+        if not isinstance(metadata, dict):
+            continue
+        if (repo.key, None) in needed:
+            readers[repo.key, None] = _Sources(repo, metadata, source_index, cache)
+        if any((repo.key, r['ref']) in needed for r in repo.refs):
+            for view in repo.snapshots():
+                if (repo.key, view.snapshot_ref) in needed:
+                    readers[repo.key, view.snapshot_ref] = _Sources(view, metadata, source_index, cache)
     counts = Counter(t["target_id"] for t in targets)
-    return [_item(readers.get(t.get("repo")), module_key, t, data, source_index)
+    return [_item(readers.get((t.get("repo"), t.get("snapshotRef"))), module_key, t, data, source_index)
             for t in targets if counts[t["target_id"]] == 1]
 
 

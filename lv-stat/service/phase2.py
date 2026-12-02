@@ -5,7 +5,7 @@ byTech·byKind·byBranch·byLanguage를 채운다(CONTRACT.md '기술별 계산 
 - 차례: 꼬리표(s2/techtags.py) → 값싼 계산(s2/subset.py 한 번, O·E·D·F·A 칸) → B 가상 사람(queue 묶음마다 make_virtual →
   cat_backend_a·cat_backend_b·s2_final → subset.py backend). s2 단계는 analyze.run_step(새 하위 프로세스)으로 돌린다.
   phase2.json의 step(start|cheap|backend)·next·usedS로 이어 돈다. should_yield는 B 묶음 사이(첫 묶음 앞 포함)에서만 본다.
-- 시간: 2단계에 쓴 시간의 합은 BUDGET_S까지다. 남은 시간 = BUDGET_S − usedS − 이번에 쓴 시간(clock)이고, 단계마다 그만큼까지 돈다.
+- 전체 계정 작업은 시간·묶음 수 상한 없이 비공개 초안과 단계 상태를 갱신한다. 예전 상태 파일은 기존 시간 배분으로 이어 돈다.
 - 꼬리표·값싼 계산이 시간을 넘기면 'cut', 그 밖의 실패면 'skipped'다. 'skipped'는 프로필에 phase2만 쓴다(CONTRACT: 1단계 값
   그대로, usedTechs·detectable도 []·{}). 꼬리표 전에 잘린 'cut'도 phase2만 쓴다.
 - 값싼 계산을 반영할 때(apply) 그 결과와 fixed 칸, 아직 안 잰 칸(값싼 계산이 잘린 칸·queue의 B 칸)의 lv null 칸을 함께 쓴다.
@@ -27,8 +27,8 @@ import lines
 import review_pipeline
 import techtags  # analyze가 s2 폴더를 sys.path에 넣는다. Units·BRANCH_KEYS·SCHEMA만 쓴다(맨 위가 순수)
 
-BUDGET_S = 600        # 「Claude 임시값」 설계 5.3의 10분. 2단계에 쓴 시간의 합(초)
-VPID_MAX = 98         # B 가상 사람 수 상한(P02~P99). 넘는 묶음은 재지 않고 'cut'
+BUDGET_S = 600        # 구판 요청에 적용한 누적 시간
+VPID_MAX = 98         # 구판 요청의 묶음 수 상한
 ZERO_ENTRY = {'lv': 0.0, 'unknown': 0, 'repos': 0}
 STEPS = ('start', 'cheap', 'backend')
 CHEAP = ('O', 'E', 'D', 'F', 'A')                     # 값싼 계산(subset entries)의 카테고리
@@ -69,7 +69,7 @@ def _is_state(st):
     """phase2.json(analyze._write_phase2 꼴)인가."""
     return (isinstance(st, dict) and st.get('schema') == A.PHASE2_SCHEMA and isinstance(st.get('jobId'), str)
             and isinstance(st.get('queuedAt'), str) and type(st.get('usedS')) in (int, float) and st.get('step') in STEPS
-            and isinstance(st.get('queue'), list) and _is_count(st.get('next')))
+            and isinstance(st.get('queue'), list) and _is_count(st.get('next')) and st['next'] <= len(st['queue']))
 
 
 def _state_path(home):
@@ -347,7 +347,7 @@ def _batch(home, vpid, group, tags, left, review_state=None):
         make_virtual(home, vpid, units, tags)
         for script in BATCH_STEPS:
             t = left()
-            ok, msg = A.run_step(script, home, t, pid=vpid) if t > 0 else (False, A.TIMED_OUT)
+            ok, msg = A.run_step(script, home, t, pid=vpid) if t is None or t > 0 else (False, A.TIMED_OUT)
             if not ok:
                 log.warning('2단계 가상 사람 %s %s %s: %s', vpid, script, '시간 상한' if msg == A.TIMED_OUT else '실패', msg)
                 return incomplete('phase2_cut' if msg == A.TIMED_OUT else
@@ -358,13 +358,13 @@ def _batch(home, vpid, group, tags, left, review_state=None):
         t = left()
         got, msg = (_subset(home, 'phase2-' + vpid, {'entries': [], 'backend': [{'id': list(i), 'vpid': vpid, 'units': units}
                                                                                  for i in ids]}, set(ids), t)
-                    if t > 0 else (None, A.TIMED_OUT))
+                    if t is None or t > 0 else (None, A.TIMED_OUT))
         if got is None:
             log.warning('2단계 가상 사람 %s subset 실패: %s', vpid, msg)
             return incomplete('phase2_cut' if msg == A.TIMED_OUT else 'finalize_failed')
         if set(got) != set(ids):
             incomplete('finalize_failed')
-        elif review_state is not None:
+        elif review_state is not None and 'ruleRevision' in review_state:
             review_state.setdefault('reviewScopes', []).append(review_pipeline.scope_result(home, vpid, units))
         out.update(got)
         return out
@@ -432,9 +432,11 @@ def _end(home, profile_path, job_id, state, tags, write_json, defs_path=None, ca
                     issues.extend(['B', reason, g['units']] for g in st['queue'][st['next']:])
                 else:
                     issues.extend([c, reason, []] for c in A.CODES)
-            review_pipeline.publish_phase2(home, profile_path, p, state, issues, tags, st.get('reviewScopes', []))
+            review_pipeline.publish_phase2(home, None if st.get('fullAccount') else profile_path, p, state,
+                                           issues, tags, st.get('reviewScopes', []))
         write_json(profile_path, p)
-    shutil.rmtree(home, ignore_errors=True)
+    if not st.get('fullAccount'):
+        shutil.rmtree(home, ignore_errors=True)
     return state if p is not None else 'stale'
 
 
@@ -444,7 +446,7 @@ def _stale(home):
 
 
 # ---------------- 실행
-def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None, clock=time.monotonic):
+def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None, clock=time.monotonic, progress=None):
     """2단계 한 조각(머리 설명). -> 'done' | 'cut' | 'paused' | 'stale' | 'skipped'"""
     t0 = clock()
     st = A._load_json(_state_path(home))
@@ -453,7 +455,7 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
     job_id, used0 = st['jobId'], st['usedS']
 
     def left():
-        return BUDGET_S - used0 - (clock() - t0)
+        return None if st.get('fullAccount') else BUDGET_S - used0 - (clock() - t0)
 
     def save(**kw):
         st.update(kw, usedS=round(used0 + clock() - t0, 1))
@@ -465,8 +467,10 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
     p1 = _profile_of(profile_path, job_id, st)
     if p1 is None:
         return _stale(home)
+    if st.get('fullAccount') and A.phase2_source_digest(home, p1) != st.get('sourceDigest'):
+        raise A.UserError('기술별 계산 원본이 달라졌습니다. 다시 요청해 주세요.')
     if st['step'] == 'start':
-        if left() <= 0:
+        if not st.get('fullAccount') and left() <= 0:
             log.warning('2단계 시간 상한: 꼬리표 전에 씀 %.1f초', used0)
             return end('cut')
         ok, msg = A.run_step('techtags.py', home, left(), args=(defs_path,) if defs_path else ())
@@ -487,13 +491,15 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
         holes.update((tuple(i), _null(len(g['units']))) for g in queue for i in g['ids'])
         got, msg = {}, None
         if cheap:
-            if left() <= 0:
+            if not st.get('fullAccount') and left() <= 0:
                 got, msg = None, A.TIMED_OUT
             else:
                 got, msg = _subset(home, 'phase2-cheap', {'entries': cheap, 'backend': []}, set(holes), left())
         if got is None and msg != A.TIMED_OUT:
             log.warning('2단계 값싼 계산 실패: %s', msg)
             return end('skipped')
+        if st.get('fullAccount') and (got is None or set(got) != {tuple(e['id']) for e in cheap}):
+            return end('cut')
         if got is not None and 'ruleRevision' in p1:
             for entry in cheap:
                 if tuple(entry['id']) not in got:
@@ -505,20 +511,29 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
             return end('cut', tags)
         save(step='backend', queue=queue, next=0)
     queue = st['queue']
-    for i in range(st['next'], min(len(queue), VPID_MAX)):
-        if left() <= 0:
+    limit = len(queue) if st.get('fullAccount') else min(len(queue), VPID_MAX)
+    if progress:
+        progress(st['next'], limit)
+    for i in range(st['next'], limit):
+        if not st.get('fullAccount') and left() <= 0:
             log.warning('2단계 시간 상한: B 묶음 %d개 중 %d개를 재지 못함', len(queue), len(queue) - i)
             return end('cut', tags)
         if should_yield():
             save(next=i)
             return 'paused'
-        entries = _batch(home, 'P%02d' % (i + 2), queue[i], tags, left, st if 'ruleRevision' in p1 else None)
+        # 가상 폴더는 각 묶음 뒤에 지운다. P02~P99 이름은 다시 쓸 수 있다.
+        vpid = 'P%02d' % (i % 98 + 2)
+        entries = _batch(home, vpid, queue[i], tags, left, st if st.get('fullAccount') or 'ruleRevision' in p1 else None)
+        if st.get('fullAccount') and st.get('reviewIssues'):
+            return end('cut', tags)
         if not _apply(profile_path, job_id, entries, write_json, st):
             return _stale(home)
         save(next=i + 1)
-    if len(queue) > VPID_MAX:
+        if progress:
+            progress(i + 1, limit)
+    if len(queue) > limit:
         log.warning('2단계 묶음 수 상한: B 묶음 %d개 중 %d개만 잼', len(queue), VPID_MAX)
-    return end('cut' if len(queue) > VPID_MAX else 'done', tags)
+    return end('cut' if len(queue) > limit else 'done', tags)
 
 
 def pending(work_root):
@@ -531,8 +546,10 @@ def pending(work_root):
     out = []
     for name in names:
         home = os.path.join(root, name)
+        if not os.path.isdir(home) or os.path.islink(home) or os.path.islink(_state_path(home)):
+            continue
         st = A._load_json(_state_path(home))
-        if _is_state(st):
+        if _is_state(st) and not st.get('fullAccount'):
             out.append((home, st))
     out.sort(key=lambda x: x[1]['queuedAt'])
     return out

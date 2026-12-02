@@ -126,12 +126,27 @@ def _same_publication(profile, ob):
             and profile["analyzedAt"] == ob.get("analyzedAt"))
 
 
+def complete_account_publication(profile, ob):
+    """계정 작업의 마지막 관측과 완료 프로필이 같은 게시 건인지 확인한다."""
+    return (isinstance(profile, dict) and profile.get("schema") == "lv-stat-profile/2" and profile.get("phase2") == "done"
+            and isinstance(ob, dict) and ob.get("schema") == "lv-review-observation/1" and ob.get("phase2") == "done"
+            and ob.get("jobId") == profile.get("jobId") and type(ob.get("ruleRevision")) is int
+            and _same_publication(profile, ob))
+
+
 def published_before_crash(dirs, job):
     """worker가 프로필 교체 직후 중단되면 작업의 done 기록을 복원할 수 있다."""
     if not all(isinstance(job.get(k), str) for k in ("id", "namespace", "subjectId", "login")):
         return False
     member = queue.profile_key(job["namespace"], job["subjectId"])
-    return _published(dirs, job, member) is not None
+    profile = _published(dirs, job, member)
+    if not job.get("fullAccount"):
+        return profile is not None
+    if profile is None or profile["schema"] != "lv-stat-profile/2" or profile.get("phase2") != "done":
+        return False
+    folder = queue.directory(dirs.root, "review", queue.digest(job["namespace"]))
+    ob = _observation(folder, member, job["id"]) if folder else None
+    return complete_account_publication(profile, ob)
 
 
 def newer_profile(dirs, job):

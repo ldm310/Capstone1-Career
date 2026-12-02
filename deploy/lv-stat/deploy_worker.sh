@@ -155,7 +155,7 @@ Environment=LV_BACKEND_URL=$backend_url
 ExecStart=$exec_py -I -u $base/current/service/worker.py --data-dir $lvdata
 Restart=on-failure
 RestartSec=10
-# systemctl stop 의 SIGTERM 에 작업자는 정리한 뒤(자식 끝냄·work/<요청 id> 지움) 143(128 + 15)으로 끝난다. 이 값을 성공으로 봐
+# systemctl stop 의 SIGTERM 에 작업자는 정리한 뒤(자식 종료·전체 계정의 중간 작업 보존) 143(128 + 15)으로 끝난다. 이 값을 성공으로 봐
 #   유닛이 failed 가 아니라 inactive 로 남는다(systemd 가 SIGTERM 신호로 끝난 프로세스를 대하는 것과 같게, 다시 켜지도 않음)
 SuccessExitStatus=143
 # 「Claude 임시값」: 같은 EC2 의 운영 웹(3000)·스테이징 웹(3001)·스테이징 백엔드보다 뒤로 미루는 값.
@@ -167,9 +167,9 @@ CPUQuota=100%
 #   MemoryHigh 를 넘으면 커널이 메모리를 거둬 느려지고, MemoryMax 를 넘으면 그 프로세스가 죽는다. 실제 분석의 메모리를 재 보고 맞춘다.
 MemoryHigh=400M
 MemoryMax=512M
-# 메모리 한도로 자식(색인·git) 하나가 죽어도 작업자는 계속 돈다: 그 단계만 실패로 notes 에 남는다(기본 stop 이면 유닛 전체가 멈춤)
+# 메모리 한도로 자식(색인·git) 하나가 죽어도 작업자는 계속 돈다: 전체 계정의 필수 단계가 실패하면 그 요청을 실패로 닫는다(기본 stop 이면 유닛 전체가 멈춤)
 #   다만 커널은 한도를 넘긴 묶음에서 메모리를 가장 많이 쓰는 프로세스를 고르므로 작업자 자신이 죽을 수 있다.
-#   그러면 Restart=on-failure 로 다시 켜지고 하던 요청은 그때 닫힌다
+#   Restart=on-failure 로 다시 켜고 전체 계정은 재개한다. 같은 지점에서 비정상 종료가 3회 연속이면 요청을 실패로 닫는다
 OOMPolicy=continue
 NoNewPrivileges=true
 PrivateTmp=true

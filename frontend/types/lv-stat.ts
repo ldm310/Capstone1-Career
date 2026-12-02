@@ -94,6 +94,9 @@ export type LvAnyProfile = LvProfile | LvProfileV2;
 export type LvJobStatus = "queued" | "running" | "done" | "failed";
 export type LvJobStage =
   | "대기"
+  | "분석 재개 대기"
+  | "GitHub 호출 한도 대기"
+  | "기술별 계산"
   | "레포 찾기"
   | "레포 받기"
   | "색인"
@@ -111,6 +114,8 @@ export interface LvJob {
   input: string;
   status: LvJobStatus;
   createdAt: string;
+  // 회원 화면이 보낸 접수 확인용 UUID. 작업 파일 이름과 작업 선택에는 사용하지 않는다.
+  clientRequestId?: string;
   // 아래는 작업자가 더하는 칸이다.
   stage?: LvJobStage;
   progress?: { done: number; total: number } | null;

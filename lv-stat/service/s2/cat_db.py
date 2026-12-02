@@ -183,7 +183,7 @@ def extract(person):
     t0 = time.time()
     proj = _project_keys(person)
     scans, unseen = [], []
-    for r in person.repos:
+    for r in (view for repo in person.repos for view in repo.snapshots()):
         if r.meta.get('error'):
             unseen.append(dict(repo=r.key, why=str(r.meta.get('error'))[:120]))
             continue
@@ -338,7 +338,7 @@ def extract(person):
             sts.add(5)
         return max(sts) if sts else 0, sts
 
-    repo_keys = [sc.r.key for sc in scans]
+    repo_keys = list(dict.fromkeys(sc.r.key for sc in scans))
     depth_by_repo, stages_by_repo = {}, {}
     for rk in repo_keys:
         d, sts = depth_of(rk, {})
@@ -388,6 +388,15 @@ def extract(person):
     trace = defaultdict(lambda: defaultdict(list))  # repo -> db -> [(path, line, why)]
     compose_mine = defaultdict(set)
     devonly = defaultdict(set)                      # repo -> 개발 설정에만 있는 DB(주 DB가 따로 있을 때 부가에서 뺌)
+    weight_sources = {}
+    def add_weight(scan, record, db, amount):
+        if scan.r.snapshot_ref:
+            source = (scan.r.key, db, scan.r.line_key(record['path'], record['line']), record.get('cell'),
+                      record.get('how'), record.get('stack'))
+            if weight_sources.setdefault(source, scan) is not scan:
+                return
+        weight[scan.r.key][db] += amount
+
     for sc in scans:
         rk = sc.r.key
         cfg, dial, nondev = Counter(), Counter(), Counter()
@@ -423,7 +432,7 @@ def extract(person):
                 cfg[k] += w
             if d['mine']:
                 used[rk][k].append(d)
-                weight[rk][k] += w
+                add_weight(sc, d, k, w)
             else:
                 trace[rk][k].append((d['path'], d['line'], '남의 설정·호출(팀 설정 있음)'))
         for k in list(used[rk]):
@@ -451,21 +460,22 @@ def extract(person):
         for d in rel_my:
             pool = cfg_recs or dial_recs
             if not pool:
-                weight[rk]['SQL(미상)'] += 1
+                add_weight(sc, d, 'SQL(미상)', 1)
                 used[rk].setdefault('SQL(미상)', []).append(d)
                 continue
             best = max(_common(d['path'], c['path']) for c in pool)
             kinds = {c['db'] for c in pool if _common(d['path'], c['path']) == best}
             pref = [k for k in kinds if k not in EMBEDDED and k not in devonly[rk]] or list(kinds)
             for k in pref:
-                weight[rk][k] += 1 / len(pref)
+                add_weight(sc, d, k, 1 / len(pref))
                 if not used[rk].get(k) or len(used[rk][k]) < 3:
                     used[rk][k].append(d)
         if mongo_my:
-            weight[rk]['MongoDB'] += len(mongo_my)
+            for d in mongo_my:
+                add_weight(sc, d, 'MongoDB', 1)
             used[rk]['MongoDB'].append(mongo_my[0])
         for d in other_my:
-            weight[rk][d['db']] += 1
+            add_weight(sc, d, d['db'], 1)
             used[rk][d['db']].append(d)
         for k, lst in sc.deps.items():
             if not k.startswith('stack:'):
@@ -544,6 +554,8 @@ def extract(person):
             t['stop_rule'] = stop_rule
         if why:
             t['why'] = why
+        if sc.r.snapshot_ref:
+            t['snapshotRef'] = sc.r.snapshot_ref
         targets.append(t)
         return t
     for sc in scans:
