@@ -48,19 +48,6 @@ export function profileKey(namespace: string, subjectId: string) {
     .slice(0, 32);
 }
 
-// GitHub 아이디 규칙(작업자와 같음): 영문·숫자, '-'는 그 사이에 하나씩, 39자 이하.
-const loginPattern = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
-// https://github.com/<아이디>[/<레포>][/] 꼴만 받는다(www. 허용, 스킴·호스트 대소문자 무관). 입력 전체가
-// 이 꼴이어야 하므로 사용자·암호(@)·포트(:)·쿼리(?)·조각(#)·공백·더 깊은 경로가 있으면 맞지 않는다.
-// 레포 이름은 GitHub 규칙(영문·숫자·_·.·-, 100자 이하)이라 끝의 .git도 여기에 든다.
-const githubUrl =
-  /^https:\/\/(?:www\.)?github\.com\/([^/]+)(?:\/[\w.-]{1,100})?\/?$/i;
-
-export function parseGithubLogin(input: string): string | null {
-  const login = githubUrl.exec(input)?.[1];
-  return login && loginPattern.test(login) ? login : null;
-}
-
 const statuses: readonly LvJobStatus[] = [
   "queued",
   "running",
@@ -69,6 +56,9 @@ const statuses: readonly LvJobStatus[] = [
 ];
 const stages: readonly LvJobStage[] = [
   "대기",
+  "분석 재개 대기",
+  "GitHub 호출 한도 대기",
+  "기술별 계산",
   "레포 찾기",
   "레포 받기",
   "색인",

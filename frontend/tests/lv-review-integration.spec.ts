@@ -379,7 +379,12 @@ test("실제 관리자 HTTP 연결과 작업자의 두 분석 단계가 같은 �
         (e) => e.category === "F" && e.canRevoke,
       ),
     ).toHaveLength(1);
-    const interrupted = await worker("seed", "interrupted", "interrupt");
+    // 정상 중단은 재개된다. 상태 파일까지 잃은 옛 2단계의 미완료 판정을 확인한다.
+    const interrupted = await worker(
+      "seed",
+      "interrupted",
+      "interrupt-missing-state",
+    );
     const interruptedProfile = path.join(
       store,
       "profiles",

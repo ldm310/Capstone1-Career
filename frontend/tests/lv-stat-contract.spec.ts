@@ -1,3 +1,4 @@
+import { parseGithubAccount } from "@/lib/lv-stat/github-account";
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -556,25 +557,22 @@ test.describe("store", () => {
     );
   });
 
-  test("parseGithubLogin accepts account and repo URLs", () => {
+  test("parseGithubAccount accepts personal account URLs including profile tabs", () => {
     const rows: [string, string][] = [
       ["https://github.com/synthetic-user", "synthetic-user"],
       ["https://github.com/synthetic-user/", "synthetic-user"],
       ["https://www.github.com/synthetic-user", "synthetic-user"],
       ["https://GitHub.com/Synthetic-User", "Synthetic-User"],
-      ["https://github.com/synthetic-user/sample-repo", "synthetic-user"],
-      ["https://github.com/synthetic-user/sample-repo/", "synthetic-user"],
-      ["https://github.com/synthetic-user/sample.repo_2.git", "synthetic-user"],
-      ["https://github.com/synthetic-user/sample-repo.git/", "synthetic-user"],
+      ["https://github.com/synthetic-user?tab=repositories", "synthetic-user"],
+      ["https://www.GitHub.com/Synthetic-User/?tab=stars", "Synthetic-User"],
       ["https://github.com/a1-b2-c3", "a1-b2-c3"],
       [`https://github.com/${"a".repeat(39)}`, "a".repeat(39)],
-      [
-        `https://github.com/synthetic-user/${"r".repeat(100)}`,
-        "synthetic-user",
-      ],
     ];
     for (const [input, login] of rows)
-      expect(store.parseGithubLogin(input), input).toBe(login);
+      expect(parseGithubAccount(input), input).toEqual({
+        login,
+        url: `https://github.com/${login}`,
+      });
   });
 
   test("rejects other hosts, credentials, ports, queries, bad logins", () => {
@@ -596,19 +594,22 @@ test.describe("store", () => {
       // 포트(기본 포트 443도)
       "https://github.com:443/synthetic-user",
       "https://github.com:8443/synthetic-user",
-      // 쿼리·조각(빈 것도)
-      "https://github.com/synthetic-user?tab=repositories",
+      // tab 한 개 외의 쿼리·조각(빈 것도)
+      "https://github.com/synthetic-user?tab=repositories&extra=1",
+      "https://github.com/synthetic-user?token=abc",
+      "https://github.com/synthetic-user?tab=stars#",
+      "https://github.com/synthetic-user/repo",
+      "https://github.com/synthetic-user/repo.git/",
       "https://github.com/synthetic-user?",
       "https://github.com/synthetic-user/sample-repo?ref=main",
       "https://github.com/synthetic-user#readme",
       "https://github.com/synthetic-user/sample-repo#",
-      // 경로가 /<아이디> 또는 /<아이디>/<레포>가 아님
+      // 경로가 /<아이디>가 아님
       "https://github.com",
       "https://github.com/",
       "https://github.com//synthetic-user",
       "https://github.com/synthetic-user//",
       "https://github.com/synthetic-user/sample-repo/tree/main",
-      // 레포 이름 규칙(GitHub: 100자 이하)
       `https://github.com/synthetic-user/${"r".repeat(101)}`,
       // 아이디 규칙(작업자와 같음)
       "https://github.com/-synthetic",
@@ -619,13 +620,13 @@ test.describe("store", () => {
       "https://github.com/%73ynthetic",
       `https://github.com/${"a".repeat(40)}`,
       // 저장하는 input이 검사한 주소 그대로이게 공백·줄바꿈도 받지 않는다(URL 파서는 지운다).
-      " https://github.com/synthetic-user",
+      "\thttps://github.com/synthetic-user",
       "https://github.com/synthetic-user\n",
       "https://github.com/synthetic\n-user",
       "",
     ];
     for (const input of rows)
-      expect(store.parseGithubLogin(input), JSON.stringify(input)).toBeNull();
+      expect(parseGithubAccount(input), JSON.stringify(input)).toBeNull();
   });
 
   test("createJob writes queued job", async () => {
@@ -683,6 +684,22 @@ test.describe("store", () => {
       status: "queued",
     });
     expect(await readdir(jobsDir())).toHaveLength(3);
+  });
+
+  test("preserves worker stages for GitHub rate-limit waits, resumptions and technology analysis", async () => {
+    const queued = await store.createJob(jobRequest("subject-a"));
+    for (const [status, stage] of [
+      ["queued", "분석 재개 대기"],
+      ["running", "GitHub 호출 한도 대기"],
+      ["running", "기술별 계산"],
+    ] as const) {
+      await workerUpdate(queued.id, { status, stage });
+      expect(await store.latestJob("staging", "subject-a")).toMatchObject({
+        id: queued.id,
+        status,
+        stage,
+      });
+    }
   });
 
   test("parallel requests for one person make one job", async () => {
@@ -2600,6 +2617,8 @@ test.describe("analysis api", () => {
       { url: "github.com/synthetic-user" },
       { url: "https://github.com/synthetic user" },
       { url: "https://github.com/synthetic-user/repo/tree/main" },
+      { url: "https://github.com/synthetic-user/repo" },
+      { url: "\thttps://github.com/synthetic-user\n" },
       { url: " \t\n " },
       {},
       { url: 42 },
@@ -2620,11 +2639,11 @@ test.describe("analysis api", () => {
     expect(errors.calls).toEqual([]);
   });
 
-  test("a member's POST is 202 with the trimmed address, and GET returns the same job", async () => {
+  test("a member's POST is 202 with the canonical account address, and GET returns the same job", async () => {
     member("member-a");
     const start = Date.now();
     const created = await post({
-      url: " \n\thttps://github.com/Synthetic-User/sample-repo/\t ",
+      url: " https://www.github.com/Synthetic-User/?tab=repositories ",
     });
     expect(created).toEqual({
       status: 202,
@@ -2635,7 +2654,7 @@ test.describe("analysis api", () => {
           namespace,
           subjectId: "member-a",
           login: "Synthetic-User",
-          input: "https://github.com/Synthetic-User/sample-repo/",
+          input: "https://github.com/Synthetic-User",
           status: "queued",
           createdAt: expect.any(String),
         },
@@ -2763,7 +2782,7 @@ test.describe("analysis api", () => {
 
   test("an unexpected error is 500 and the log has the error name only", async () => {
     member("member-a");
-    const input = "https://github.com/Synthetic-Login/synthetic-repo";
+    const input = "https://github.com/Synthetic-Login";
     // 요청 폴더에 읽을 수 없는 요청 파일(EACCES)이 있다. 이 오류의 글(message)에는 그 파일 경로가 있다.
     const planted = await finished("member-z");
     await chmod(jobPath(planted.job.id), 0o000);

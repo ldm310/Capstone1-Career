@@ -6,7 +6,7 @@ import path from "node:path";
 import { Client } from "pg";
 import AxeBuilder from "@axe-core/playwright";
 
-test("notice permissions, one-time admin setup and GitHub preview persist in RDS", async ({
+test("notice permissions, one-time admin setup and the legacy preview API persist in RDS", async ({
   page,
   playwright,
 }) => {
@@ -66,29 +66,14 @@ test("notice permissions, one-time admin setup and GitHub preview persist in RDS
         })
       ).status(),
     ).toBe(403);
-    let liveAnalysis = 0;
-    await page.route("**/api/analyze", (route) => {
-      liveAnalysis++;
-      return route.fulfill({
-        status: 500,
-        json: { error: "Live API must not be used" },
-      });
+    const preview = await page.request.post("/api/analysis-preview", {
+      headers: { origin: base },
+      data: {
+        kind: "github",
+        url: "https://github.com/synthetic-user/synthetic-repo",
+      },
     });
-    await page.goto("/analysis");
-    await page
-      .getByRole("button", { name: "예시 링크 사용", exact: true })
-      .click();
-    await expect(page.getByLabel("공개 GitHub 저장소 URL")).toHaveValue(
-      "https://github.com/career-demo/order-service",
-    );
-    await page.getByRole("button", { name: "링크 추가", exact: true }).click();
-    await page
-      .getByRole("button", { name: "분석 시작하기", exact: true })
-      .click();
-    await expect(
-      page.getByRole("heading", { name: "분석 완료", exact: true }),
-    ).toBeVisible();
-    expect(liveAnalysis).toBe(0);
+    expect(preview.ok()).toBe(true);
     const workspace = await (await page.request.get("/api/career")).json();
     expect(workspace.workspace.runs[0].simulated).toBe(true);
     await page.goto("/jobs?job=study-demo-backend&demo=low&view=stats");

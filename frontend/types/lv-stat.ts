@@ -94,6 +94,9 @@ export type LvAnyProfile = LvProfile | LvProfileV2;
 export type LvJobStatus = "queued" | "running" | "done" | "failed";
 export type LvJobStage =
   | "대기"
+  | "분석 재개 대기"
+  | "GitHub 호출 한도 대기"
+  | "기술별 계산"
   | "레포 찾기"
   | "레포 받기"
   | "색인"

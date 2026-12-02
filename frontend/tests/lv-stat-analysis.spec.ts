@@ -214,6 +214,8 @@ test.describe("analysis API", () => {
     const { api } = await signUp(baseURL!);
     for (const data of [
       { url: "https://gitlab.com/synthetic-user" },
+      { url: "https://github.com/synthetic-user/synthetic-repo" },
+      { url: "https://github.com/synthetic-user\n" },
       {},
       { url: 42 },
       "not json",
@@ -224,14 +226,14 @@ test.describe("analysis API", () => {
     expect(await answer(await api.get(route))).toEqual(nothing);
   });
 
-  test("a member's request is queued with the trimmed address, GET returns it, and a second request is 409", async ({
+  test("a member's request is queued with the canonical account address, GET returns it, and a second request is 409", async ({
     baseURL,
   }) => {
     const { api, id } = await signUp(baseURL!);
     const posted = await answer(
       await post(
         api,
-        { url: "  https://github.com/Synthetic-User/sample-repo/  " },
+        { url: "  HTTPS://WWW.GITHUB.COM/Synthetic-User/?tab=repositories  " },
         baseURL,
       ),
     );
@@ -244,7 +246,7 @@ test.describe("analysis API", () => {
           namespace,
           subjectId: id,
           login: "Synthetic-User",
-          input: "https://github.com/Synthetic-User/sample-repo/",
+          input: "https://github.com/Synthetic-User",
           status: "queued",
           createdAt: expect.any(String),
         },
@@ -400,8 +402,9 @@ test.describe("analysis API", () => {
 // 가지 않는다). 진행 중에 5초마다 읽는 것은 page.clock으로 시간을 넘겨 본다. 시계는 페이지가 다 뜬 뒤에 멈춘다
 // (playwright 안내대로, 뜨는 동안의 타이머는 그대로 돈다).
 test.describe("analysis screen", () => {
-  const title = "GitHub 계정으로 공고별 LV 보기";
-  const guide = "분석이 끝나면 공고 상세의 레이더 차트에 공고마다 LV가 나와요.";
+  const title = "GitHub 계정 분석";
+  const guide =
+    "GitHub에서 확인되는 모든 공개 프로젝트에서 본인이 기여한 코드를 분석해요.";
   const internalDetails =
     /2단계 규칙|LLM 보충 끔|제안 기준|본인 확인 안 됨|모름|다시 분석하면 기술별 역량|기술별 계산 중|시간 상한에 닿아 일부 기술|새로 고치면 다시 확인/;
   const address = "https://github.com/synthetic-user";
@@ -498,7 +501,7 @@ test.describe("analysis screen", () => {
     }
   };
 
-  test("signed-out visitors see the login prompt instead of the form, above the existing flow", async ({
+  test("signed-out visitors see the login prompt instead of the form, inside the materials screen", async ({
     page,
   }) => {
     await account(page, false);
@@ -519,14 +522,9 @@ test.describe("analysis screen", () => {
     await expect(
       block.getByRole("button", { name: "분석 시작", exact: true }),
     ).toHaveCount(0);
-    expect(
-      await block.evaluate(
-        (section) =>
-          section.compareDocumentPosition(
-            document.querySelector(".analysis-flow")!,
-          ) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
-    ).toBeTruthy();
+    await expect(
+      page.locator(".analysis-flow .github-lv-analysis"),
+    ).toHaveCount(1);
     expect(api.calls.posts).toEqual([]);
   });
 
@@ -644,6 +642,31 @@ test.describe("analysis screen", () => {
     };
     return { api, block, start, first, readAgain };
   }
+
+  test("a reply for a previous job cannot complete the new request even when its own profile matches", async ({
+    page,
+  }) => {
+    const { api, block, start, readAgain } = await started(page);
+    await start.click();
+    await expect(block.getByRole("status")).toHaveText("대기");
+    const oldId = "00000000-0000-4000-8000-000000000011";
+    api.answerGet(
+      reading(
+        { id: oldId, status: "done" },
+        syntheticProfile("screen-member", oldId),
+      ),
+    );
+    await readAgain(1);
+    await expect(block.getByRole("listitem")).toHaveCount(0);
+    api.answerGet(
+      reading(
+        { status: "done" },
+        syntheticProfile("screen-member", screenJobId),
+      ),
+    );
+    await readAgain(2);
+    await expect(block.getByRole("listitem")).toHaveText(summary);
+  });
 
   // 끝난 요청인데 결과가 그 요청의 것이 아니면(다른 분석의 결과이거나 없음) 아직 끝나지 않은 것으로 보고 같은 간격으로 더 읽는다.
   async function startedThenDone(page: Page, stale: LvAnyProfile | null) {
@@ -1156,7 +1179,7 @@ test.describe("analysis screen", () => {
       expect(api.calls.get).toBe(first);
     });
 
-  test("a new running job shows its current stage alongside the older summary", async ({
+  test("a new running job hides the older summary and its evidence", async ({
     page,
   }) => {
     const { api, block, start, readAgain } = await started(page);
@@ -1172,10 +1195,8 @@ test.describe("analysis screen", () => {
     await expect(block.getByRole("status")).toHaveText("대기");
     await readAgain(1);
     await expect(block.getByRole("status")).toHaveText("레포 받기");
-    await expect(block.getByRole("listitem")).toHaveCount(7);
-    await expect(
-      block.getByRole("link", { name: "역량 근거" }),
-    ).toHaveAttribute("href", "/analysis/evidence");
+    await expect(block.getByRole("listitem")).toHaveCount(0);
+    await expect(block.getByRole("link", { name: "역량 근거" })).toHaveCount(0);
     await readAgain(2); // 5초마다 다시 읽는 중이다
     await expect(block).not.toContainText(internalDetails);
   });
@@ -1296,7 +1317,8 @@ test.describe("analysis screen", () => {
         status: "failed",
         stage: "실패",
         error,
-        input: "https://github.com/Synthetic-User/",
+        login: "Synthetic-User",
+        input: "https://github.com/Synthetic-User/legacy-repo",
       }),
     );
     await page.clock.install({ time: loaded });
@@ -1314,7 +1336,7 @@ test.describe("analysis screen", () => {
     await retry.click();
     await expect(block.getByRole("status")).toHaveText("대기");
     expect(api.calls.posts).toEqual([
-      { url: "https://github.com/Synthetic-User/" },
+      { url: "https://github.com/Synthetic-User" },
     ]);
     await expect(block.getByRole("alert")).toHaveCount(0);
     await expect(retry).toHaveCount(0);
@@ -1495,8 +1517,8 @@ test.describe("analysis screen", () => {
   }
 
   // 공고 문장(keywords, version이 null이면 분류 버전 없는 공고)과 my-levels 답(reply)을 흉내 낸다. calls.versions는
-  // my-levels 요청마다 물은 분류 버전(없으면 null), calls.analysisReads는 분석 칸 GET 수다(공고 화면은 읽지 않는다.
-  // 읽으면 끝난 분석의 결과를 준다). answer(reply)는 그 뒤의 my-levels 답을 바꾼다.
+  // my-levels 요청마다 물은 분류 버전이다(없으면 null). 기본 역량은 끝난 계정 분석 결과를 읽는다.
+  // answer(reply)는 그 뒤의 공고별 my-levels 답만 바꾼다.
   async function analyzedMemberOn(
     page: Page,
     sentences: Sentence[],
@@ -1525,7 +1547,7 @@ test.describe("analysis screen", () => {
         },
       }),
     );
-    const calls = { versions: [] as (string | null)[], analysisReads: 0 };
+    const calls = { versions: [] as (string | null)[] };
     let current = reply;
     await page.route("**/api/jobs/my-levels?**", (route) => {
       calls.versions.push(
@@ -1534,7 +1556,6 @@ test.describe("analysis screen", () => {
       return route.fulfill(current);
     });
     await page.route("**/api/lv-stat/analysis", (route) => {
-      calls.analysisReads++;
       return route.fulfill(
         reading(
           { status: "done", stage: "끝" },
@@ -1724,7 +1745,12 @@ test.describe("analysis screen", () => {
     await expect(
       page.getByText("저장된 LV를 불러오지 못했습니다."),
     ).toHaveCount(0);
-    expect(calls.analysisReads).toBe(0);
+    // 회원의 기본 LV는 별도 차트에 남지만 공고 점수의 빈자리를 채우지는 않는다.
+    const basic = page.getByRole("region", { name: "기본 역량", exact: true });
+    await expect(basic.getByRole("img").locator("desc")).toContainText(
+      "LV 2.5",
+    );
+    await expect(page.getByTestId("saved-level-radar")).toHaveCount(0);
   });
 
   // 아래 둘은 공고 화면의 두 규칙이다: LV_STAT 답이면 키워드 오류 줄을 보이지 않고, my-levels가 503(저장소 미연결)이나

@@ -3,6 +3,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { analysisEvidenceHref } from "@/lib/lv-evidence-navigation";
+import {
+  githubAccountHelp,
+  parseGithubAccount,
+} from "@/lib/lv-stat/github-account";
 import { signInUrl } from "@/lib/login-destination";
 import type { PublicProfile } from "@/types/lv-public";
 import type { LvCategoryCode, LvJob, LvJobStatus } from "@/types/lv-stat";
@@ -25,9 +29,8 @@ const pollMs = 5000;
 // 읽기를 멈추고, 마지막 읽기가 실패였으면 그 글을, 아니면 resultLost를 보인다.
 const extraReads = 3;
 const resultLost = "분석 결과를 불러오지 못했어요.";
-// 「Claude 임시값」 요청이 done이고 받은 결과가 그 요청의 2판인데 기술별 계산(phase2)이 아직 running이면 이 간격으로 이만큼
-// 더 읽는다(작업자 2단계 상한 10분 + 2분 여유). 그사이 실패한 읽기(401·404 말고)도 이만큼 중 하나로 센다. 다 써도 running이면
-// 읽기를 멈춘다.
+// 이전 작업자가 done 뒤에도 기술별 계산을 하던 2판 프로필의 갱신 횟수다.
+// 새 작업은 기술별 계산까지 job이 running이고, 끝날 때까지 pollMs 간격으로 조회한다.
 const phase2PollMs = 30000;
 const phase2Reads = 24;
 // 요약에 보이는 카테고리 순서(lv-stat 카테고리 7개).
@@ -108,7 +111,11 @@ const active = (status: LvJobStatus | undefined) =>
 //   요청이 done이고 결과가 그 요청의 2판인데 기술별 계산(phase2)이 running이면 computing을 하나 올리고, 아니면 0이다.
 // - 409의 글(busyNote)은 요청이 done·failed로 읽히거나, 읽기가 실패해 그 글을 보이거나, 401·404면 지운다. 요청이
 //   queued·running이거나 없다고 읽히거나, 기다리는 중이 아닐 때 연결이 끊기면(보일 글이 없음) 그대로 둔다.
-function received(state: State, reply: Reply | null): State {
+function received(
+  state: State,
+  reply: Reply | null,
+  followLatest = false,
+): State {
   const reads = state.reads + 1;
   const ended = {
     job: null,
@@ -146,6 +153,19 @@ function received(state: State, reply: Reply | null): State {
       busyNote: "",
     };
   const { job, profile } = reply.body;
+  // GET은 회원의 최신 작업을 돌려준다. 다른 탭에서 작업을 제출했거나 응답이
+  // 늦게 온 경우에도 현재 추적하는 요청이 다른 결과로 완료되지 않게 한다.
+  if (
+    !followLatest &&
+    state.job &&
+    (active(state.job.status) || waiting) &&
+    job?.id !== state.job.id
+  ) {
+    if (state.stale >= extraReads) {
+      return { ...state, ...ended, reads, readError: resultLost };
+    }
+    return { ...state, reads, stale: state.stale + 1, profile: null };
+  }
   const stale = job?.status === "done" && profile?.jobId !== job.id;
   const computing =
     job?.status === "done" &&
@@ -211,7 +231,8 @@ export function GithubLvAnalysis() {
   // 처음 한 번 바로 읽고, 그 뒤로는 대기·진행 중이거나 결과를 기다릴 때만 5초마다, 2판 결과의 기술별 계산을 기다릴 때만
   // 30초마다 읽는다. 끝·실패면 멈추고, 화면을 떠나면 잡아 둔 읽기와 보낸 요청을 모두 거둔다.
   useEffect(() => {
-    if (state.reads > 0 && !running && !settling && !computing) return;
+    if (sending || (state.reads > 0 && !running && !settling && !computing))
+      return;
     const controller = new AbortController();
     const timer = setTimeout(
       () => {
@@ -232,10 +253,15 @@ export function GithubLvAnalysis() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [state.reads, running, settling, computing]);
+  }, [state.reads, running, settling, computing, sending]);
 
   async function send(address: string) {
     if (lock.current) return;
+    const account = parseGithubAccount(address);
+    if (!account) {
+      setSendError(githubAccountHelp);
+      return;
+    }
     lock.current = true;
     setSending(true);
     setSendError("");
@@ -244,11 +270,18 @@ export function GithubLvAnalysis() {
       const reply = await call({
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: address }),
+        body: JSON.stringify({ url: account.url }),
       });
       const job = (reply.body as { job?: LvJob } | null)?.job;
       if (reply.status === 202 && job)
-        setState((current) => ({ ...current, job, stale: 0, computing: 0 }));
+        setState((current) => ({
+          ...current,
+          job,
+          profile: null,
+          stale: 0,
+          computing: 0,
+          readError: "",
+        }));
       else if (reply.status === 401)
         setState((current) => ({
           ...current,
@@ -265,7 +298,7 @@ export function GithubLvAnalysis() {
         const busyNote = errorText(reply.body);
         setState((current) => ({ ...current, busyNote }));
         const read = await call().catch(() => null);
-        setState((current) => received(current, read));
+        setState((current) => received(current, read, true));
       } else setSendError(errorText(reply.body));
     } catch {
       setSendError(offline);
@@ -285,9 +318,10 @@ export function GithubLvAnalysis() {
     (state.stale > extraReads ? resultLost : "");
   return (
     <section className="github-lv-analysis" aria-labelledby={titleId}>
-      <h2 id={titleId}>GitHub 계정으로 공고별 LV 보기</h2>
+      <h2 id={titleId}>GitHub 계정 분석</h2>
       <p className="github-lv-guide">
-        분석이 끝나면 공고 상세의 레이더 차트에 공고마다 LV가 나와요.
+        GitHub에서 확인되는 모든 공개 프로젝트에서 본인이 기여한 코드를
+        분석해요. 분석이 끝나면 공고별 LV와 역량 근거를 확인할 수 있어요.
       </p>
       {/* 2판 결과는 그 사람이 ★한 공고의 경쟁자 평균(약속 C5)에 이름 없이 들어간다. 로그인 전에도 알린다. */}
       <p className="github-lv-notice">
@@ -304,15 +338,23 @@ export function GithubLvAnalysis() {
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            void send(url.trim());
+            void send(url);
           }}
         >
           <input
             type="url"
             autoComplete="url"
-            aria-labelledby={titleId}
-            value={url}
+            aria-label="GitHub 개인 계정 URL"
+            value={running ? (state.job?.input ?? url) : url}
             onChange={(event) => setUrl(event.target.value)}
+            onPaste={(event) => {
+              // URL 입력은 붙여넣은 줄바꿈 등을 조용히 지울 수 있다.
+              if (/\p{Cc}/u.test(event.clipboardData.getData("text/plain"))) {
+                event.preventDefault();
+                setUrl("");
+                setSendError(githubAccountHelp);
+              }
+            }}
             placeholder="https://github.com/아이디"
             disabled={sending || running}
           />
@@ -337,14 +379,15 @@ export function GithubLvAnalysis() {
           <button
             type="button"
             disabled={sending}
-            onClick={() => void send(job.input)}
+            onClick={() => void send(`https://github.com/${job.login}`)}
           >
             다시 시도
           </button>
         </div>
       )}
-      {profile && !state.stale && (
+      {profile && !sending && !running && !state.stale && (
         <div className="github-lv-summary">
+          <h3>{failed || !job ? "저장된 분석 결과" : "GitHub 분석 완료"}</h3>
           {/* 아무 공개 계정이나 넣을 수 있으므로 어느 계정을 언제 분석했는지 보인다. */}
           <p className="github-lv-account">
             <strong>{profile.login}</strong> ·{" "}
@@ -360,9 +403,10 @@ export function GithubLvAnalysis() {
               ...profile.categories[code],
             }))}
           />
-          <Link className="github-lv-evidence" href={analysisEvidenceHref}>
-            역량 근거
-          </Link>
+          <nav className="github-lv-links" aria-label="GitHub 분석 결과 메뉴">
+            <Link href="/jobs">공고별 LV 보기</Link>
+            <Link href={analysisEvidenceHref}>역량 근거</Link>
+          </nav>
         </div>
       )}
     </section>
