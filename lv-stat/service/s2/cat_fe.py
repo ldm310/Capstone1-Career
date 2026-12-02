@@ -12,6 +12,7 @@ usage: python3 -I cat_fe.py P01 [P02 ...]  → out/<pid>/vars-fe.json
 - 받은 레포는 git으로 읽기만 한다(s2lib.Repo.text). 결과에는 위치만 남기고 코드 내용은 넣지 않는다.
 - 파서: tree-sitter가 이 환경에 없어 손 렉서(cat_fe_lex) + 정규식을 쓴다. 결과 stats.parser에 적는다.
 """
+import copy
 import collections
 import hashlib
 import json
@@ -2922,7 +2923,7 @@ def extract(person):
         proj_of[repo.key] = pk
     stats['projects'] = {k: v for k, v in proj_of.items() if k != v}
 
-    for repo in person.repos:
+    for repo in (view for project in person.repos for view in project.snapshots()):
         ctx = build_repo(repo, stats)
         stats['excluded'].update(ctx.excluded)
         for p, why, n in ctx.excl_inst[:20]:
@@ -3068,9 +3069,9 @@ def extract(person):
                 repo_keys.add(key)
                 baas_sites.append((repo.key, ff.path, ff.line(x['off']), x['sdk']))
                 api_inst.append(dict(repo=repo.key, path=ff.path, line=ff.line(x['off']), what=f"baas:{x['sdk']} key#{sha8('|'.join(map(str, key)))}", status='counted'))
-        by_repo['api_calls'][repo.key] = len(repo_keys)
-        keys_repo[repo.key] = {sha8('|'.join(map(str, k))) for k in repo_keys}
-        ext_repo[repo.key] = {sha8('|'.join(map(str, k))) for k in repo_keys if api_keys[k]['external']}
+        keys_repo.setdefault(repo.key, set()).update(sha8('|'.join(map(str, k))) for k in repo_keys)
+        ext_repo.setdefault(repo.key, set()).update(sha8('|'.join(map(str, k))) for k in repo_keys if api_keys[k]['external'])
+        by_repo['api_calls'][repo.key] = len(keys_repo[repo.key])
         # ---- 데이터 송수신(API 키마다)
         api_fn_callers = {}
         for key in sorted(repo_keys, key=lambda k: tuple(map(str, k))):     # (고침 2) 순서 고정(해시 무작위와 무관)
@@ -3079,6 +3080,8 @@ def extract(person):
             partial = False
             use_sites = []
             for ff, c in kd['sites']:
+                if ff.repo is not repo:
+                    continue
                 use_sites.append((ff, c['off'], 'direct'))
                 fn = None
                 for f2 in ff.enclosing(c['off']):
@@ -3205,19 +3208,30 @@ def extract(person):
                     d = dd if isinstance(dd, int) else (dd.start if dd is not None else None)
             own_off = d if d is not None else h['off']
             h['mine'] = ff.mine(own_off)
+            if h['mine'] and h['kind'] not in ('named', 'named?'):
+                unique = repo.unique_ranges(ff.f)
+                if unique is not None:
+                    h['mine'] = any(a <= ff.line(own_off) <= b for a, b in unique)
             h['line'] = ff.line(h['off'])
             h['def_line'] = ff.line(d) if d is not None else None
             h['repo'] = repo.key
             h['mobile'] = ff.kind == 'mobile' or ff.stack == 'rn' or ff.mobile
             ev_rows.append(h)
-        # ---- 화면 기술(내 줄)
+        # 기술별 줄 수는 상속된 본인 줄을 중복 합산하지 않는다. 흐름·화면 문턱은 실제 한 판에서 판정한다.
+        ui_files = []
         for ff in mine_files:
+            unique = repo.unique_ranges(ff.f)
+            if unique is not None:
+                ff = copy.copy(ff)
+                ff.own = {n for lo, hi in unique for n in range(lo, hi + 1)}
+            ui_files.append(ff)
+        for ff in ui_files:
             for tech, n in _ui_lines(ff).items():
                 ui[tech][repo.key] += n
             ui_alt_html_tpl[repo.key] += _tpl_lines(ff)
         if ctx.tailwind_cfg or any('@tailwind' in (ff.text[:3000]) or 'tailwindcss' in ff.text[:3000] for ff in files.values() if ff.stack == 'style'):
             tw = 0
-            for ff in mine_files:
+            for ff in ui_files:
                 for mm in re.finditer(r'\bclass(?:Name)?\s*=\s*(?:\{?\s*["\'`])([^"\'`]{0,400})', ff.text):
                     if ff.mine(mm.start()) and len(re.findall(r'(?<![\w-])(flex|grid|hidden|block|inline-flex|items-\w+|justify-\w+|gap-\d+|[mp][xytrbl]?-\d+|text-(xs|sm|base|lg|\dxl|\w+-\d{3})|bg-\w+(-\d{3})?|rounded(-\w+)?|w-(full|\d+)|h-(full|\d+)|border(-\w+)?|shadow(-\w+)?|font-(bold|semibold|medium))(?![\w-])', mm.group(1))) >= 3:
                         tw += 1
@@ -3228,7 +3242,7 @@ def extract(person):
                 ui['Tailwind'][repo.key] += tw
             else:
                 ui_ev['Tailwind_trace'].append(repo.key)
-        for ff in mine_files:
+        for ff in ui_files:
             n = 0
             for mm in re.finditer(r'\bstyled(\.\w+|\([^)]*\))\s*(\.attrs\([^)]*\))?\s*`|\bcss\s*`|\bcss=\{|\bmakeStyles\s*\(|\bsx=\{', ff.m if ff.kind == 'fe' else ''):
                 if ff.mine(mm.start()):
@@ -3238,7 +3252,10 @@ def extract(person):
         # 화면 문턱(B-36 「제안」 약식): 화면 파일 1개 이상 + 내 UI 코드 50줄 이상
         screens = [ff for ff in mine_files if re.search(r'(^|/)(pages?|views?|screens?|routes)/|(^|/)app/(.*/)?page\.[jt]sx?$|\.html?$', ff.path, re.I)]
         if mine_files:
-            stats['screen_gate'][repo.key] = dict(screens=len(screens), my_ui_lines=own_fe_lines, pass_=bool(screens) and own_fe_lines >= 50)
+            gate = dict(screens=len(screens), my_ui_lines=own_fe_lines, pass_=bool(screens) and own_fe_lines >= 50)
+            old = stats['screen_gate'].get(repo.key)
+            if old is None or (gate['pass_'], own_fe_lines) > (old['pass_'], old['my_ui_lines']):
+                stats['screen_gate'][repo.key] = gate
         # 흔적 없는 0 표본 후보
         if mine_files:
             no_trace_pool.append((repo, ctx, mine_files))
@@ -3256,6 +3273,16 @@ def extract(person):
         stats.setdefault('server_files_excluded', 0)
         stats['server_files_excluded'] += ctx.excluded.get('server', 0) + ctx.excluded.get('server(content)', 0)
 
+    # 같은 프로젝트의 한 HTTP 키에서 성공한 송수신 흐름은 여러 브랜치에 남아도 한 건이다.
+    best_flows = {}
+    for row in dio_rows:
+        identity = row['repo'], row['key']
+        previous = best_flows.get(identity)
+        if previous is None or (row['ok'], row['partial']) > (previous['ok'], previous['partial']):
+            best_flows[identity] = row
+    dio_rows = list(best_flows.values())
+    for rk in by_repo['data_io']:
+        by_repo['data_io'][rk] = len(dio_repo[rk])
     # ================= 값 정리
     data = dict(category='프론트엔드 앱', pid=pid, variables={}, s5_targets=[], definition_choices=[], stats={})
     # --- API 연동 수
@@ -3399,6 +3426,8 @@ def extract(person):
         source = unresolved_sources.get((t['repo'], t['material']['files'][0]['path'], t['line']))
         if source:
             ff, base_hosts = source
+            if ff.repo.snapshot_ref:
+                t['snapshotRef'] = ff.repo.snapshot_ref
             review_frontend.annotate_url(t, ff, proj_of[t['repo']], base_hosts)
     # (2) 데이터 송수신: 흔적은 있는데 규칙이 못 이음
     k = 0
@@ -3442,6 +3471,8 @@ def extract(person):
         targets.append(dict(target_id=f"{pid}.fe.{t['var']}.{len(targets) + 1}", var=t['var'], repo=t['repo'], template=t['template'], material=dict(files=mats, commits=[]),
                             rule_result=t['rule_result'], trace='has_trace', priority=t['priority'], group=None, stop_rule=None))
         if ff is not None:
+            if ff.repo.snapshot_ref:
+                targets[-1]['snapshotRef'] = ff.repo.snapshot_ref
             review_frontend.annotate_file(targets[-1], ff, t.get('units'))
     # (4) 흔적 없는 0 표본(B-07 시험): 레포마다 최대 3개
     for repo, ctx, mine_files in no_trace_pool:

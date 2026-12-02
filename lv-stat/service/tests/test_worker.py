@@ -240,6 +240,26 @@ class QueueTest(Base):
         self.put(dict(undated, status="done"))
         self.assertIsNone(worker.next_job(self.dirs))
 
+    def test_three_abnormal_restarts_at_same_point_release_queue(self):
+        first = new_job(created="2026-01-01T00:00:00Z", fullAccount=True)
+        first_name = self.put(first)
+        later_name = self.put(new_job(created="2026-01-02T00:00:00Z"))
+        def crash(done, stop=None):
+            def step(request, work, deadline, progress):
+                progress("레포 찾기", None, None)
+                progress("색인", done, 4)
+                if stop:
+                    raise SystemExit(143)
+                raise KeyboardInterrupt()
+            with self.assertRaises(SystemExit if stop else KeyboardInterrupt):
+                worker.process(self.dirs, first_name, self.job_file(first_name), analyze_fn=step)
+            worker.recover(self.dirs)
+            return self.job_file(first_name)["status"]
+        self.assertEqual([crash(1), crash(1), crash(2), crash(2)], ["queued"] * 4)
+        self.assertEqual(crash(2, stop=True), "queued")
+        self.assertEqual([crash(2), crash(2), crash(2)], ["queued", "queued", "failed"])
+        self.assertEqual(worker.next_job(self.dirs)[0], later_name)
+
     def test_ignores_non_uuid_names(self):
         good = new_job(created="2026-11-28T05:00:00Z")
         good_name = self.put(good)

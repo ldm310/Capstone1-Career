@@ -225,6 +225,16 @@ def stage(value, starts):
 
 
 # ---------------- 사람·레포
+def line_ranges(numbers):
+    ranges = []
+    for n in numbers:
+        if ranges and n == ranges[-1][1] + 1:
+            ranges[-1][1] = n
+        else:
+            ranges.append([n, n])
+    return ranges
+
+
 class Repo:
     def __init__(self, pid, meta):
         self.pid = pid
@@ -234,7 +244,11 @@ class Repo:
         self.dir = meta['dir']
         self.refs = meta['refs']                       # [{'name': 'main', 'ref': 'refs/remotes/origin/main', 'sha': ...}]
         self.commits = meta['commits']                 # 분석 브랜치의 머지 아닌 커밋(모든 작성자). own=True가 내 커밋
-        self.files = meta['files']                     # 분석 브랜치 끝의 파일(기본 브랜치 우선): path, sha, size, ref, lang, kind, prog_lang, my_lines, lines
+        self.snapshot_ref = None
+        self.project_refs = self.refs
+        self._path_maps = {}
+        self.versions = meta['files']
+        self.files = list(self._files_by_path().values())                     # 분석 브랜치 끝의 파일(기본 브랜치 우선): path, sha, size, ref, lang, kind, prog_lang, my_lines, lines
         self.prs = meta.get('prs', [])
         self.own_share = meta.get('own_share')
 
@@ -244,17 +258,57 @@ class Repo:
 
     def text(self, path, ref=None, maxsize=1_500_000):
         """파일 내용(없거나 크면 None). ref가 없으면 색인한 판(그 파일이 있던 분석 브랜치 끝)."""
-        f = self.file(path)
-        sha = f['sha'] if (f and ref is None) else None
+        f = self.file(path, ref)
+        sha = f['sha'] if f else None
         spec = sha if sha else f'{ref or self.refs[0]["ref"]}:{path}'
         return _cat(self.dir, spec, maxsize)
 
-    def file(self, path):
-        return self._files_by_path().get(path)
+    def file(self, path, ref=None):
+        return self._files_by_path(ref).get(path)
 
-    @functools.lru_cache(maxsize=None)
-    def _files_by_path(self):
-        return {f['path']: f for f in self.files}
+    def _files_by_path(self, ref=None):
+        if ref not in self._path_maps:
+            files = {}
+            tip = next((r for r in self.refs if ref in (r['ref'], r['sha'], r['name'])), None) if ref else None
+            for f in self.versions:
+                if ref is None:
+                    files.setdefault(f['path'], f)
+                elif tip and tip['ref'] in f.get('tips', [f.get('ref')]):
+                    files[f['path']] = f if f['ref'] == tip['ref'] else dict(f, ref=tip['ref'], commit=tip['sha'])
+            self._path_maps[ref] = files
+        return self._path_maps[ref]
+
+    def snapshots(self):
+        """경로가 갈라진 전체 계정 색인만 실제 브랜치 트리별로 읽는다. 각 판의 레포 키·경로는 같다."""
+        if len(self.files) == len(self.versions):
+            yield self
+            return
+        seen = set()
+        for tip in self.refs:
+            if tip['sha'] in seen:
+                continue
+            seen.add(tip['sha'])
+            files = list(self._files_by_path(tip['ref']).values())
+            view = Repo(self.pid, dict(self.meta, files=files, refs=[tip]))
+            view.snapshot_ref = tip['ref']
+            view.project_refs = self.refs
+            yield view
+
+    def unique_ranges(self, f):
+        """이 경로의 브랜치 판 중 처음 등장한 본인 원본 줄의 현재 좌표."""
+        if self.snapshot_ref and f.get('tips') and f['tips'][0] != self.snapshot_ref:
+            return []
+        return f.get('unique_ranges')
+
+    def line_key(self, path, line):
+        """브랜치 끝에서 살아 있는 한 줄의 첫 판 좌표. 줄이 이동해도 상속한 활동을 같은 키로 센다."""
+        f = self.file(path)
+        if not f:
+            return path, None, line
+        for start, end, sha, original in f.get('inherited', ()):
+            if start <= line <= end:
+                return path, sha, original + line - start
+        return path, f['sha'], line
 
     def own_line_set(self, path):
         """지금 남은 내 줄 번호(1부터). blame을 안 한 파일이면 None."""
@@ -312,6 +366,8 @@ def evidence(repo, path=None, line=None, sha=None, rule=None, note=None, end=Non
     e = dict(repo=repo.key, rule=rule)
     if path:
         e['path'] = path
+        if getattr(repo, 'snapshot_ref', None):
+            e['ref'] = repo.snapshot_ref
     if line:
         e['line'] = line
     if end:

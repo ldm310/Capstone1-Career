@@ -130,11 +130,13 @@ class ProfileV2Test(unittest.TestCase):
 
     def test_phase2_failure_still_removes_folder(self):
         self.user()
-        self.owned([TA.repo_obj("tester/none", "2026-03-01T00:00:00Z")], without_mine={"tester/none"})
+        self.owned([])
+        self.api.routes[TA.PR_SEARCH] = (200, dict(total_count=1, incomplete_results=True, items=[]), {})
         job = TA.new_job()
-        with self.assertRaises(analyze.UserError):
+        with self.assertRaisesRegex(analyze.UserError, "끝까지 확인하지 못했습니다"):
             analyze.analyze(job, self.work, time.time() + 1200, TA.Progress(), clone_fn=TA.LocalClone({}, self.genv),
                             phase2=True, defs_path=write_mini_defs(self.tmp))
+        self.assertIn(TA.PR_SEARCH, self.api.seen)
         self.assertFalse(os.path.exists(self.home(job)))
 
     def test_unreadable_defs_fail_before_any_work(self):

@@ -599,6 +599,14 @@ def profile_v2(job, login, repos, categories, variables, ai_tool, D, phase2):
                 phase2=phase2, usedTechs=[], detectable={}, aiTool=dict(ai_tool), categories=cats)
 
 
+def _file_digest(path):
+    content = hashlib.sha256()
+    with open(path, 'rb') as stream:
+        while block := stream.read(256 * 1024):
+            content.update(block)
+    return content.digest()
+
+
 def phase2_source_digest(home, profile):
     """완료한 1단계의 입력 목록과 내용을 고정한다. 파일을 작은 블록으로 읽어 큰 색인도 검증한다."""
     root = Path(home)
@@ -621,11 +629,7 @@ def phase2_source_digest(home, profile):
     digest = hashlib.sha256()
     try:
         for path in paths:
-            content = hashlib.sha256()
-            with (root / path).open('rb') as stream:
-                while block := stream.read(256 * 1024):
-                    content.update(block)
-            digest.update(os.fsencode(path) + b'\0' + content.digest())
+            digest.update(os.fsencode(path) + b'\0' + _file_digest(root / path))
     except OSError as e:
         raise UserError(message) from e
     return digest.hexdigest()
@@ -689,10 +693,14 @@ def _index_full(home, login, entries, progress):
 
     for i, entry in enumerate(entries):
         path = os.path.join(idx, entry['key'] + '.json')
-        rec = _load_json(path)
+        receipt = path + '.sha256'
+        saved = _load_json(receipt)
+        intact = isinstance(saved, str) and os.path.isfile(path) and _file_digest(path).hex() == saved
+        rec = _load_json(path) if intact else None
         if not valid(rec, entry):
             if _disk_free(home) < DISK_FLOOR:
                 raise UserError('디스크 여유가 모자라 색인을 마치지 못했습니다. 다시 시도해 주세요.')
+            Path(path).unlink(missing_ok=True)
             ok, msg = run_step('s2_index.py', home, None, args=('--repo', entry['key'], login),
                                poll=_rate_poll(home, progress, i, total))
             rec = _load_json(path)
@@ -700,6 +708,7 @@ def _index_full(home, login, entries, progress):
                 raise UserError('디스크 여유가 모자라 색인을 마치지 못했습니다. 다시 시도해 주세요.')
             if not ok or not valid(rec, entry):
                 raise UserError(MSG_NO_INDEX)
+            lines.write_json(receipt, _file_digest(path).hex())
         if any(c.get('own') for c in rec['commits']):
             keys.append(entry['key'])
         del rec

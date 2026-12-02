@@ -865,6 +865,31 @@ test.describe("analysis screen", () => {
     expect(api.calls.get).toBe(first + 2);
   });
 
+  for (const failure of ["lost", { status: 500, json: { error: "합성 조회 오류" } }] as const) {
+    test(`recovers initial GET ${typeof failure === "string" ? "offline" : "500"} and follows the same running job`, async ({ page }) => {
+      await account(page, true);
+      const api = await analysisApi(page);
+      api.answerGet(failure);
+      await page.clock.install({ time: loaded });
+      await page.goto("/analysis");
+      const block = page.getByRole("region", { name: title });
+      await expect(block.getByRole("alert")).toBeVisible();
+      const retry = block.getByRole("button", { name: "상태 다시 확인" });
+      await expect(retry).toBeVisible();
+      await page.clock.pauseAt(paused);
+      // pauseAt이 앞당긴 재조회도 기존 오류로 끝난 뒤 복구시킨다.
+      await settle(page);
+      api.answerGet(reading({ status: "running", stage: "색인" }));
+      if (failure === "lost") await retry.click();
+      else await page.clock.runFor(5000);
+      await expect(block.getByRole("status")).toHaveText("색인");
+      api.answerGet(reading({ status: "done" }, syntheticProfile("screen-member", screenJobId)));
+      await page.clock.runFor(5000);
+      await expect(block.getByRole("link", { name: "역량 근거" })).toBeVisible();
+      expect(api.calls.posts).toEqual([]);
+    });
+  }
+
   const busy = "이미 분석 중이에요. 끝나면 다시 시도해 주세요.";
   // 분석 시작이 409(이미 분석 중)로 답하면 그 글을 보이고, 진행 중인 요청을 곧바로 한 번 읽어 따라간다. 글은 읽은 답이
   // 진행 글로 보인 뒤에 본다(그 답이 글을 지우지 않았는지).
@@ -976,6 +1001,8 @@ test.describe("analysis screen", () => {
   for (const latest of [
     "previous",
     "empty",
+    "expired on POST",
+    "expired on GET",
     "other account",
     "same account, other request",
   ] as const) {
@@ -1042,6 +1069,15 @@ test.describe("analysis screen", () => {
       await settle(page);
       expect(api.calls.get).toBe(before + 3);
       expect(api.calls.posts).toHaveLength(1);
+      if (latest === "expired on POST" || latest === "expired on GET") {
+        const expired = { status: 401, json: { error: "로그인이 필요해요." } };
+        api.answerPost(latest === "expired on POST" ? expired : "lost");
+        api.answerGet(expired);
+        await retry.click();
+        await expect(block.getByRole("link", { name: "로그인, 회원가입" })).toBeVisible();
+        await expect(block.getByRole("alert")).toHaveCount(0);
+        return;
+      }
       api.answerPost({ status: 202, json: { job: job({}) } });
       await retry.click();
       await expect(block.getByRole("status")).toHaveText("대기");

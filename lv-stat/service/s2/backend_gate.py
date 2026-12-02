@@ -318,7 +318,7 @@ def own_set(repo, path):
     f = repo.file(path)
     if not f or kind_of(f) == f['kind'] or (f.get('size') or 0) > 300_000:
         return None
-    k = (repo.pid, repo.key, path)
+    k = (repo.pid, repo.key, f['sha'], f['ref'], path)
     if k not in _OWN:
         own = {c['sha'] for c in repo.commits if c['own']}
         touched = any(x['path'] == path for c in repo.commits if c['own'] for x in c['files'])
@@ -376,7 +376,7 @@ _CTX = {}
 
 def context(repo):
     """레포 문맥(한 번만 만든다)."""
-    k = (repo.pid, repo.key)
+    k = (repo.pid, repo.key, repo.snapshot_ref)
     if k not in _CTX:
         _CTX[k] = _build_context(repo)
     return _CTX[k]
@@ -597,6 +597,22 @@ def gate_repo(repo):
     return res
 
 
+def project_gate(repo):
+    views = list(repo.snapshots())
+    if len(views) == 1:
+        return gate_repo(views[0])
+    results = [gate_repo(v) for v in views]
+    best = max(results, key=lambda g: (g['pass'], g['my_backend_lines']))
+    result = dict(best, frameworks={}, evidence=list(best['evidence']))
+    # 게이트는 한 실제 트리의 라우트-DB 연결과 본인 코드 50줄을 함께 요구한다.
+    for g in results:
+        for fw, check in g['frameworks'].items():
+            prior = result['frameworks'].get(fw)
+            if prior is None or (check['pass'], check['my_backend_lines']) > (prior['pass'], prior['my_backend_lines']):
+                result['frameworks'][fw] = check
+    return result
+
+
 def gate(person):
     """-> {repo_key: {pass, framework, my_backend_lines, evidence, frameworks, fail_reason, state, ...}}"""
     out = {}
@@ -607,7 +623,7 @@ def gate(person):
                               state='unknown_failed' if r.meta.get('error') else 'zero_unused')
             continue
         try:
-            out[r.key] = gate_repo(r)
+            out[r.key] = project_gate(r)
         except Exception as e:  # 레포 하나가 실패해도 계속
             out[r.key] = dict(**{'pass': False}, framework=None, my_backend_lines=0, evidence=[], frameworks={}, other_fw=[],
                               fail_reason='분석 실패: ' + repr(e)[:120], state='unknown_failed')

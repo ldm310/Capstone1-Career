@@ -1186,7 +1186,7 @@ def extract(person):
     t0 = time.time()
     pid = person.pid
     scans = []
-    for r in person.repos:
+    for r in (view for repo in person.repos for view in repo.snapshots()):
         try:
             scans.append(RepoScan(person, r))
         except Exception as e:          # 레포 하나가 실패해도 계속(설계 5.4)
@@ -1202,6 +1202,9 @@ def extract(person):
         targets.append(dict(target_id=f'{pid}.{KEY}.{short}.{tnum[var]:03d}', var=var, repo=repo.key, template=template,
                             material=dict(files=files[:8], commits=list(commits)[:5], text=text[:300]),
                             rule_result=rule_result, trace=trace, priority=priority, group=group, stop_rule=stop_rule))
+
+        if repo.snapshot_ref:
+            targets[-1]['snapshotRef'] = repo.snapshot_ref
 
     # ============ 1) 데이터 엔지니어 파일(B-23) ============
     de_files = {}              # (repo_key, path) -> set(reasons)  · C1(고른 정의)
@@ -1267,17 +1270,15 @@ def extract(person):
     def period_of(fileset):
         """-> (일수, 레포별 일수, 내 커밋 수, 레포별 날짜 {레포: ["YYYY-MM-DD", ...](정렬, 중복 없음)})"""
         dates, by_repo, ncommit, dates_by_repo = [], {}, 0, {}
-        for sc in scans:
-            if sc is None:
-                continue
+        for repo in person.repos:
             ds = []
-            for c in sc.r.commits:
-                if c['own'] and any((sc.r.key, f['path']) in fileset for f in c['files']):
+            for c in repo.commits:
+                if c['own'] and any((repo.key, f['path']) in fileset for f in c['files']):
                     ds.append(L.kst_date(c['date']))
                     ncommit += 1
             if ds:
-                by_repo[sc.r.key] = L.duration_days(ds)
-                dates_by_repo[sc.r.key] = sorted({str(d) for d in ds})
+                by_repo[repo.key] = L.duration_days(ds)
+                dates_by_repo[repo.key] = sorted({str(d) for d in ds})
             dates += ds
         return L.duration_days(dates), by_repo, ncommit, dict(sorted(dates_by_repo.items()))
 
@@ -1526,7 +1527,11 @@ def extract(person):
                     break
         for tech in TECHS:
             if per[tech]['main'] or per[tech]['any'] or per[tech]['cfg'] or tech_traces[tech].get(r.key):
-                tech_repo[tech][r.key] = per[tech]
+                prior = tech_repo[tech].setdefault(r.key, per[tech])
+                if prior is not per[tech]:
+                    for field in ('main', 'any', 'cfg'):
+                        prior[field] |= per[tech][field]
+                    prior['ev'].extend(per[tech]['ev'])
     tech_T = {t: any(v['main'] for v in tech_repo[t].values()) for t in TECHS}
     tech_cfg = {t: tech_T[t] or any(v['cfg'] for v in tech_repo[t].values()) for t in TECHS}
     tech_any = {t: any(v['any'] or v['main'] for v in tech_repo[t].values()) for t in TECHS}
@@ -1622,7 +1627,8 @@ def extract(person):
                     if not sqls:
                         sql_ev.append(L.evidence(r, path=p, line=ml[0], rule=f'{CAT}.py_sql.sql-string@1(line-rule)'))
                     sqls = True
-        py_side[r.key], sql_side[r.key] = pys, sqls
+        py_side[r.key] = py_side.get(r.key, False) or pys
+        sql_side[r.key] = sql_side.get(r.key, False) or sqls
         # 후보 C: 레포 어디든 Python·SQL 내 줄(A1 값)
         for f in r.files:
             if f['kind'] in ('code',) and f.get('my_lines'):
@@ -1809,11 +1815,11 @@ def extract(person):
                 by_var=dict(collections.Counter(f"{t['var']}:{t['trace']}" for t in targets))),
     )
     import review_data as R
-    by_repo = {sc.r.key:sc for sc in scans if sc}
+    by_repo = {(sc.r.key, sc.r.snapshot_ref): sc for sc in scans if sc}
     stats['reviewDagIds'] = sorted(R.key('dag_id', name) for tag, name in dag_keys['A'] if tag == 'dag_id')
     stats['reviewOmittedByRepo'] = {var:dict(by) for var, by in omitted.items()}
     for target in targets:
-        scan = by_repo[target['repo']]
+        scan = by_repo[target['repo'], target.get('snapshotRef')]
         if target['template'] == 'de.dag_count' and target['rule_result'].get('kind') == 'loop':
             proof = _dag_review(scan, target)
         elif target['template'] in ('de.extra_use', 'de.sql_use'):

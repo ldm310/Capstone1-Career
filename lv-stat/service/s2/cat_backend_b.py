@@ -1650,15 +1650,25 @@ def half_pass(num, den):
 
 def extract(person, gate=None):
     t0 = time.time()
+    reviewed_gate = gate is not None
     if gate is None:
         gate = G.gate(person)
     rcs = []
     for r in person.repos:
         g = gate.get(r.key) or {}
         if g.get('pass'):
-            rcs.append(RC(r, g))
+            for view in r.snapshots():
+                # 검토로 승인된 게이트를 호환하고, 실제로 다른 트리의 프레임워크는 따로 읽는다.
+                if view.snapshot_ref:
+                    actual = G.gate_repo(view)
+                    if actual['pass']:
+                        rcs.append(RC(view, actual))
+                    elif reviewed_gate and actual['frameworks'].get(g.get('framework'), {}).get('my_backend_lines', 0) >= 50:
+                        rcs.append(RC(view, g))
+                else:
+                    rcs.append(RC(view, g))
     data = dict(category=CAT, pid=person.pid, variables={}, s5_targets=[], definition_choices=[], stats={},
-                gate=dict(passed=[rc.key for rc in rcs], by_repo={k: dict(passed=v.get('pass'), framework=v.get('framework'), reason=v.get('fail_reason'), state=v.get('state'))
+                gate=dict(passed=list(dict.fromkeys(rc.key for rc in rcs)), by_repo={k: dict(passed=v.get('pass'), framework=v.get('framework'), reason=v.get('fail_reason'), state=v.get('state'))
                                                               for k, v in gate.items()}),
                 parser=PARSER_NOTE)
     T = data['s5_targets']
@@ -1670,6 +1680,8 @@ def extract(person, gate=None):
         T.append(dict(target_id=tid, var=var, repo=rc.key if rc else None, template=template,
                       material=dict(files=files or [], commits=commits or [], **({'text': text[:600]} if text else {})),
                       rule_result=rule_result, trace=trace, priority=priority, group=group, stop_rule=stop_rule, unit=unit))
+        if rc and rc.repo.snapshot_ref:
+            T[-1]['snapshotRef'] = rc.repo.snapshot_ref
         return tid
 
     V = data['variables']
@@ -1682,14 +1694,39 @@ def extract(person, gate=None):
         return data
 
     # ---------------- API 목록
-    apis = []
+    groups, context_of = {}, {}
+    next_api = collections.Counter()
     for rc in rcs:
         try:
-            apis += build_apis(rc)
+            occurrences = collections.Counter()
+            for api in build_apis(rc):
+                route = (rc.key, api['fw'], api['verb'], api['path'])
+                identity = route + (occurrences[route],)
+                occurrences[route] += 1
+                group = groups.setdefault(identity, [])
+                if group:
+                    api['id'] = group[0]['id']
+                else:
+                    next_api[rc.key] += 1
+                    api['id'] = f"{rc.key}#{next_api[rc.key]}"
+                group.append(api)
+                context_of[id(api)] = rc
         except Exception as e:
             data['stats'].setdefault('errors', []).append(f'{rc.key}: build_apis {repr(e)[:120]}')
     rc_of = {rc.key: rc for rc in rcs}
-    models = {rc.key: RepoModel(rc) for rc in rcs}
+    models = {rc: RepoModel(rc) for rc in rcs}
+    apis = [max(group, key=lambda a: bool(a['mine'])) for group in groups.values()]
+    own_versions = [a for group in groups.values() for a in group if a['mine'] and not a['health']]
+
+    def best_checks(rows):
+        # 같은 API는 변수의 분모에 한 번. 그 변수의 조건을 충족한 실제 구현을 보존한다.
+        ranks = {'pass': 4, 'fail': 3, 'unclear': 2}
+        checks = {}
+        for row in rows:
+            key = row[0]['repo'], row[0]['id']
+            if key not in checks or ranks.get(row[1], 0) > ranks.get(checks[key][1], 0):
+                checks[key] = row
+        return list(checks.values())
     sub = [a for a in apis if not a['health']]
     my = [a for a in sub if a['mine']]
     unknown_mine = [a for a in sub if a['mine'] is None]
@@ -1738,18 +1775,19 @@ def extract(person, gate=None):
 
     # API3 입력 검사
     a3 = []
-    for a in my:
+    for a in own_versions:
         try:
-            st, kinds = api3_judge(rc_of[a['repo']], a, models[a['repo']])
+            st, kinds = api3_judge(context_of[id(a)], a, models[context_of[id(a)]])
         except Exception as e:
             st, kinds = 'unclear', ['error:' + repr(e)[:40]]
         a3.append((a, st, kinds))
+    a3 = best_checks(a3)
     den3 = [x for x in a3 if x[1] in ('pass', 'fail', 'unclear')]
     den3_alt = [x for x in a3 if x[1] in ('pass', 'fail', 'unclear', 'pathonly')]
     num3 = sum(1 for x in den3 if x[1] == 'pass')
     unc3 = [x for x in den3 if x[1] == 'unclear']
     for i, (a, st, kinds) in enumerate(sorted(unc3, key=lambda x: -(x[0]['hend'] - x[0]['hstart']))[:15]):
-        a['t3'] = target('backend.api.API3', rc_of[a['repo']], 'API3.input_check', files=[dict(path=a['hfile'], start=max(1, a['hstart'] - 8), end=a['hend'] + 2)] +
+        a['t3'] = target('backend.api.API3', context_of[id(a)], 'API3.input_check', files=[dict(path=a['hfile'], start=max(1, a['hstart'] - 8), end=a['hend'] + 2)] +
                          ([dict(path=a['file'], start=max(1, a['line'] - 2), end=a['line'] + 3)] if a['file'] != a['hfile'] else []),
                          rule_result=dict(api=f"{a['verb']} {a['path']}", inputs=kinds, rule='unclear(손 검사·모델 검사 흔적)'), priority=3 + i // 5, group='API3', stop_rule='ratio_decided',
                          unit=a['id'])
@@ -1765,17 +1803,18 @@ def extract(person, gate=None):
 
     # API4 필요한 값만 응답
     a4 = []
-    for a in my:
+    for a in own_versions:
         try:
-            st = api4_judge(rc_of[a['repo']], a, models[a['repo']])
+            st = api4_judge(context_of[id(a)], a, models[context_of[id(a)]])
         except Exception as e:
             st = 'unclear'
         a4.append((a, st))
+    a4 = best_checks(a4)
     den4 = [x for x in a4 if x[1] in ('pass', 'fail', 'unclear')]
     num4 = sum(1 for x in den4 if x[1] == 'pass')
     unc4 = [x for x in den4 if x[1] == 'unclear']
     for i, (a, st) in enumerate(unc4[:15]):
-        a['t4'] = target('backend.api.API4', rc_of[a['repo']], 'API4.response_shape', files=[dict(path=a['hfile'], start=max(1, a['hstart'] - 6), end=a['hend'] + 2)],
+        a['t4'] = target('backend.api.API4', context_of[id(a)], 'API4.response_shape', files=[dict(path=a['hfile'], start=max(1, a['hstart'] - 6), end=a['hend'] + 2)],
                          rule_result=dict(api=f"{a['verb']} {a['path']}", rule='unclear(반환 모양을 규칙으로 못 정함)'), priority=3 + i // 5, group='API4', stop_rule='ratio_decided', unit=a['id'])
     V['backend.api.API4'] = _ratio_item('필요한 값만 응답(절반 이상)', 1, den4, 'API4',
                                         '「문서」 DB 모델을 그대로 반환하지 않고 응답 모양을 따로 정함(절반 이상). 「Claude 정의」[B-49] 분모 = DB 데이터를 돌려주는 내 REST API(메시지·void·화면 렌더 API 뺌). '
@@ -1789,7 +1828,9 @@ def extract(person, gate=None):
     a5 = {}
     for rc in rcs:
         try:
-            a5[rc.key] = api5_repo(rc)
+            found = api5_repo(rc)
+            if rc.key not in a5 or found['ok']:
+                a5[rc.key] = found
         except Exception as e:
             a5[rc.key] = dict(ok=False, why='분석 실패 ' + repr(e)[:60], ev=None, trace=None)
     ok5 = [k for k, v in a5.items() if v['ok']]
@@ -1801,15 +1842,16 @@ def extract(person, gate=None):
 
     # API6 목록 나눠 보내기
     a6 = []
-    for a in my:
-        rc = rc_of[a['repo']]
+    for a in own_versions:
+        rc = context_of[id(a)]
         sp = _settings_page(rc)
         try:
-            is_list, st = api6_judge(rc, a, models[a['repo']], sp)
+            is_list, st = api6_judge(rc, a, models[context_of[id(a)]], sp)
         except Exception:
             is_list, st = False, None
         if is_list:
             a6.append((a, st))
+    a6 = best_checks(a6)
     num6 = sum(1 for a, st in a6 if st == 'pass')
     if not a6:
         V['backend.api.API6'] = _item('목록 나눠 보내기(절반 이상)', 1, None, 'not_applicable', definition='「문서」 목록 API에 페이지네이션(절반 이상). 목록 API 0개면 해당 없음(규칙 4)', notes='목록 API 0개')
@@ -1819,12 +1861,17 @@ def extract(person, gate=None):
                                             [inst(a, 'counted', st) for a, st in a6])
 
     # API7 외부 API
-    s7, s7_five = [], []
+    sites, site_context = {}, {}
     for rc in rcs:
         try:
-            s7 += [dict(x, repo=rc.key) for x in api7_sites(rc)]
+            for site in api7_sites(rc):
+                key = rc.key, rc.repo.line_key(site['path'], site['line']), site['kind']
+                if key not in sites or (site['state'] == 'pass' and sites[key]['state'] != 'pass'):
+                    sites[key] = dict(site, repo=rc.key)
+                    site_context[id(sites[key])] = rc
         except Exception as e:
             data['stats'].setdefault('errors', []).append(f'{rc.key}: api7 {repr(e)[:100]}')
+    s7 = list(sites.values())
     s7_five = [x for x in s7 if x['kind'] != '그 밖']
     if not s7:
         V['backend.api.API7'] = _item('외부 API(절반 이상)', 1, None, 'not_applicable', definition='「문서」 외부 서비스 호출 0개면 해당 없음(만점 8)', notes='외부 호출 지점 0개')
@@ -1832,7 +1879,7 @@ def extract(person, gate=None):
         den7 = [(x, x['state']) for x in s7]
         num7 = sum(1 for x in s7 if x['state'] == 'pass')
         for i, x in enumerate([x for x in s7 if x['state'] == 'unclear'][:10]):
-            x['t'] = target('backend.api.API7', rc_of[x['repo']], 'API7.external_call', files=[dict(path=x['path'], start=max(1, x['line'] - 25), end=x['line'] + 25)],
+            x['t'] = target('backend.api.API7', site_context[id(x)], 'API7.external_call', files=[dict(path=x['path'], start=max(1, x['line'] - 25), end=x['line'] + 25)],
                             rule_result=dict(kind=x['kind'], timeout=x['timeout'], fail=x['fail']), priority=4 + i // 5, group='API7', stop_rule='ratio_decided')
         V['backend.api.API7'] = _ratio_item('외부 API(절반 이상)', 1, den7, 'API7',
                                             '「문서」 외부 서비스(결제·메일·지도·AI·파일 저장소)를 부르는 곳에 직접 설정한 타임아웃 + 실패 처리(오류 응답·재시도). 분모 = 내 호출 지점(우리 서버 호출 뺌). '
@@ -1847,7 +1894,10 @@ def extract(person, gate=None):
     a8 = {}
     for rc in rcs:
         try:
-            a8[rc.key] = api8_repo(rc)
+            found = api8_repo(rc)
+            rank = ('unused', 'wrong', 'unclear', 'pass')
+            if rc.key not in a8 or rank.index(found['state']) > rank.index(a8[rc.key]['state']):
+                a8[rc.key] = found
         except Exception as e:
             a8[rc.key] = dict(state='unused', why='분석 실패 ' + repr(e)[:60], ev=None, trace=None)
     st8 = 'pass' if any(v['state'] == 'pass' for v in a8.values()) else ('unclear' if any(v['state'] == 'unclear' for v in a8.values()) else
@@ -1868,10 +1918,11 @@ def extract(person, gate=None):
     tix = {}
     for rc in rcs:
         try:
-            tix[rc.key] = test_index(rc)
+            tix[rc] = test_index(rc)
         except Exception as e:
-            tix[rc.key] = ([], collections.Counter(), set())
-    a9 = [(a, 'pass' if api9_cover(rc_of[a['repo']], a, tix[a['repo']]) else 'fail') for a in my]
+            tix[rc] = ([], collections.Counter(), set())
+    a9 = [(a, 'pass' if api9_cover(context_of[id(a)], a, tix[context_of[id(a)]]) else 'fail') for a in own_versions]
+    a9 = best_checks(a9)
     num9 = sum(1 for a, s in a9 if s == 'pass')
     p9 = half_pass(num9, len(a9))
     V['backend.api.API9'] = _item('테스트(절반 이상)', 2, 2 if p9 else 0, 'value_rule', ratio=dict(num=num9, den=len(a9), near_edge=len(a9) > 2 and abs(num9 * 2 - len(a9)) <= 2),
@@ -1885,9 +1936,9 @@ def extract(person, gate=None):
 
     # API-C1 상한
     c1 = collections.defaultdict(list)
-    for a in my:
+    for a in own_versions:
         try:
-            r_ = apic1(rc_of[a['repo']], a, models[a['repo']])
+            r_ = apic1(context_of[id(a)], a, models[context_of[id(a)]])
         except Exception:
             r_ = None
         if r_:
@@ -1904,7 +1955,15 @@ def extract(person, gate=None):
         rk: max(0, sum(state == 'unclear' for _, state in items) - 3) for rk, items in c1.items()}
 
     # ---------------- 로그
-    l1 = {rc.key: log1_repo(rc) for rc in rcs}
+    def strongest(rule, rank):
+        outputs = {}
+        for rc in rcs:
+            value = rule(rc)
+            if rc.key not in outputs or rank(value) > rank(outputs[rc.key]):
+                outputs[rc.key] = value
+        return outputs
+
+    l1 = strongest(log1_repo, lambda x: (x['used'], x['my_calls']))
     used1 = [k for k, v in l1.items() if v['used']]
     tot_calls = sum(v['my_calls'] for v in l1.values())
     tot_prints = sum(v['my_prints'] for v in l1.values())
@@ -1927,6 +1986,8 @@ def extract(person, gate=None):
         empty_len = [c for c in cs if c['empty'] and not c['comment_only']]
         broad_bad = [c for c in cs if c['broad'] and not c['keep'] and not c['empty']]
         ok = not empty_main and not broad_bad and g_ok
+        if l2.get(rc.key, {}).get('ok') and not ok:
+            continue
         l2[rc.key] = dict(ok=ok, ok_lenient=(not empty_len and not broad_bad and g_ok), catches=len(cs), empty=len(empty_main), comment_only=len(empty_main) - len(empty_len),
                           broad_bad=len(broad_bad), global_ok=g_ok, ev=g_ev, where=g_where, first_bad=(empty_main + broad_bad)[:5])
     ok2 = [k for k, v in l2.items() if v['ok']]
@@ -1942,7 +2003,7 @@ def extract(person, gate=None):
                                            alternatives={'빈 catch로 봄(고름)': 1 if ok2 else 0, '빈 catch 아님': 1 if any(v['ok_lenient'] for v in l2.values()) else 0,
                                                          '주석만 catch 수': sum(v['comment_only'] for v in l2.values())}))
 
-    l3 = {rc.key: log3_repo(rc) for rc in rcs}
+    l3 = strongest(log3_repo, lambda x: (bool(x[0] or x[1]), bool(x[2])))
     own3 = {k: v[0] for k, v in l3.items() if v[0]}
     lib3 = {k: v[1] for k, v in l3.items() if v[1]}
     ok3 = bool(own3 or lib3)
@@ -1958,7 +2019,7 @@ def extract(person, gate=None):
                                            why='문서는 직접 만들라고 하지 않았고 경로·상태·시간 셋이 한 곳에서 찍히면 목적을 채운다. morgan combined처럼 시간이 없는 형식은 뺀다',
                                            alternatives={'라이브러리 인정(고름)': 1 if ok3 else 0, '직접 만든 것만': 1 if own3 else 0}))
 
-    l4 = {rc.key: log4_repo(rc) for rc in rcs}
+    l4 = strongest(log4_repo, lambda x: (bool(x[0] and x[1]), len(x[2])))
     ok4 = [k for k, (lv, kp, hits) in l4.items() if lv and kp]
     V['backend.log.LOG4'] = _item('로그 설정', 1, 1 if ok4 else 0, 'value_rule', by_repo={k: dict(level=len(lv), keep=len(kp), seen=len(h)) for k, (lv, kp, h) in l4.items()},
                                   ev_=[ev(rc_of[k], path=x['path'], line=x['line'], rule='backend.log.LOG4.cfg' + RULE_V) for k in ok4 for x in (l4[k][0][:1] + l4[k][1][:1])],
@@ -1972,7 +2033,7 @@ def extract(person, gate=None):
                    group='LOG4', stop_rule='first_yes')
             break
 
-    l5 = {rc.key: log5_repo(rc) for rc in rcs}
+    l5 = strongest(log5_repo, lambda x: (bool(x[0] and any(h[2] for h in x[1])), bool(x[0] or x[1])))
     ok5_ = [k for k, (s, f, tr) in l5.items() if s and any(x[2] for x in f)]
     V['backend.log.LOG5'] = _item('요청 추적 ID', 2, 2 if ok5_ else 0, 'value_rule' if (ok5_ or any(s or f for s, f, tr in l5.values())) else 'zero_unused',
                                   by_repo={k: dict(set=len(s), format=len(f)) for k, (s, f, tr) in l5.items()},
@@ -1990,7 +2051,7 @@ def extract(person, gate=None):
     # LOG6
     cands = []
     loose_n = 0
-    for rc in rcs:
+    for rc in rc_of.values():
         cs = log6_candidates(rc.repo)
         loose_n += sum(1 for c in log6_candidates(rc.repo, loose=True) if c['test_in_commit'] or c['test_in_pr'])
         for c in cs:
@@ -2025,7 +2086,9 @@ def extract(person, gate=None):
     lc = {}
     for rc in rcs:
         cert, unc = logc1_repo(rc)
-        lc[rc.key] = (cert, unc)
+        prior_cert, prior_unc = lc.setdefault(rc.key, ([], []))
+        prior_cert.extend(x for x in cert if x not in prior_cert)
+        prior_unc.extend(x for x in unc if x not in prior_unc)
         for i, (p, ln) in enumerate(unc[:2]):
             target('backend.log.LOG-C1', rc, 'LOG-C1.secret_log', files=[dict(path=p, start=max(1, ln - 15), end=ln + 10)],
                    rule_result=dict(rule='요청 본문 전체를 로그(인증·회원 파일)'), priority=5, group='LOG-C1.' + rc.key, stop_rule='first_yes')
@@ -2097,12 +2160,21 @@ def _ext(person, data, rcs, target):
     main = {k: [] for k in EXT_NAME}
     lvl = {}
     sse_all, dflt_all = [], []
+    source_sets = collections.defaultdict(set)
     for rc in rcs:
         res, sse, _ = ext_scan(rc.repo, rc, rc.bfiles + [p for p in rc.configs() if not p.endswith('.py') or 'settings' in p], True)
         anyauthor, _, _ = ext_scan(rc.repo, rc, rc.bfiles + rc.configs(), False)
-        lvl[rc.key] = dict(main={k: len(v) for k, v in res.items()}, repo_level={k: len(v) for k, v in anyauthor.items()})
-        for k, v in res.items():
-            main[k] += [(rc, p, ln) for p, ln in v]
+        counts = lvl.setdefault(rc.key, dict(main={}, repo_level={}))
+        for field, found in (('main', res), ('repo_level', anyauthor)):
+            for k, hits in found.items():
+                seen = source_sets[rc.key, field, k]
+                for path, line in hits:
+                    identity = rc.repo.line_key(path, line)
+                    if identity not in seen:
+                        seen.add(identity)
+                        if field == 'main':
+                            main[k].append((rc, path, line))
+                counts[field][k] = len(seen)
         sse_all += [(rc, p, ln) for p, ln in sse]
         dflt_all += [(rc.key, x[0]) for x in ext_default_on(rc)]
         # 흔적(의존성)이 있는데 규칙이 못 찾은 영역 → S5
@@ -2132,7 +2204,7 @@ def _ext(person, data, rcs, target):
     for k, nm in EXT_NAME.items():
         hits = main[k]
         V['backend.extras.' + k] = _item(nm, None, bool(hits), 'value_rule' if hits else 'zero_unused', unit='T/F', role='tf',
-                                         by_repo={rc.key: sum(1 for x in hits if x[0] is rc) for rc in rcs},
+                                         by_repo={key: box['main'][k] for key, box in lvl.items()},
                                          ev_=[ev(rc, path=p, line=ln, rule=f'backend.extras.{k}.call-or-config' + RULE_V) for rc, p, ln in hits[:5]],
                                          inst=[dict(repo=rc.key, path=p, line=ln, what='hit', status='counted') for rc, p, ln in hits[:50]],
                                          definition='「문서」 썼다 = 내 코드에서 실제로 호출한 곳 1곳 이상 또는 설정 파일에 켜는 값(주석·끄는 값·예시 파일 X, 의존성·import만이면 X). '
@@ -2175,7 +2247,7 @@ class _Lite:
 def _ext_other_repos(person, skip):
     """[B-53] 대안: 모든 레포(게이트 밖 포함)·내 줄. 게이트 밖 레포는 내 줄이 있는 코드·설정 파일만 읽는다."""
     alt = {k: 0 for k in EXT_NAME}
-    for r in person.repos:
+    for r in (v for repo in person.repos for v in repo.snapshots()):
         if r.key in skip:
             continue
         paths = [f['path'] for f in r.files if f['kind'] in ('code', 'config') and (f.get('size') or 0) < 400_000 and not ENV_FILE.search(f['path']) and (f.get('my_lines') or 0) > 0]

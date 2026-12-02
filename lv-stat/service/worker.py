@@ -74,6 +74,9 @@ GITHUB_SECRETS = ('LV_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_
                   'GITHUB_ENTERPRISE_TOKEN')   # 매핑 자식에 넘기지 않는 값(매핑은 GitHub를 부르지 않는다)
 SECRET_ENV = GITHUB_SECRETS + ('ANTHROPIC_API_KEY',)   # 자체 점검의 git에 넘기지 않는 값(s2lib.SECRET_ENV와 같음)
 
+MAX_STALLED_RESTARTS = 3  # 같은 진행 지점에서 연속 비정상 종료한 요청의 임시 복구 기준
+PROGRESS_STAGES = ('레포 찾기', '레포 받기', '색인', '규칙 적용', '계산', '기술별 계산')
+MSG_STALLED = '같은 단계에서 작업자가 반복 중단되어 분석을 마치지 못했습니다. 다시 요청해 주세요.'
 MSG_RESTART = '작업자가 다시 시작되어 중단됐습니다. 다시 요청해 주세요.'
 MSG_ERROR = '분석 중 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.'
 MSG_BAD_JOB = '요청 형식이 맞지 않습니다. 다시 요청해 주세요.'
@@ -182,6 +185,13 @@ def recover(dirs):
             if matches and review_store.published_before_crash(dirs, job):
                 _done(path, job)
             elif resumable:
+                if job.pop('cleanStop', False):
+                    job['stalledRestarts'] = 0
+                else:
+                    job['stalledRestarts'] = job.get('stalledRestarts', 0) + 1
+                if job['stalledRestarts'] >= MAX_STALLED_RESTARTS:
+                    _fail(path, job, MSG_STALLED)
+                    continue
                 keep.add(job['id'])
                 job.update(status='queued', stage='분석 재개 대기')
                 write_json(path, job)
@@ -316,6 +326,11 @@ def process(dirs, name, job, max_minutes=None, analyze_fn=None):
     write_json(path, job)
 
     def progress(stage, done, total):
+        if full and stage in PROGRESS_STAGES:
+            # 재시작 때 이미 끝낸 clone·색인을 다시 통과해도 실제 진전으로 세지 않는다.
+            point = [PROGRESS_STAGES.index(stage), done or 0]
+            if point > job.get('furthestProgress', [-1, 0]):
+                job.update(furthestProgress=point, stalledRestarts=0)
         job['stage'] = stage
         job['progress'] = None if done is None or total is None else {'done': done, 'total': total}
         write_json(path, job)
@@ -344,6 +359,11 @@ def process(dirs, name, job, max_minutes=None, analyze_fn=None):
             review_store.publish_observation(dirs, job, observation, snap)
         key = profile_key(job['namespace'], job['subjectId'])
         write_json(os.path.join(dirs.profiles, key + '.json'), profile)   # 프로필 먼저, 그다음 done(머리 설명)
+    except SystemExit as e:
+        if full and e.code == 143:
+            job.update(cleanStop=True, stalledRestarts=0)
+            write_json(path, job)
+        raise
     except (UserError, RateLimited) as e:
         log.warning('분석 실패 %s(%.0f초): %s', job['id'], time.time() - t0, e)
         _fail(path, job, str(e) or MSG_ERROR)

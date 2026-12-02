@@ -21,7 +21,7 @@ import type { LvAnyProfile, LvCategoryCode } from "@/types/lv-stat";
 const missingSources = "저장소별 내역이 보관되지 않았습니다.";
 const missingMetrics = "이 분석에서 상세 측정값이 보관되지 않았습니다.";
 const storedSummary = "저장된 LV와 확인할 수 있는 측정값을 표시합니다.";
-const maxRepositories = 40; // 분석기가 한 번에 받는 저장소 수
+const maxRepositories = 40; // 회원 근거 상세에 한 번에 표시하는 저장소 수
 const validNumber = (n: unknown): n is number =>
   typeof n === "number" &&
   Number.isFinite(n) &&

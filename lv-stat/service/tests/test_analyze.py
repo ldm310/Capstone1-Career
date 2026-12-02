@@ -627,6 +627,33 @@ class AnalyzeTest(unittest.TestCase):
         with self.assertRaises(analyze.UserError):
             analyze.discover("tester", [])
 
+    def test_discover_splits_over_1000_prs_by_creation_and_keeps_both_sides(self):
+        self.user()
+        self.owned([])
+        stamps = ["2010-01-01T00:00:00Z", "2010-01-01T00:00:01Z"]
+        def page(n, items, following=None):
+            return (200, dict(total_count=n, incomplete_results=False, items=items),
+                    {"Link": '<%s>; rel="next"' % following} if following else {})
+        for side, count in enumerate((500, 501)):
+            path = "/repos/group/base%d/pulls/1" % side
+            base, head = repo_obj("group/base%d" % side, None), repo_obj("fork/head%d" % side, None)
+            self.api.routes[path] = (200, {"base": {"repo": base}, "head": {"repo": head}}, {})
+            items = [dict(id=side * 500 + i, created_at=stamps[side], pull_request={"url": self.api.base + path})
+                     for i in range(1, count + 1)]
+            if side:
+                self.api.routes[PR_SEARCH] = page(1001, items[:100])
+            else:
+                self.api.routes[PR_SEARCH.replace("desc&per_page=100", "asc&per_page=1")] = page(1001, items[:1])
+            window = urllib.parse.quote(" created:" + stamps[side] + ".." + stamps[side], safe="")
+            first = PR_SEARCH.replace("&sort=", window + "&sort=")
+            for offset in range(0, count, 100):
+                num = offset // 100 + 1
+                current = first if num == 1 else first + "&page=%d" % num
+                following = first + "&page=%d" % (num + 1) if offset + 100 < count else None
+                self.api.routes[current] = page(count, items[offset:offset+100], following)
+        _, repos = analyze.discover("tester", [])
+        self.assertCountEqual([r["full_name"] for r in repos], ["group/base0", "group/base1", "fork/head0", "fork/head1"])
+
     def test_discover_splits_over_1000_commits_and_checks_children(self):
         self.user()
         self.owned([])
@@ -857,6 +884,93 @@ class AnalyzeTest(unittest.TestCase):
         self.assertIn(index_commits(full, sha), self.api.seen)
         self.assertNotIn(index_commits(full), self.api.seen)
 
+    def test_divergent_branch_blobs_keep_own_lines_and_shared_apis_once(self):
+        from pathlib import Path
+        from s2fixture import express_api, out_json, run_rules
+        import s2_index
+        import s2lib
+        files = {"package.json": '{"dependencies":{"react":"18"}}',
+                 "src/pages/Home.jsx": "export const common = () => fetch('/api/common');\n",
+                 "app.py": "common = 1\n"}
+        files.update(express_api(routes=52, schedule=False, queue=False, folder="api")[0][2])
+        files["db/schema.sql"] = "CREATE TABLE shared (id INTEGER);\n"
+        files["dags/jobs.py"] = "from airflow import DAG\nshared = DAG(dag_id='shared')\n"
+        files["model.js"] = "import ollama from 'ollama';\n"
+        files[".github/workflows/ship.yml"] = "name: ship\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n"
+        src = self.make_src("branches", [(OWN_EMAIL, "common", files)], branches=("develop",))
+        for tip in ("main", "develop"):
+            git_run(["-C", src, "checkout", "-q", tip], self.genv)
+            for path, new in [("src/pages/Home.jsx", "export const %s = () => fetch('/api/%s');\n" % (tip, tip)),
+                              ("app.py", "%s = 1\n" % tip),
+                              ("api/server.js", "app.get('/%s', async (req, res) => { res.json(await Item.find()); });\n" % tip),
+                              ("db/schema.sql", "CREATE TABLE %s (id INTEGER);\n" % tip),
+                              ("dags/jobs.py", "%s = DAG(dag_id='%s')\n" % (tip, tip)),
+                              ("model.js", ("export function run() { return ollama.chat({model:'m', messages:[]}); }\n"
+                                            if tip == 'main' else "import OpenAI from 'openai';\nconst client = new OpenAI();\n"
+                                            "export function run() { return client.embeddings.create({model:'m',input:'a'}); }\n")),
+                              (".github/workflows/ship.yml", "      - run: %s\n" % ("kubectl apply -f app.yml" if tip == 'main'
+                                                                                     else "aws s3 sync build s3://fixture"))]:
+                with open(os.path.join(src, path), "a") as writer:
+                    writer.write(new)
+            with open(os.path.join(src, "api/server.js"), "a") as writer:
+                paging = ".limit(10)" if tip == "develop" else ""
+                writer.write("app.get('/paged', async (req, res) => { res.json(await Item.find()%s); });\n" % paging)
+            if tip == "develop":
+                Path(src, "same.rb").write_text("puts 1\n")
+            git_run(["-C", src, "add", "-A"], self.genv)
+            git_run(["-C", src, "commit", "-qm", tip], dict(self.genv, GIT_AUTHOR_EMAIL=OWN_EMAIL))
+            if tip == "main":
+                Path(src, "same.rb").write_text("puts 1\n")
+                git_run(["-C", src, "add", "same.rb"], self.genv)
+                git_run(["-C", src, "commit", "-qm", "other ruby"], dict(self.genv, GIT_AUTHOR_EMAIL=OTHER_EMAIL))
+        home, key = Path(self.work), "01-branches"
+        clone = str(home / "repos" / key)
+        git_run(["clone", "-q", "--no-checkout", src, clone], self.genv)
+        entry = dict(dir=clone, key=key, full_name="tester/branches", default_branch="main", has_develop=True)
+        with mock.patch.object(s2_index, "api_shas", return_value=[]):
+            rec = s2_index.index_repo("P01", "tester", entry, strict=True)
+        idx = home / "index" / "P01"
+        idx.mkdir(parents=True)
+        analyze.lines.write_json(idx / (key + ".json"), rec)
+        analyze.lines.write_json(idx / "person.json", dict(pid="P01", login="tester", role=None, level=None, repo_keys=[key]))
+        analyze.lines.write_json(home / "people.json", [dict(pid="P01", login="tester", role=None, level=None, repos=[entry])])
+        repo = s2lib.Repo("P01", rec)
+        run_rules(str(home))
+        pvars = out_json(str(home), "vars-prog.json")
+        fe = out_json(str(home), "final-fe.json")["variables"]["api_calls"]
+        with self.subTest("언어 활동"):
+            self.assertEqual(pvars["variables"]["prog.commits:Python"]["value"], 3)
+            self.assertEqual(pvars["stats"]["languages"]["Python"]["lines_remaining"], 7)
+        with self.subTest("같은 프로젝트의 API 키"):
+            self.assertEqual(fe["value"], 3)
+            self.assertEqual(len(fe["keys_by_repo"][key]), 3)
+        with self.subTest("두 브랜치의 서버 라우트"):
+            backend = out_json(str(home), "vars-backend_b.json")
+            self.assertEqual(backend["variables"]["backend.api.API1"]["ratio"]["count"], 55)
+            self.assertEqual(backend["variables"]["backend.api.API6"]["by_repo"][key], "1/55")
+        with self.subTest("두 브랜치의 데이터베이스 테이블"):
+            tables = out_json(str(home), "final-db.json")["variables"]["database.tables"]
+            self.assertEqual(tables["value"], 4)  # mongoose 모델 하나와 SQL 테이블 세 개
+        with self.subTest("두 브랜치의 DAG"):
+            dags = out_json(str(home), "final-de.json")["variables"]["dataeng.dags"]
+            self.assertEqual(dags["value"], 3)
+        with self.subTest("두 브랜치의 AI 연동"):
+            ai = out_json(str(home), "final-ai.json")["variables"]["ai.integrations"]
+            self.assertEqual(len(ai["pairs_by_repo"][key]), 2)
+        with self.subTest("두 브랜치의 배포"):
+            deploy = out_json(str(home), "final-deploy.json")
+            items = deploy["stats"]["repos"][key]["items"]
+            self.assertGreaterEqual(len({i["rule"] for i in items if i["cls"] == "deploy"}), 2)
+            self.assertEqual(deploy["variables"]["deploy.repos"]["value"], 1)
+        with self.subTest("같은 blob의 다른 작성자"):
+            self.assertEqual(repo.file("same.rb", ref="main")["my_lines"], 0)
+            self.assertEqual(repo.file("same.rb", ref="develop")["my_lines"], 1)
+            self.assertEqual(pvars["stats"]["languages"]["Ruby"]["lines_remaining"], 1)
+        with self.subTest("실제 브랜치 파일"):
+            for ref in rec["refs"]:
+                self.assertIn(ref["name"] + " = 1", repo.text("app.py", ref=ref["ref"]))
+                self.assertEqual(repo.file("app.py", ref=ref["ref"])["commit"], ref["sha"])
+
     def test_strict_index_rejects_failed_pr_history_reads(self):
         import s2_index
         src = self.make_src("merges", PY_COMMITS)
@@ -871,6 +985,24 @@ class AnalyzeTest(unittest.TestCase):
                 return (128, b"") if args[:len(operation)] == operation else original(d, *args, **kwargs)
             with self.subTest(operation=operation), mock.patch.object(s2_index.L, "git", fail), self.assertRaises(RuntimeError):
                 s2_index.commits_of(src, ["HEAD"], set(), "tester", strict=True)
+
+    def test_resume_reindexes_only_changed_valid_json(self):
+        entries = [dict(full_name="tester/" + k, key=k, dir=self.tmp) for k in ("01-one", "02-two")]
+        indexed = []
+        def run(script, home, deadline, *, args, poll):
+            entry = next(e for e in entries if e["key"] == args[1])
+            indexed.append(entry["key"])
+            analyze.lines.write_json(os.path.join(home, "index", analyze.PID, args[1] + ".json"),
+                                    dict(entry, refs=[], files=[], commits=[dict(own=True)]))
+            return True, ""
+        with mock.patch.object(analyze, "run_step", run):
+            self.assertEqual(analyze._index_full(self.work, "tester", entries, Progress()), (2, 0))
+            path = os.path.join(self.work, "index", analyze.PID, "01-one.json")
+            tampered = read_json(path)
+            tampered["commits"][0]["own"] = False
+            analyze.lines.write_json(path, tampered)
+            self.assertEqual(analyze._index_full(self.work, "tester", entries, Progress()), (2, 0))
+        self.assertEqual(indexed, ["01-one", "02-two", "01-one"])
 
     def test_full_worker_publishes_only_completed_draft_and_resumes_index(self):
         import worker

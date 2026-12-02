@@ -1579,6 +1579,39 @@ def _gate_target_material(repo, ctx, gv):
     return files[:8]
 
 
+def project_items(repo, fw):
+    """각 항목은 한 끝 판의 완성된 판정으로 비교한다. 서로 다른 판의 전제들을 조합하지 않는다."""
+    if len(repo.files) == len(repo.versions):
+        return repo_items(repo, fw, G.context(repo))
+    records = []
+    for view in repo.snapshots():
+        gate = G.gate_repo(view)
+        if gate['pass']:
+            records.append(repo_items(view, gate['framework'], G.context(view)))
+    result = records[0]
+    for other in records[1:]:
+        for name, item in other.items():
+            if name.startswith('_') or name == 'SEC4':
+                continue
+            old = result[name]
+            if (item.get('score') or 0) > (old.get('score') or 0):
+                result[name] = item
+        # 본인 확인 비율의 동일 API는 한 번만 넣고 실제로 확인을 수행한 판을 보존한다.
+        routes = {}
+        for api in result['SEC4']['apis'] + other['SEC4']['apis']:
+            key = api['verb'], api['path']
+            if key not in routes or api['cls'] == 'num' and routes[key]['cls'] != 'num':
+                routes[key] = api
+        result['SEC4'] = dict(result['SEC4'], apis=list(routes.values()))
+        for name, cap in other['_caps'].items():
+            current = result['_caps'][name]
+            for field in ('certain', 'unclear'):
+                for hit in cap.get(field, []):
+                    if hit not in current.get(field, []):
+                        current.setdefault(field, []).append(hit)
+    return result
+
+
 def extract(person):
     t0 = time.time()
     pid = person.pid
@@ -1589,10 +1622,9 @@ def extract(person):
         gv = gate[r.key]
         info[r.key] = gv
         if gv['pass']:
-            ctx = G.context(r)
             fw = gv['framework']
             try:
-                raw[r.key] = repo_items(r, fw, ctx)
+                raw[r.key] = project_items(r, fw)
             except Exception as e:      # 레포 하나가 실패해도 계속(그 레포 항목은 모름)
                 raw[r.key] = {'_error': repr(e)[:200]}
                 print(pid, r.key, '항목 실패', repr(e)[:200], file=sys.stderr)

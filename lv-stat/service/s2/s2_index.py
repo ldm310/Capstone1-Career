@@ -13,6 +13,7 @@ usage: python3 -I s2_index.py P01 [P02 ...]
   실패한 파일은 내 줄을 세지 않고(my_ranges None) 기록만 한다. 색인 레코드에 partial {paths, blobs, fetched, numstat_ok, blame_failed}를
   더한다. 표시 없는 레포는 2단계 그대로다(numstat이 실패하면 git_lazy로 받아서 다시).
 """
+from collections import Counter
 import json
 import os
 import re
@@ -357,8 +358,8 @@ def commits_of(d, refs, own, login, partial=None, strict=False):
     return res
 
 
-def snapshot(d, refs, strict=False):
-    files, seen = [], set()
+def snapshot(d, refs, strict=False, touched=()):
+    files, seen = [], {}
     for r in refs:
         rc, out = L.git(d, 'ls-tree', '-r', '-z', r['sha'], timeout=300)
         if strict and rc != 0:
@@ -371,11 +372,19 @@ def snapshot(d, refs, strict=False):
             if len(parts) < 3 or parts[1] != b'blob':
                 continue
             p = path.decode('utf-8', errors='replace')
-            if p in seen:
+            sha = parts[2].decode()
+            # 같은 blob이라도 서로 다른 이력에서 작성자가 다를 수 있다.
+            revision = r['sha'] if p in touched else sha
+            key = (p, revision, parts[0]) if strict else p
+            if key in seen:
+                if strict:
+                    seen[key]['tips'].append(r['ref'])
                 continue
-            seen.add(p)
-            files.append(dict(path=p, sha=parts[2].decode(), commit=r['sha'], mode=parts[0].decode(),
-                              ref=r['ref'], **L.classify(p)))
+            f = dict(path=p, sha=sha, commit=r['sha'], mode=parts[0].decode(), ref=r['ref'], **L.classify(p))
+            if strict:
+                f['tips'] = [r['ref']]
+            seen[key] = f
+            files.append(f)
     if files:
         rc, out = L.git(d, 'cat-file', '--batch-check=%(objectname) %(objectsize)', inp=('\n'.join(f['sha'] for f in files) + '\n').encode(), timeout=300)
         if strict and rc != 0:
@@ -390,28 +399,42 @@ def snapshot(d, refs, strict=False):
     return files
 
 
-def blame(d, f, own):
-    rc, out = L.git(d, 'blame', '--porcelain', f['commit'], '--', f['path'], timeout=300)
+def blame(d, f, own, origins=None):
+    rc, out = L.git(d, 'blame', '--line-porcelain' if origins is not None else '--porcelain', f['commit'], '--', f['path'], timeout=300)
     if rc != 0:
         return None, None
-    lines, mine, cur = 0, [], None
+    lines, mine, unique, inherited, cur = 0, [], [], [], None
     for line in out.decode('utf-8', errors='replace').splitlines():
-        m = re.match(r'^([0-9a-f]{40}) \d+ (\d+)', line)
+        m = re.match(r'^([0-9a-f]{40}) (\d+) (\d+)', line)
         if m:
-            cur = (m.group(1), int(m.group(2)))
+            cur = (m.group(1), int(m.group(2)), int(m.group(3)))
             continue
+        if origins is not None and line.startswith('filename '):
+            original_path = line[9:]
         if line.startswith('\t') and cur:
             lines += 1
             if cur[0] in own:
-                mine.append(cur[1])
+                mine.append(cur[2])
+                if origins is not None:
+                    origin = cur[0], original_path, cur[1]
+                    old = origins.get(origin)
+                    if old is None:
+                        unique.append(cur[2])
+                        origins[origin] = (f['sha'], cur[2])
+                    else:
+                        blob, line_no = old
+                        n = cur[2]
+                        if (inherited and inherited[-1][1] + 1 == n and inherited[-1][2] == blob
+                                and inherited[-1][3] + n - inherited[-1][0] == line_no):
+                            inherited[-1][1] = n
+                        else:
+                            inherited.append([n, n, blob, line_no])
             cur = None
-    ranges = []
-    for n in sorted(mine):
-        if ranges and n == ranges[-1][1] + 1:
-            ranges[-1][1] = n
-        else:
-            ranges.append([n, n])
-    return ranges, lines
+    if origins is not None:
+        f['unique_ranges'] = L.line_ranges(unique)
+        if inherited:
+            f['inherited'] = inherited
+    return L.line_ranges(mine), lines
 
 
 def index_repo(pid, login, r, strict=False):
@@ -442,16 +465,21 @@ def index_repo(pid, login, r, strict=False):
     cs = commits_of(d, [x['ref'] for x in refs], own, login, partial, strict)
     own_shas = {c['sha'] for c in cs if c['own']}
     touched = {f['path'] for c in cs if c['own'] for f in c['files']}
-    files = snapshot(d, refs, strict)
+    files = snapshot(d, refs, strict, touched if strict else ())
     failed = []                      # blame이 실패한 파일. 표시한 레포만 partial.blame_failed에 남긴다
-    for f in files:
+    variants = Counter(f['path'] for f in files)
+    # 한 경로의 원본 줄 식별자만 메모리에 둔다.
+    previous, origins = None, {}
+    for f in sorted(files, key=lambda row: row['path']):
+        if f['path'] != previous:
+            previous, origins = f['path'], {}
         f['my_ranges'], f['lines'] = None, None
         # Astro는 Linguist markup(other)이지만 F 검토에 실제 본인 줄이 필요하다.
         review_astro = (f['kind'] == 'other' and f['path'].lower().endswith('.astro')
                         and f.get('mode') in ('100644', '100755') and safe_path(f['path']))
         blameable = f['kind'] in ('code', 'config', 'migration', 'test') or review_astro
         if blameable and (f.get('size') or 0) <= MAX_BLAME and f['path'] in touched:
-            f['my_ranges'], f['lines'] = blame(d, f, own_shas)
+            f['my_ranges'], f['lines'] = blame(d, f, own_shas, origins if variants[f['path']] > 1 else None)
             if f['my_ranges'] is None:
                 failed.append(f['path'])
         elif blameable and f['path'] not in touched:

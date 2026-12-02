@@ -133,6 +133,7 @@ function received(state: State, reply: Reply | null): State {
     stale: 0,
     computing: 0,
     busyNote: "",
+    readError: "",
   };
   const waiting = state.stale > 0 || state.computing > 0;
   // 실패한 읽기를 지금의 기다림 한 번으로 센다(기다리지 않으면 둘 다 0 그대로).
@@ -142,7 +143,7 @@ function received(state: State, reply: Reply | null): State {
     computing: state.computing > 0 ? state.computing + 1 : 0,
   };
   if (!reply)
-    return waiting || state.submission
+    return waiting || state.submission || active(state.job?.status) || state.signedIn === null
       ? { ...state, reads, readError: offline, ...counted, busyNote: "" }
       : { ...state, reads, signedIn: state.signedIn ?? true };
   if (reply.status === 404) return { ...state, reads, off: true, ...ended };
@@ -158,7 +159,6 @@ function received(state: State, reply: Reply | null): State {
     return {
       ...state,
       reads,
-      signedIn: true,
       readError: reply.status === 200 ? offline : errorText(reply.body),
       ...counted,
       busyNote: "",
@@ -250,6 +250,7 @@ export function GithubLvAnalysis() {
     stale: 0,
     computing: 0,
   });
+  const [retryRead, setRetryRead] = useState(false);
   const [url, setUrl] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
@@ -259,6 +260,7 @@ export function GithubLvAnalysis() {
   const awaitingJob =
     state.submission !== null && state.submission.misses < maxReceiptMisses;
   const retrySubmission = state.submission !== null && !awaitingJob;
+  const initialRetry = state.signedIn === null && state.readError !== "" && !state.off;
   // done인데 그 요청의 결과를 아직 받지 못함: extraReads번까지 더 읽는다.
   const settling = state.stale > 0 && state.stale <= extraReads;
   // done인 요청의 2판 결과가 아직 기술별 계산 중: phase2Reads번까지 더 읽는다.
@@ -268,34 +270,37 @@ export function GithubLvAnalysis() {
   useEffect(() => {
     if (
       sending ||
-      (state.reads > 0 && !awaitingJob && !running && !settling && !computing)
+      (state.reads > 0 && !initialRetry && !awaitingJob && !running && !settling && !computing)
     )
       return;
     const controller = new AbortController();
-    const timer = setTimeout(
-      () => {
-        call({ signal: controller.signal }).then(
-          (reply) => {
-            if (!controller.signal.aborted)
-              setState((current) => received(current, reply));
-          },
-          () => {
-            if (!controller.signal.aborted)
-              setState((current) => received(current, null));
-          },
-        );
-      },
-      state.reads === 0
-        ? 0
-        : awaitingJob || running || settling
-          ? pollMs
-          : phase2PollMs,
-    );
+    const read = () => {
+      call({ signal: controller.signal }).then(
+        (reply) => {
+          if (!controller.signal.aborted) {
+            setRetryRead(false);
+            if (reply.status === 401) setSendError("");
+            setState((current) => received(current, reply));
+          }
+        },
+        () => {
+          if (!controller.signal.aborted) {
+            setRetryRead(false);
+            setState((current) => received(current, null));
+          }
+        },
+      );
+    };
+    const delay = state.reads === 0
+      ? 0
+      : initialRetry || awaitingJob || running || settling ? pollMs : phase2PollMs;
+    const timer = retryRead ? undefined : setTimeout(read, delay);
+    if (retryRead) read();
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [state.reads, awaitingJob, running, settling, computing, sending]);
+  }, [state.reads, initialRetry, retryRead, awaitingJob, running, settling, computing, sending]);
 
   async function send(address: string) {
     if (lock.current) return;
@@ -334,6 +339,7 @@ export function GithubLvAnalysis() {
         setState((current) => ({
           ...current,
           signedIn: false,
+          readError: "",
           loginNote: errorText(reply.body),
           submission: null,
           job: null,
@@ -373,7 +379,7 @@ export function GithubLvAnalysis() {
     }
   }
 
-  if (state.off || state.signedIn === null) return null;
+  if (state.off || (state.signedIn === null && !initialRetry)) return null;
   const { job, profile } = state;
   const failed = job?.status === "failed";
   const problem =
@@ -392,7 +398,11 @@ export function GithubLvAnalysis() {
       <p className="github-lv-notice">
         ★한 공고의 경쟁자 평균에 이름 없이 들어갑니다(3명 이상일 때)
       </p>
-      {state.signedIn === false ? (
+      {initialRetry ? (
+        <button type="button" disabled={retryRead} onClick={() => setRetryRead(true)}>
+          상태 다시 확인
+        </button>
+      ) : state.signedIn === false ? (
         <p className="github-lv-login">
           {state.loginNote}{" "}
           <Link href={signInUrl("/analysis")}>로그인, 회원가입</Link>
