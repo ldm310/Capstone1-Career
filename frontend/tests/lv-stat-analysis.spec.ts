@@ -1885,6 +1885,23 @@ test.describe("analysis screen", () => {
     await page.goto(postingStats);
     const card = page.locator(".saved-level-radar"),
       radar = page.getByTestId("saved-level-radar");
+    await expect(
+      page.locator(".posting-competency-card .saved-level-radar"),
+    ).toHaveCount(1);
+    await expect(
+      page.getByRole("img", { name: "기본 역량 7각형" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "역량 근거", exact: true }),
+    ).toHaveCount(0);
+    await expect(radar.locator("[data-analysis-axis]")).toHaveCount(4);
+    const highlight = radar.locator("[data-highlighted='true']");
+    await expect(highlight.locator(".analysis-lv-halo")).toHaveCount(1);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect(highlight.locator(".analysis-lv-pulse")).toHaveCSS(
+      "animation-iteration-count",
+      "infinite",
+    );
     const description =
       "프로그래밍 언어 활용: 내 LV 40.0, 경쟁자 평균 LV 50.0. 백엔드 개발: 내 LV 30.0, 경쟁자 평균 LV 45.0. " +
       "데이터베이스: 내 LV 60.0, 경쟁자 평균 LV 41.0. 인프라·배포·운영: 내 LV 20.0, 경쟁자 평균 LV 30.0";

@@ -14,7 +14,7 @@ import { LoadingSpinner } from "@/components/shared/loading-spinner";
 import { LinkLoadingIndicator } from "@/components/shared/link-loading-indicator";
 import { JobExtras, JobSummary } from "./job-summary";
 import { PersonalJobComparison } from "./personal-job-comparison";
-import { PostingCompetencies } from "./posting-competencies";
+import { PostingBasicRadar, PostingCompetencies } from "./posting-competencies";
 import {
   experienceJob,
   experienceBasicLevels,
@@ -203,8 +203,12 @@ export function JobDetail({
               data-source="EXAMPLE"
             >
               <PostingCompetencies
-                levels={experienceBasicLevels}
-                highlighted="B"
+                radar={
+                  <PostingBasicRadar
+                    levels={experienceBasicLevels}
+                    highlighted="B"
+                  />
+                }
                 items={experienceFocus}
                 example
               />

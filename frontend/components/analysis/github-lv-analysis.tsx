@@ -670,11 +670,11 @@ export function GithubLvRemoveControl({
 export function GithubLvResult({
   profile,
   previous,
-  showJobsLink = true,
+  showLinks = true,
 }: {
   profile: PublicProfile;
   previous: boolean;
-  showJobsLink?: boolean;
+  showLinks?: boolean;
 }) {
   return (
     <div className="github-lv-summary">
@@ -693,10 +693,12 @@ export function GithubLvResult({
           ...profile.categories[code],
         }))}
       />
-      <nav className="github-lv-links" aria-label="GitHub 분석 결과 메뉴">
-        {showJobsLink && <Link href="/jobs">공고별 LV 보기</Link>}
-        <Link href={analysisEvidenceHref}>역량 근거</Link>
-      </nav>
+      {showLinks && (
+        <nav className="github-lv-links" aria-label="GitHub 분석 결과 메뉴">
+          <Link href="/jobs">공고별 LV 보기</Link>
+          <Link href={analysisEvidenceHref}>역량 근거</Link>
+        </nav>
+      )}
     </div>
   );
 }

@@ -325,6 +325,14 @@
 .analysis-run-view.is-failed {
   max-width: 760px;
 }
+.analysis-run-view.has-evidence {
+  max-width: none;
+}
+.analysis-run-view .member-evidence {
+  margin-top: 24px;
+  padding: 0;
+  border: 0;
+}
 .analysis-run-heading {
   text-align: center;
 }
@@ -359,20 +367,23 @@
 .analysis-run-status p,
 .analysis-run-errors li {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
   gap: 4px 16px;
   margin: 0;
   padding: 6px 0;
   overflow-wrap: anywhere;
 }
-.analysis-run-status p:not(:has(strong)) {
-  justify-content: center;
+.analysis-run-status p {
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.analysis-run-errors li {
+  flex-wrap: wrap;
+  justify-content: space-between;
 }
 .analysis-run-status .analysis-run-note {
   border-top: 1px solid #dce6ed;
   padding-top: 12px;
-  text-align: center;
   font-size: 13px;
 }
 .analysis-run-status strong,

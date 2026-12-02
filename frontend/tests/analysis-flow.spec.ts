@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { demoBasicLvEvidence } from "@/mock/basic-lv-evidence";
 import { v2Profile } from "./fixtures/lv-stat-v2";
 import { mockPublicJobs } from "./public-jobs-fixture";
 
@@ -16,6 +17,9 @@ async function prepare(page: Page) {
   );
   await page.route("**/api/career", (route) =>
     route.fulfill({ json: { workspace: { runs: [], documents: [] } } }),
+  );
+  await page.route("**/api/lv-stat/evidence", (route) =>
+    route.fulfill({ json: { evidence: null } }),
   );
   await mockPublicJobs(page);
 }
@@ -40,6 +44,44 @@ test("GitHub starts at registration and PDF starts on the separate progress scre
   });
   const posts: unknown[] = [];
   const deletions: unknown[] = [];
+  await page.route("**/api/lv-stat/evidence", (route) =>
+    route.fulfill({
+      json: {
+        evidence: {
+          ...demoBasicLvEvidence,
+          analyzedAt: profile.analyzedAt,
+          categories: demoBasicLvEvidence.categories.map((category) =>
+            category.code === "L"
+              ? {
+                  ...category,
+                  items: [
+                    {
+                      id: "commits",
+                      label: "커밋 수",
+                      level: 3,
+                      value: 51,
+                      unit: "회",
+                      included: true,
+                      explanation: "분석에 반영된 커밋 수입니다.",
+                      sourceNote: "",
+                      details: [],
+                      sources: [
+                        {
+                          name: "synthetic-user/sample-project",
+                          value: 51,
+                          unit: "회",
+                          href: "https://github.com/synthetic-user/sample-project",
+                        },
+                      ],
+                    },
+                  ],
+                }
+              : category,
+          ),
+        },
+      },
+    }),
+  );
   await page.route("**/api/lv-stat/analysis", async (route) => {
     if (route.request().method() === "POST") {
       posts.push(route.request().postDataJSON());
@@ -125,10 +167,13 @@ test("GitHub starts at registration and PDF starts on the separate progress scre
     timeout: 12000,
   });
   await expect(card.locator("[data-analysis-axis]")).toHaveCount(7);
-  await expect(card.getByRole("link", { name: "역량 근거" })).toHaveAttribute(
-    "href",
-    "/analysis/evidence",
-  );
+  const tabs = page.getByRole("tablist", { name: "역량 카테고리" });
+  await expect(tabs.getByRole("tab")).toHaveCount(7);
+  await expect(
+    page.getByRole("link", { name: "synthetic-user/sample-project" }),
+  ).toBeVisible();
+  await expect(page.locator("[data-analysis-axis]")).toHaveCount(7);
+  await expect(card.getByRole("link", { name: "역량 근거" })).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "채용 공고 바로가기" }),
   ).toHaveAttribute("href", "/jobs");
@@ -136,6 +181,7 @@ test("GitHub starts at registration and PDF starts on the separate progress scre
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "GitHub 링크 삭제" }).click();
   await expect(card).toHaveCount(0);
+  await expect(tabs).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: "PDF 분석 완료" }),
   ).toBeVisible();
@@ -219,6 +265,11 @@ test("a registered GitHub account can resume the progress screen without a PDF",
   await page.reload();
   const screen = page.getByRole("region", { name: "분석 진행 중" });
   await expect(screen.getByRole("status")).toContainText("호출 한도 대기");
+  const githubStatus = screen.getByRole("status").locator("p").filter({
+    has: page.getByText("GitHub", { exact: true }),
+  });
+  await expect(githubStatus).toHaveCSS("flex-direction", "column");
+  await expect(githubStatus).toHaveCSS("align-items", "center");
   await expect(screen.getByRole("status")).toContainText(
     "호출 한도가 풀리면 자동으로 분석을 이어가요.",
   );

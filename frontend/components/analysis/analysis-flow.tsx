@@ -11,6 +11,7 @@ import {
   GithubLvResult,
   useGithubLvAnalysis,
 } from "./github-lv-analysis";
+import { MemberEvidence } from "./member-evidence";
 
 type Source = {
   id: string;
@@ -180,6 +181,7 @@ export function AnalysisFlow() {
       access === "checking" ||
       (member &&
         (busy || github.busy || (github.checking && sources.length === 0)));
+    const githubResult = !working && member ? github.result : null;
     const pdfFailed = sources.filter((source) => source.state === "failed");
     const githubFailure = member ? github.failedJob : null;
     const githubError = member ? github.runProblem : "";
@@ -202,7 +204,7 @@ export function AnalysisFlow() {
 
     return (
       <section
-        className={`analysis-flow analysis-run-view${working ? " is-running" : failed ? " is-failed" : ""}`}
+        className={`analysis-flow analysis-run-view${working ? " is-running" : failed ? " is-failed" : ""}${githubResult ? " has-evidence" : ""}`}
         aria-labelledby="analysis-run-title"
       >
         <header className="analysis-run-heading">
@@ -287,12 +289,15 @@ export function AnalysisFlow() {
         )}
         {!working && member && (
           <>
-            {github.result && (
-              <GithubLvResult
-                profile={github.result}
-                previous={github.previousResult}
-                showJobsLink={false}
-              />
+            {githubResult && (
+              <>
+                <GithubLvResult
+                  profile={githubResult}
+                  previous={github.previousResult}
+                  showLinks={false}
+                />
+                <MemberEvidence key={githubResult.jobId} embedded />
+              </>
             )}
             {done > 0 && (
               <div className="analysis-run-pdf">

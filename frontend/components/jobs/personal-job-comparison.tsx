@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { evidenceHref } from "@/lib/lv-evidence-navigation";
 import { signInUrl } from "@/lib/login-destination";
 import { currentFindings } from "@/lib/workspace-selectors";
 import {
@@ -17,15 +16,12 @@ import {
 } from "@/lib/job-evidence";
 import type { Workspace } from "@/types/workspace";
 import type { SkillReview } from "@/types/growth";
-import type {
-  DisplayPostingRow,
-  PublicPostingLevels,
-  PublicProfile,
-} from "@/types/lv-public";
+import type { DisplayPostingRow, PublicPostingLevels } from "@/types/lv-public";
+import type { LvCategoryCode } from "@/types/lv-stat";
 import type { PostingLevels } from "@/types/posting-level";
 import type { PostingFocus, PublicJob } from "@/types/public-job";
 import { SavedLevelRadar } from "./saved-level-radar";
-import { RadarPoint } from "./radar-point";
+import { RadarAxisHighlight, RadarPoint } from "./radar-point";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
 import { PostingCompetencies, postingHighlight } from "./posting-competencies";
 
@@ -38,7 +34,6 @@ interface Result {
   jobId: string;
   viewer: "visitor" | "member";
   keywords: PostingKeyword[];
-  example: boolean;
   sourceCount: number;
   rows: PersonalKeyword[];
   error?: string;
@@ -47,35 +42,43 @@ interface Result {
   levelError?: string;
   focus?: PostingFocus[];
   focusError?: boolean;
-  profile?: PublicProfile;
 }
 
-function EvidenceRadar({ rows }: { rows: PersonalKeyword[] }) {
+function EvidenceRadar({
+  rows,
+  highlighted,
+}: {
+  rows: PersonalKeyword[];
+  highlighted: LvCategoryCode;
+}) {
   const hasLevels = rows.some(
     (row) => hasVisibleSkillCategory(row.categoryCodes) && row.assessed,
   );
-  const axes = skillCategories.map((category) => {
+  const axes = skillCategories.flatMap((category) => {
     const items = rows.filter((row) =>
       row.categoryCodes.includes(category.code),
     );
+    if (!items.length) return [];
     const scored = items.filter((row) => row.myLevel !== null);
     const linked = items.filter((row) => row.evidence.length).length;
-    return {
-      ...category,
-      total: items.length,
-      linked,
-      value: hasLevels
-        ? scored.length
-          ? Math.round(
-              scored.reduce((sum, row) => sum + row.myLevel!, 0) /
-                scored.length,
-            )
-          : null
-        : items.length
-          ? Math.round((linked / items.length) * 100)
-          : null,
-    };
+    return [
+      {
+        ...category,
+        total: items.length,
+        linked,
+        value: hasLevels
+          ? scored.length
+            ? Math.round(
+                scored.reduce((sum, row) => sum + row.myLevel!, 0) /
+                  scored.length,
+              )
+            : null
+          : Math.round((linked / items.length) * 100),
+      },
+    ];
   });
+  const primary = axes.find(({ code }) => code === highlighted) ?? axes[0];
+  if (!primary) return <SavedLevelRadar levels={[]} />;
   const point = (index: number, value: number) => {
     const angle = (index / axes.length) * 2 * Math.PI - Math.PI / 2;
     return {
@@ -104,94 +107,119 @@ function EvidenceRadar({ rows }: { rows: PersonalKeyword[] }) {
         </h4>
         <p>{label}</p>
       </header>
-      <svg
-        viewBox="0 0 460 350"
-        role="group"
-        aria-label={`${label}. ${axes.map((axis) => `${axis.name}: ${axis.value === null ? "평가 자료 없음" : axis.value}${hasLevels ? "" : `, 후보 ${axis.linked}/${axis.total}개`}`).join(". ")}`}
-      >
-        <title>{label}</title>
-        {[20, 40, 60, 80, 100].map((tick) => (
-          <polygon
-            key={tick}
-            points={polygon(axes.map(() => tick))}
-            fill="none"
-            stroke="#dce6ee"
-          />
-        ))}
-        {axes.map((axis, index) => {
-          const edge = point(index, 102),
-            text = point(index, 137);
-          return (
-            <g key={axis.code}>
-              <line
-                x1="230"
-                y1="175"
-                x2={edge.x}
-                y2={edge.y}
-                stroke="#e6edf2"
-              />
-              <text
-                x={text.x}
-                y={text.y}
-                textAnchor={
-                  Math.abs(text.x - 230) < 8
-                    ? "middle"
-                    : text.x > 230
-                      ? "start"
-                      : "end"
-                }
-                fontSize="11"
-                fill="#4a6072"
-              >
-                {axis.label.map((line, i) => (
-                  <tspan key={line} x={text.x} dy={i ? 14 : 0}>
-                    {line.replaceAll("·", ", ")}
-                  </tspan>
-                ))}
-              </text>
-            </g>
-          );
-        })}
-        {hasLevels ? (
-          <polyline
-            points={axes
-              .flatMap((axis, index) => {
-                if (axis.value === null) return [];
-                const p = point(index, axis.value * 1.02);
-                return [`${p.x},${p.y}`];
-              })
-              .join(" ")}
-            fill="none"
-            stroke="#315e7e"
-            strokeWidth="2"
-          />
-        ) : (
-          <polygon
-            points={polygon(axes.map((axis) => axis.value))}
-            fill="#315e7e"
-            fillOpacity=".15"
-            stroke="#315e7e"
-            strokeWidth="2"
-          />
-        )}
-        {axes.map((axis, index) => {
-          if (axis.value === null) return null;
-          const p = point(index, axis.value * 1.02);
-          return (
-            <RadarPoint
-              key={axis.code}
-              x={p.x}
-              y={p.y}
-              color="#315e7e"
-              category={axis.name.replaceAll("·", ", ")}
-              series={hasLevels ? "내" : "근거 후보 연결률"}
-              unit={hasLevels ? "LV" : "%"}
-              score={axis.value}
-              viewWidth={460}
+      {axes.length >= 3 ? (
+        <svg
+          viewBox="0 0 460 350"
+          role="group"
+          aria-label={`${label}. ${axes.map((axis) => `${axis.name}: ${axis.value === null ? "평가 자료 없음" : axis.value}${hasLevels ? "" : `, 후보 ${axis.linked}/${axis.total}개`}`).join(". ")}`}
+        >
+          <title>{label}</title>
+          {[20, 40, 60, 80, 100].map((tick) => (
+            <polygon
+              key={tick}
+              points={polygon(axes.map(() => tick))}
+              fill="none"
+              stroke="#dce6ee"
             />
-          );
-        })}
-      </svg>
+          ))}
+          {axes.map((axis, index) => {
+            const edge = point(index, 102),
+              text = point(index, 137);
+            return (
+              <g
+                key={axis.code}
+                data-analysis-axis={axis.code}
+                data-highlighted={axis.code === primary.code || undefined}
+              >
+                <line
+                  x1="230"
+                  y1="175"
+                  x2={edge.x}
+                  y2={edge.y}
+                  stroke="#e6edf2"
+                />
+                {axis.code === primary.code && (
+                  <RadarAxisHighlight x={edge.x} y={edge.y} />
+                )}
+                <text
+                  x={text.x}
+                  y={text.y}
+                  textAnchor={
+                    Math.abs(text.x - 230) < 8
+                      ? "middle"
+                      : text.x > 230
+                        ? "start"
+                        : "end"
+                  }
+                  fontSize="11"
+                  fill={axis.code === primary.code ? "#165774" : "#4a6072"}
+                  fontWeight={axis.code === primary.code ? 750 : undefined}
+                >
+                  {axis.label.map((line, i) => (
+                    <tspan key={line} x={text.x} dy={i ? 14 : 0}>
+                      {line.replaceAll("·", ", ")}
+                    </tspan>
+                  ))}
+                </text>
+              </g>
+            );
+          })}
+          {hasLevels ? (
+            <polyline
+              data-analysis-result=""
+              points={axes
+                .flatMap((axis, index) => {
+                  if (axis.value === null) return [];
+                  const p = point(index, axis.value * 1.02);
+                  return [`${p.x},${p.y}`];
+                })
+                .join(" ")}
+              fill="none"
+              stroke="#315e7e"
+              strokeWidth="2"
+            />
+          ) : (
+            <polygon
+              data-analysis-result=""
+              points={polygon(axes.map((axis) => axis.value))}
+              fill="#315e7e"
+              fillOpacity=".15"
+              stroke="#315e7e"
+              strokeWidth="2"
+            />
+          )}
+          {axes.map((axis, index) => {
+            if (axis.value === null) return null;
+            const p = point(index, axis.value * 1.02);
+            return (
+              <RadarPoint
+                key={axis.code}
+                x={p.x}
+                y={p.y}
+                color="#315e7e"
+                category={axis.name.replaceAll("·", ", ")}
+                series={hasLevels ? "내" : "근거 후보 연결률"}
+                unit={hasLevels ? "LV" : "%"}
+                score={axis.value}
+                viewWidth={460}
+                kind="mine"
+              />
+            );
+          })}
+        </svg>
+      ) : (
+        <p className="personal-comparison-note">
+          {axes
+            .map(
+              ({ name, value }) =>
+                `${name} ${value === null ? "평가 자료 없음" : hasLevels ? `LV ${value}` : `${value}%`}`,
+            )
+            .join(", ")}
+        </p>
+      )}
+      <div className="posting-competency-highlight">
+        <i aria-hidden="true" /> 공고 핵심 축 <strong>{primary.name}</strong>
+      </div>
       <ul className="personal-comparison-notes">
         {hasLevels ? (
           <li>평가가 완료된 역량 문장, 키워드만 평균에 포함합니다.</li>
@@ -271,7 +299,6 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
             ? focus.data.items
             : [],
         focusError: jobId.startsWith("be:") && !focus?.response.ok,
-        example: keywordData?.data.source === "EXAMPLE",
         keywordError: !keywordData?.response.ok
           ? "공고의 역량 키워드를 불러오지 못했습니다."
           : undefined,
@@ -285,7 +312,6 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
         return;
       }
       current.viewer = "member";
-      const profileRequest = read("/api/lv-stat/analysis").catch(() => null);
       // 회원이면 늘 공고별 LV를 묻는다. 분류 버전은 공고 문장 답에 있을 때만 붙인다(저장된 LV(RDS) 길에서만 쓴다).
       const version = keywordData?.data.version;
       try {
@@ -320,16 +346,11 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
         current.levelError = "저장된 LV를 불러오지 못했습니다.";
       }
       if (controller.signal.aborted) return;
-      const [career, growth, profile] = await Promise.allSettled([
+      const [career, growth] = await Promise.allSettled([
         read("/api/career"),
         read("/api/growth"),
-        profileRequest,
       ]);
       if (controller.signal.aborted) return;
-      if (profile.status === "fulfilled" && profile.value?.response.ok) {
-        const saved = profile.value.data.profile as PublicProfile | null;
-        if (saved?.categories) current.profile = saved;
-      }
       if (
         career.status !== "fulfilled" ||
         !career.value.response.ok ||
@@ -365,7 +386,6 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
           viewer: "visitor",
           keywords: [],
           rows: [],
-          example: false,
           sourceCount: 0,
           error: "역량 비교 정보를 불러오지 못했습니다.",
         });
@@ -376,6 +396,14 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
   // 분석 결과로 계산한 답(LV_STAT)은 공고 문장과 관계없이 우리 줄 기록에서 나온다. 그래서 공고 문장 키워드를 읽지 못했거나
   // 분류된 문장이 없다는 줄은 보이지 않는다.
   const fromAnalysis = current?.saved?.source === "LV_STAT";
+  const highlighted = postingHighlight(job, current?.keywords ?? []);
+  const requiredCategories = skillCategories
+    .filter(({ code }) =>
+      current?.keywords.some(({ categoryCodes }) =>
+        categoryCodes.includes(code),
+      ),
+    )
+    .map(({ code }) => code);
   const retry = () => setAttempt((value) => value + 1);
   return (
     <section
@@ -388,15 +416,36 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
       ) : (
         <>
           <PostingCompetencies
-            levels={Object.fromEntries(
-              Object.entries(current.profile?.categories ?? {}).map(
-                ([code, category]) => [code, category.lv],
-              ),
-            )}
-            highlighted={postingHighlight(job, current.keywords)}
+            radar={
+              current.saved ? (
+                <SavedLevelRadar
+                  levels={current.saved.levels}
+                  labels={current.saved.axes ? undefined : current.saved.labels}
+                  axes={current.saved.axes}
+                  reference={current.saved.reference}
+                  highlighted={highlighted}
+                  hints={
+                    current.saved.mapping?.status === "not_mapped_yet"
+                      ? [notMappedYet]
+                      : undefined
+                  }
+                />
+              ) : current.sourceCount > 0 && current.rows.length > 0 ? (
+                <EvidenceRadar rows={current.rows} highlighted={highlighted} />
+              ) : (
+                <SavedLevelRadar
+                  levels={[]}
+                  highlighted={highlighted}
+                  pendingCategories={
+                    requiredCategories.length
+                      ? requiredCategories
+                      : (job.skillCategories ?? [])
+                  }
+                />
+              )
+            }
             items={current.focus ?? []}
             focusError={current.focusError}
-            loginUrl={current.viewer === "visitor" ? loginUrl : undefined}
           />
           {current.error ? (
             <div className="personal-comparison-message" role="alert">
@@ -418,34 +467,9 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
               <Link href="/analysis">자료 등록, 분석</Link>
             </div>
           ) : (
-            <>
-              {current.saved ? (
-                <SavedLevelRadar
-                  evidenceHref={
-                    fromAnalysis &&
-                    !current.example &&
-                    !params.has("demo") &&
-                    !current.saved.sources.some((source) => source.simulated)
-                      ? evidenceHref(jobId)
-                      : undefined
-                  }
-                  levels={current.saved.levels}
-                  labels={current.saved.axes ? undefined : current.saved.labels}
-                  axes={current.saved.axes}
-                  reference={current.saved.reference}
-                  hints={
-                    current.saved.mapping?.status === "not_mapped_yet"
-                      ? [notMappedYet]
-                      : undefined
-                  }
-                />
-              ) : (
-                !!current.rows.length && <EvidenceRadar rows={current.rows} />
-              )}
-              <div className="personal-comparison-footer">
-                <Link href="/analysis">자료 추가</Link>
-              </div>
-            </>
+            <div className="personal-comparison-footer">
+              <Link href="/analysis">자료 추가</Link>
+            </div>
           )}
           {current.keywordError && !fromAnalysis && (
             <p className="personal-comparison-note" role="status">

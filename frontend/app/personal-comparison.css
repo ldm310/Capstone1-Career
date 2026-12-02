@@ -141,10 +141,22 @@
   display: none;
 }
 .posting-competencies [data-analysis-result],
-.posting-competencies [data-analysis-point] {
+.posting-competencies [data-analysis-point],
+.posting-competencies [data-series-point] {
   transform-box: view-box;
   transform-origin: 50% 49.5%;
   animation: posting-radar-in 750ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.posting-competencies .personal-radar-card {
+  max-width: none;
+  margin: 0;
+}
+.posting-competencies :is(.personal-radar-card, .saved-level-radar) svg {
+  max-width: 450px;
+}
+.posting-competencies .personal-comparison-note [data-highlighted="true"] {
+  color: #165774;
+  font-weight: 700;
 }
 .posting-competencies .analysis-lv-pulse {
   opacity: 0.45;
@@ -375,6 +387,7 @@
   .posting-competency-card,
   .posting-competencies [data-analysis-result],
   .posting-competencies [data-analysis-point],
+  .posting-competencies [data-series-point],
   .posting-competencies .analysis-lv-pulse,
   .posting-focus-track > span {
     animation: none;
@@ -400,17 +413,17 @@
   margin: 0 auto 12px;
   padding: 0;
 }
-.personal-radar-card h4 {
+:is(.personal-radar-card, .saved-level-radar) h4 {
   font-size: 18px;
   font-weight: 650;
   margin-bottom: 6px;
 }
-.personal-radar-card header p {
+:is(.personal-radar-card, .saved-level-radar) header p {
   font-size: 13px;
   color: #536c80;
   line-height: 1.8;
 }
-.personal-radar-card svg {
+:is(.personal-radar-card, .saved-level-radar) svg {
   width: 100%;
   max-width: 500px;
   height: auto;
