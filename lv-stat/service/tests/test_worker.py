@@ -262,7 +262,9 @@ class QueueTest(Base):
         worker.write_json(os.path.join(deleted, member + ".json"), {"through": "invalid"})
         skip = set()
         with self.assertLogs(worker.log, level="ERROR"):
-            claimed, _ = worker._claim_next(self.dirs, skip)
+            with self.assertRaises(worker.ClaimFailed):
+                worker._claim_next(self.dirs, skip)
+        claimed, _ = worker._claim_next(self.dirs, skip)
         self.assertEqual(claimed, second_name)
         self.assertEqual(skip, {first_name})
 
