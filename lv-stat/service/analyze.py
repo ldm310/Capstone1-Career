@@ -20,6 +20,7 @@ analyze(job, work_root, deadline, progress)가 CONTRACT.md의 profile 2판(1단�
 - phase2=True이면 자료를 후속 계산에 넘긴다. 기본 작업자는 기술별 계산까지 끝난 프로필과 관측을 게시한다.
 """
 import ast
+import hashlib
 import json
 import logging
 import math
@@ -144,12 +145,13 @@ def _disk_free(path):
 
 
 def _activity(pid, out, err):
-    # Linux 배포에서는 CPU를 쓰는 조용한 계산·자식 git도 정상 진행으로 본다.
+    # 새 세션의 git 리더는 조용한 index-pack 자식을 기다릴 수 있다. 살아 있는 자식 CPU도 함께 샘플링한다.
     try:
-        fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
-        cpu = tuple(fields[11:15])  # utime, stime, cutime, cstime
-    except (OSError, IndexError, UnicodeError):
-        cpu = ()
+        stats = subprocess.run(['/bin/ps', '-g', str(pid), '-o', 'pid=,time='], capture_output=True,
+                               env={'LC_ALL': 'C'}, timeout=2)
+        cpu = stats.stdout if stats.returncode == 0 else b''
+    except (OSError, subprocess.TimeoutExpired):
+        cpu = b''
     return cpu, os.fstat(out.fileno()).st_size, os.fstat(err.fileno()).st_size
 
 
@@ -190,7 +192,7 @@ def _spawn(argv, env, timeout, poll=None, watch=None):
                     pass
                 p.wait()
         out.seek(0)
-        err.seek(0)
+        err.seek(max(0, os.fstat(err.fileno()).st_size - 4 * TAIL))
         return DISK_LOW if low else rc, out.read().decode('utf-8', 'replace'), err.read().decode('utf-8', 'replace')
 
 
@@ -230,7 +232,7 @@ def clone(full_name, dest, big, timeout, run=None):
     dest를 지운다)"""
     s2 = _s2lib()
     argv = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.file.allow=never', 'clone', '--no-checkout', '--no-tags',
-            '--quiet', '--filter=blob:none' if big else '--filter=blob:limit=1m', f'https://github.com/{full_name}.git', dest]
+            '--progress' if timeout is None else '--quiet', '--filter=blob:none' if big else '--filter=blob:limit=1m', f'https://github.com/{full_name}.git', dest]
     if run is None:
         rc, _, err = _spawn(argv, s2.GENV, timeout, watch=os.path.dirname(os.path.abspath(dest)))
     else:
@@ -597,13 +599,45 @@ def profile_v2(job, login, repos, categories, variables, ai_tool, D, phase2):
                 phase2=phase2, usedTechs=[], detectable={}, aiTool=dict(ai_tool), categories=cats)
 
 
+def phase2_source_digest(home, profile):
+    """완료한 1단계의 입력 목록과 내용을 고정한다. 파일을 작은 블록으로 읽어 큰 색인도 검증한다."""
+    root = Path(home)
+    idx = Path('index', PID)
+    person_path = idx / 'person.json'
+    person = _load_json(root / person_path)
+    keys = person.get('repo_keys') if isinstance(person, dict) else None
+    message = '기술별 계산에 필요한 원본을 확인하지 못했습니다. 다시 요청해 주세요.'
+    if (not isinstance(keys, list) or not all(isinstance(k, str) and re.fullmatch(r'[0-9]+-[A-Za-z0-9._-]+', k) for k in keys)
+            or len(set(keys)) != len(keys) or len(keys) != profile['repos']['analyzed']):
+        raise UserError(message)
+    paths = [Path('people.json'), person_path]
+    if 'ruleRevision' in profile:
+        paths.extend([Path(review_pipeline.SNAPSHOT), Path(review_pipeline.OBSERVATION)])
+    for key in keys:
+        if not (root / 'repos' / key / '.git' / 'objects').is_dir():
+            raise UserError(message)
+        paths.extend([idx / (key + '.json'), Path('repos', key, '.git', 'HEAD')])
+    paths.extend(Path('out', PID, f'final-{key}.json') for key in VARS_OF)
+    digest = hashlib.sha256()
+    try:
+        for path in paths:
+            content = hashlib.sha256()
+            with (root / path).open('rb') as stream:
+                while block := stream.read(256 * 1024):
+                    content.update(block)
+            digest.update(os.fsencode(path) + b'\0' + content.digest())
+    except OSError as e:
+        raise UserError(message) from e
+    return digest.hexdigest()
+
+
 def _write_phase2(home, job, profile=None, *, full=False):
     """2단계 상태 파일(<home>/PHASE2_STATE)을 lines.write_json으로 쓴다: 같은 폴더의 mkstemp 임시 파일(0600)에 다 쓰고 fsync한 뒤
     os.replace로 바꾸고, 실패하면 임시 파일을 지운다(반쯤 쓴 파일을 2단계가 읽지 않게)."""
     state = dict(schema=PHASE2_SCHEMA, jobId=str(job['id']), namespace=job['namespace'], subjectId=job['subjectId'],
                  queuedAt=now_iso(), usedS=0, step='start', queue=[], next=0)
     if full:
-        state['fullAccount'] = True
+        state.update(fullAccount=True, sourceDigest=phase2_source_digest(home, profile))
     if profile is not None and 'ruleRevision' in profile:
         state.update(ruleRevision=profile['ruleRevision'], analyzedAt=profile['analyzedAt'])
     lines.write_json(os.path.join(home, PHASE2_STATE), state)

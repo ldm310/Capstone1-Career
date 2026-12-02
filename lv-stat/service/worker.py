@@ -1,6 +1,6 @@
 """lv-stat 스테이징: 분석 작업자. 웹이 만든 요청 파일(jobs/<id>.json)을 하나씩 집어 analyze로 분석하고 결과를 쓴다. 2026-11-27 첫 판.
 
-python3 -I -u worker.py --data-dir <CAREER_DATA_DIR>/lv-stat [--once] [--max-minutes 20] [--poll 5] [--self-check]
+python3 -I -u worker.py --data-dir <CAREER_DATA_DIR>/lv-stat [--once] [--max-minutes N] [--poll 5] [--self-check]
 python3 -I -u worker.py --data-dir <CAREER_DATA_DIR>/lv-stat --map-postings [--retry-failed]
 - 파일 형식은 CONTRACT.md. 요청은 queued → running(stage·progress·startedAt) → done(profileKey·finishedAt) | failed(error).
   error는 실패에만 쓴다(null로 쓰지 않음). 모든 쓰기는 같은 폴더의 임시 파일에 쓴 뒤 os.replace로 바꾼다.
@@ -197,6 +197,10 @@ def recover(dirs):
         if isinstance(profile, dict) and profile.get('phase2') == 'running':
             try:
                 job_id = profile.get('jobId')
+                if isinstance(job_id, str) and job_id in keep:
+                    # 전체 계정의 진행 중 초안은 작업 폴더에서 재개한다. 구판 복구로 그 자료를 소비하지 않는다.
+                    write_json(path, dict(profile, phase2='skipped'))
+                    continue
                 if isinstance(job_id, str) and JOB_ID.fullmatch(job_id):
                     home = os.path.join(dirs.work, job_id)
                     try:
@@ -281,7 +285,7 @@ def _calculate(dirs, home, request, deadline, progress, analyze_fn):
     if profile is None or profile.get('phase2') != 'done':
         raise UserError('기술별 계산을 마치지 못했습니다. 다시 시도해 주세요.')
     profile['_reviewObservation'] = read_json(os.path.join(home, A.review_pipeline.FINAL_OBSERVATION))
-    if profile['_reviewObservation'] is None:
+    if not review_store.complete_account_publication(profile, profile['_reviewObservation']):
         raise UserError('분석 근거를 확인하지 못했습니다. 다시 시도해 주세요.')
     return profile, True
 

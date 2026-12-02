@@ -235,8 +235,9 @@ class Phase2Test(unittest.TestCase):
 
     def test_full_account_computes_all_batches_after_ten_minutes(self):
         case = self.prepare(PEOPLE, LINES)
+        analyze._write_phase2(case.home, case.job, case.p1, full=True)
         state_path = os.path.join(case.home, analyze.PHASE2_STATE)
-        worker.write_json(state_path, dict(read_json(state_path), fullAccount=True, usedS=700))
+        worker.write_json(state_path, dict(read_json(state_path), usedS=700))
         draft = os.path.join(case.home, "draft-profile.json")
         worker.write_json(draft, case.p1)
         case.profile = draft
@@ -245,6 +246,22 @@ class Phase2Test(unittest.TestCase):
         self.assertEqual((state, profile["phase2"]), ("done", "done"))
         self.assertIsNotNone(profile["categories"]["B"]["byTech"]["FastAPI"]["lv"])
         self.assertIsNotNone(profile["categories"]["B"]["byTech"]["Express"]["lv"])
+
+    def test_full_phase2_rejects_missing_or_corrupt_phase1_inputs(self):
+        for n, (relative, corrupt) in enumerate((("out/P01/final-db.json", False),
+                                                 ("index/P01/01-api.json", False),
+                                                 ("index/P01/01-api.json", True))):
+            with self.subTest(path=relative, corrupt=corrupt):
+                case = self.prepare(PEOPLE[:2], LINES, sub="lost-" + str(n))
+                analyze._write_phase2(case.home, case.job, case.p1, full=True)
+                path = os.path.join(case.home, relative)
+                if corrupt:
+                    worker.write_json(path, {})
+                else:
+                    os.remove(path)
+                with self.assertRaises(analyze.UserError):
+                    self.go(case)
+                self.assertEqual(read_json(case.profile)["phase2"], "running")
 
     def test_budget_cut_leaves_null_entries(self):
         with self.assertLogs("phase2", "WARNING"):                                     # 시간 상한도 작업자 로그에 남긴다

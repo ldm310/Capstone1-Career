@@ -467,6 +467,8 @@ def run(home, profile_path, lines_dir, should_yield, write_json, defs_path=None,
     p1 = _profile_of(profile_path, job_id, st)
     if p1 is None:
         return _stale(home)
+    if st.get('fullAccount') and A.phase2_source_digest(home, p1) != st.get('sourceDigest'):
+        raise A.UserError('기술별 계산 원본이 달라졌습니다. 다시 요청해 주세요.')
     if st['step'] == 'start':
         if not st.get('fullAccount') and left() <= 0:
             log.warning('2단계 시간 상한: 꼬리표 전에 씀 %.1f초', used0)

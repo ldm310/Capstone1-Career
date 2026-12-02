@@ -208,6 +208,23 @@ class ReviewWorkerTest(unittest.TestCase):
         self.assertEqual(self.receipt(cmd["requestId"])["code"], "job_failed")
         self.assertEqual(read(self.root / "profiles" / (self.member + ".json")), before)
 
+    def test_full_recovery_requires_completed_matching_observation(self):
+        for phase, change, done in (("running", {}, False), ("done", None, False), ("done", {"phase2": "cut"}, False),
+                                    ("done", {"ruleRevision": 2}, False), ("done", {"analyzedAt": "2000-01-01T00:00:00Z"}, False),
+                                    ("done", {}, True)):
+            with self.subTest(phase=phase, change=change):
+                job = self.job(status="running", fullAccount=True)
+                ob = dict(self.ob, jobId=job["id"], phase2="done")
+                self.profile(job, ob, phase=phase)
+                path = self.store / "members" / self.member / (job["id"] + ".json")
+                if change is None:
+                    path.unlink()
+                else:
+                    save(path, dict(ob, **change))
+                worker.recover(self.dirs)
+                status = read(self.root / "jobs" / (job["id"] + ".json"))["status"]
+                self.assertEqual(status, "done" if done else "queued")
+
     def test_after_profile_publication_before_done_recovers(self):
         self.send()
         receipt = self.receipt()

@@ -789,6 +789,10 @@ class AnalyzeTest(unittest.TestCase):
             self.fail("시간을 넘기면 손주 프로세스까지 끝내야 한다(os.killpg)")
 
     # ---------------- 분석
+    def index_page(self, full, clone):
+        tip = git_run(["-C", clone.srcs[full], "rev-parse", "HEAD"], self.genv).strip()
+        return index_commits(full, tip)
+
     def test_full_account_resumes_validated_clones_after_twenty_minutes(self):
         job, clock = new_job(), Clock()
         repos = [dict(full_name="tester/" + key, default_branch="main", owned=True, size=1)
@@ -798,7 +802,7 @@ class AnalyzeTest(unittest.TestCase):
                             "tester/untouched": self.make_src("untouched", [(OTHER_EMAIL, "other", {"other.rb": "puts 1"})])},
                            self.genv)
         for repo in repos:
-            for path in (index_commits(repo["full_name"]), pulls(repo["full_name"])):
+            for path in (self.index_page(repo["full_name"], local), pulls(repo["full_name"])):
                 self.api.routes[path] = (200, [], {})
         attempts = []
 
@@ -826,6 +830,48 @@ class AnalyzeTest(unittest.TestCase):
             rc, _, _ = analyze._spawn(args + ["import time; time.sleep(5)"], {}, None)
             self.assertIsNone(rc)
 
+    def test_active_quiet_grandchild_survives_until_it_completes(self):
+        # git clone과 같이 리더는 기다리고, 손주가 오랫동안 조용히 CPU를 쓴다.
+        inner = "import time; end = time.monotonic() + 3.5\nwhile time.monotonic() < end: pass"
+        leader = "import subprocess, sys; subprocess.run([sys.executable, '-c', sys.argv[1]], check=True)"
+        with mock.patch.object(analyze, "OPERATION_S", 1.7), mock.patch.object(analyze, "POLL_S", 0.1):
+            rc, _, _ = analyze._spawn([sys.executable, "-I", "-B", "-c", leader, inner], {}, None)
+        self.assertEqual(rc, 0)
+
+    def test_strict_index_queries_the_cloned_tip_after_the_remote_branch_moves(self):
+        full = "tester/replaced"
+        src = self.make_src("replaced", [(OTHER_EMAIL, "original", {"owned.py": "x = 1\n"})])
+        sha = git_run(["-C", src, "rev-parse", "HEAD"], self.genv).strip()
+        local = LocalClone({full: src}, self.genv)
+        def clone(*args):
+            cloned = local(*args)
+            git_run(["-C", src, "-c", "user.email=fixture@example.invalid", "commit", "--amend", "-qm", "replacement"],
+                    self.genv)
+            return cloned
+        self.api.routes[index_commits(full)] = (200, [], {})
+        self.api.routes[index_commits(full, sha)] = (200, [{"sha": sha}], {})
+        repo = dict(full_name=full, default_branch="main", owned=False, size=1)
+        with mock.patch.object(analyze, "discover", return_value=("tester", [repo])):
+            profile = analyze.analyze(new_job(), self.work, None, Progress(), clone_fn=clone)
+        self.assertEqual(profile['repos']['analyzed'], 1)
+        self.assertIn(index_commits(full, sha), self.api.seen)
+        self.assertNotIn(index_commits(full), self.api.seen)
+
+    def test_strict_index_rejects_failed_pr_history_reads(self):
+        import s2_index
+        src = self.make_src("merges", PY_COMMITS)
+        git_run(["-C", src, "checkout", "-qb", "topic"], self.genv)
+        git_run(["-C", src, "-c", "user.email=fixture@example.invalid", "commit", "-qm", "topic", "--allow-empty"], self.genv)
+        git_run(["-C", src, "checkout", "-q", "main"], self.genv)
+        git_run(["-C", src, "-c", "user.email=fixture@example.invalid", "merge", "--no-ff", "-qm",
+                 "Merge pull request #12", "topic"], self.genv)
+        original = s2_index.L.git
+        for operation in (("log", "--merges"), ("rev-list",)):
+            def fail(d, *args, **kwargs):
+                return (128, b"") if args[:len(operation)] == operation else original(d, *args, **kwargs)
+            with self.subTest(operation=operation), mock.patch.object(s2_index.L, "git", fail), self.assertRaises(RuntimeError):
+                s2_index.commits_of(src, ["HEAD"], set(), "tester", strict=True)
+
     def test_full_worker_publishes_only_completed_draft_and_resumes_index(self):
         import worker
         job = new_job()
@@ -840,10 +886,10 @@ class AnalyzeTest(unittest.TestCase):
         clone = LocalClone({"tester/first": self.make_src("first", PY_COMMITS),
                             "tester/second": self.make_src("second", GO_COMMITS)}, self.genv)
         for repo in repos:
-            for url in (index_commits(repo['full_name']), pulls(repo['full_name'])):
+            for url in (self.index_page(repo['full_name'], clone), pulls(repo['full_name'])):
                 self.api.routes[url] = (200, [], {})
         calls = []
-        first_page = index_commits("tester/first")
+        first_page = self.index_page("tester/first", clone)
         def limited_once():
             self.api.routes[first_page] = (200, [], {})
             return 429, {}, {"X-RateLimit-Reset": str(int(time.time()) + 2)}
@@ -881,7 +927,7 @@ class AnalyzeTest(unittest.TestCase):
         src = self.make_src("project", PY_COMMITS)
         repos = [dict(full_name="tester/" + key, default_branch="main", owned=True, size=1) for key in ("one", "two")]
         clone = LocalClone({"tester/one": src}, self.genv)
-        for path in (index_commits("tester/one"), pulls("tester/one")):
+        for path in (self.index_page("tester/one", clone), pulls("tester/one")):
             self.api.routes[path] = (200, [], {})
         with mock.patch.object(analyze, "discover", return_value=("tester", repos)):
             with self.assertRaises(analyze.UserError):

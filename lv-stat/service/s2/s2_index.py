@@ -336,6 +336,8 @@ def commits_of(d, refs, own, login, partial=None, strict=False):
                         ai_coauthor=bool(AI_COAUTHOR.search(body)), files=files))
     # PR 번호: 'Merge pull request #N' 머지 커밋의 두 부모 사이 커밋, 제목 끝 '(#N)'
     rc, out = L.git(d, 'log', '--merges', '--format=%H%x1f%s%x1f%P', *refs, timeout=600)
+    if strict and rc != 0:
+        raise RuntimeError('PR 머지 기록 읽기 실패')
     pr_of = {}
     for line in out.decode('utf-8', errors='replace').splitlines():
         f = line.split('\x1f')
@@ -345,6 +347,8 @@ def commits_of(d, refs, own, login, partial=None, strict=False):
         ps = f[2].split()
         if mo and len(ps) == 2:
             rc2, o2 = L.git(d, 'rev-list', f'{ps[0]}..{ps[1]}', timeout=120)
+            if strict and rc2 != 0:
+                raise RuntimeError('PR 커밋 범위 읽기 실패')
             for s in o2.decode().split():
                 pr_of.setdefault(s, int(mo.group(1)))
     for c in res:
@@ -432,7 +436,8 @@ def index_repo(pid, login, r, strict=False):
         refs = [dict(name='HEAD', ref='HEAD', sha=out.decode().strip())]
     own = set()
     for x in refs:
-        own.update(api_shas(f"repos/{r['full_name']}/commits?author={G.q(login)}&sha={G.q(x['name'] if x['name'] != 'HEAD' else r['default_branch'])}&per_page=100", strict))
+        revision = x['sha'] if strict else (x['name'] if x['name'] != 'HEAD' else r['default_branch'])
+        own.update(api_shas(f"repos/{r['full_name']}/commits?author={G.q(login)}&sha={G.q(revision)}&per_page=100", strict))
     partial = prefetch_mine(d, [x['ref'] for x in refs], own, login) if L.is_partial(d) else None
     cs = commits_of(d, [x['ref'] for x in refs], own, login, partial, strict)
     own_shas = {c['sha'] for c in cs if c['own']}
