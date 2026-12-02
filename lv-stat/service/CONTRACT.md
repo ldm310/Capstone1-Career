@@ -32,6 +32,10 @@
  "input": "<사용자가 넣은 주소>", "status": "queued", "createdAt": "<ISO 8601>"}
 ```
 
+선택 헤더 `X-Analysis-Request-Id`에 유효한 UUID v4가 오면 웹이 요청의 선택 필드 `clientRequestId`로 보존한다. 실제 작업 `id`와 파일명은 서버가 생성한다. 이 필드는 권한에 쓰이지 않으며 본인 작업 조회에만 포함한다. 헤더 없는 기존 클라이언트와 작업 파일은 그대로 호환한다.
+
+- POST 응답이 유실되면 이전 완료 결과를 숨기고 제출 식별자와 GitHub 계정(대소문자 무시)이 모두 같은 새 작업을 찾는다. 409는 이미 있는 해당 회원의 작업을 따라가되 이전 완료 작업은 제외한다. 적합한 정상 GET 세 번 연속 접수 기록이 없으면 확인을 끝내고 수동 재시도를 표시한다. 실패한 GET은 이 연속 횟수를 초기화한다. 자동으로 POST를 재전송하지 않는다. 실제 queued/running을 확인한 뒤의 진행 조회에는 전체 시간·횟수 제한이 없다.
+
 작업자가 더하는 칸: `status`(`queued` → `running` → `done` | `failed`), `stage`(사람이 읽는 한국어 단계 이름), `progress`(`{"done": n, "total": m}`, 없으면 null), `startedAt`, `finishedAt`, `error`(실패 이유 한 줄, 한국어. 실패일 때만 있고 null로 쓰지 않는다), `profileKey`(done일 때).
 
 - 쓰는 차례: 작업자는 프로필을 먼저 다 쓴 뒤에 요청을 `done`으로 바꾼다. 그래서 웹이 `done`을 본 때에는 그 요청의 프로필(`jobId`가 같음)이 이미 있다.
@@ -292,6 +296,8 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 - `https://github.com/아이디` — 입력 예시(github-lv-analysis.tsx) · 로그인한 회원의 입력 칸
 - `분석 시작` — 단추(github-lv-analysis.tsx) · 로그인한 회원. 주소가 비었거나 보내는 중·진행 중이면 누를 수 없다
 - `다시 시도` — 단추(github-lv-analysis.tsx) · 요청이 `failed`일 때(같은 주소로 다시 요청한다)
+- `새 분석 요청을 확인하고 있어요.` — 접수 확인 글(github-lv-analysis.tsx) · POST 응답 유실 또는 충돌 뒤 해당 작업을 조회하는 동안
+- `분석 요청의 접수를 확인하지 못했어요. 다시 시도해 주세요.` — 접수 확인 실패(github-lv-analysis.tsx) · 적합한 정상 GET 세 번 연속 해당 접수를 찾지 못한 경우. 기존 완료 카드는 숨기고 수동 재시도 단추를 표시한다.
 - `대기` — 진행 글(github-lv-analysis.tsx `progressText`) · 요청이 queued·running인데 `stage`가 없을 때(웹이 막 만든 요청)
 - `<단계> (<done>/<total>)` — 진행 글(github-lv-analysis.tsx `progressText`) · 요청이 queued·running일 때. `progress`가 없으면 `<단계>`만. `<단계>`는 작업자가 쓴 `stage`(위 단계 이름 목록)
 - `<계정> · <분석 시각> 분석` — 요약 첫 줄(github-lv-analysis.tsx) · 결과가 있을 때(그 요청의 결과를 기다리는 중이 아니면). `<분석 시각>`은 한국 시각(`2026. 11. 28. 09:05` 꼴)

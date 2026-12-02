@@ -25,26 +25,26 @@
 ### Task 1: 전체 공개 레포 검색
 **Files:** service/analyze.py 검색 부분, 새 service/repo_discovery.py 필요시, service/s2/ghapi.py, service/tests/test_analyze.py 검색 시험 및 새 검색 시험.
 **Interfaces:** discover(login, notes) -> (canonical login, repo list) 유지. 페이지 무제한 옵션은 명시적 None; 기존 호출의 유한 기본값은 유지 가능. 불완전 검색은 명시 예외로 전체 완료 방지. runtime 담당과 analyze.py 검색 구간 소유권 분리.
-- [ ] 41개 이상/4페이지 이상, 1,000건 초과 구간 분할, 포크/중복/미완료 검색/타 호스트 링크/순환 페이지 실패 시험 RED.
-- [ ] 전체 검색 구현, 네트워크 한도 시 잘린 성공 반환 금지.
-- [ ] 관련 시험 3.12 → 3.10 GREEN, self-review, 한국어 커밋과 보고.
-- [ ] 독립 spec+quality 리뷰 및 수정.
+- [x] 41개 이상/4페이지 이상, 1,000건 초과 구간 분할, 포크/중복/미완료 검색/타 호스트 링크/순환 페이지 실패 시험 RED.
+- [x] 전체 검색 구현, 네트워크 한도 시 잘린 성공 반환 금지.
+- [x] 관련 시험 3.12 → 3.10 GREEN, self-review, 한국어 커밋과 보고.
+- [x] 독립 spec+quality 리뷰 및 수정.
 
 ### Task 2: 전체 분석 실행과 중단 복구
 **Files:** service/worker.py, analyze.py 실행 부분, phase2.py 및 관련 tests, deploy/lv-stat 명령/시험 필요시.
 **Interfaces:** worker 기본 시간 상한 없음, 유한 테스트/운영 옵션 호환. discover 인터페이스 유지. 기존 profile/job schema 호환; 누락/진행 상태는 기존 error/progress/repo notes 우선 활용하고 새 필드 필요시 UI 담당에게 공유.
-- [ ] 20분 이상 실행, 모든 선택 레포 순회, 무한 timeout 오류 방지, 중단/재개/자원 부족/후속 계산 중단 시험 RED.
-- [ ] 전체 작업 제한 제거와 복구 구현. 기존 결과를 새 완료로 오인하지 않도록 게시 순서 유지.
-- [ ] 관련 시험 3.12 → 3.10 GREEN, self-review, 한국어 커밋과 보고.
-- [ ] 독립 spec+quality 리뷰 및 수정.
+- [x] 20분 이상 실행, 모든 선택 레포 순회, 무한 timeout 오류 방지, 중단/재개/자원 부족/후속 계산 중단 시험 RED.
+- [x] 전체 작업 제한 제거와 복구 구현. 기존 결과를 새 완료로 오인하지 않도록 게시 순서 유지.
+- [x] 관련 시험 3.12 → 3.10 GREEN, self-review, 한국어 커밋과 보고.
+- [x] 독립 spec+quality 리뷰 및 수정.
 
 ### Task 3: 계정 URL 자료 분석 화면 연결
 **Files:** frontend/components/analysis/*, app/(features)/analysis/page.tsx, app/api/lv-stat/analysis/route.ts, lib/server/lv-stat.ts 및 관련 API/browser tests.
 **Interfaces:** POST /api/lv-stat/analysis {url: accountURL}; GET job/profile의 id를 대조. 기존 실제 PublicProfile 7개 카테고리와 근거 라우트 재사용. PDF 등록은 보존.
-- [ ] 계정 입력→단일 계정 API→진행→일치하는 결과→근거, tab 정규화, 잘못된 URL, 재접속 및 PDF 시험 RED.
-- [ ] 자료 분석 화면 통합. 단일 레포 API/예시를 전체 분석 경로에서 제외.
-- [ ] API/e2e/typecheck/build GREEN, self-review, 한국어 커밋과 보고.
-- [ ] 독립 spec+quality 리뷰 및 수정.
+- [x] 계정 입력→단일 계정 API→진행→일치하는 결과→근거, tab 정규화, 잘못된 URL, 재접속 및 PDF 시험 RED.
+- [x] 자료 분석 화면 통합. 단일 레포 API/예시를 전체 분석 경로에서 제외.
+- [x] API/e2e/typecheck/build GREEN, self-review, 한국어 커밋과 보고.
+- [x] 독립 spec+quality 리뷰 및 수정.
 
 ### Task 4: 통합 검증·문서·배포
 - [ ] 세 작업 통합, 전체 Python 3.12 → 3.10 직렬·프런트/배포 관련 검증.
