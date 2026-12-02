@@ -6,6 +6,7 @@ import threading
 import time
 import traceback
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "s2"))
@@ -168,6 +169,40 @@ class GhApiTest(unittest.TestCase):
         with self.assertRaises(ghapi.RateLimited) as cm:
             ghapi.get("/slow")
         self.assertTrue(now + 15 <= cm.exception.reset_epoch <= now + 17)
+
+    def test_secondary_limit_from_message_retries_without_retry_after(self):
+        limited = resp(403, {"message": "You have exceeded a secondary rate limit."},
+                       {"X-RateLimit-Remaining": "25", "X-RateLimit-Reset": "5000"})
+        self.fake.routes["/slow"] = [limited, resp(200, {"ok": True})]
+        with mock.patch.object(ghapi, "time", wraps=time) as clock:
+            clock.time.return_value = 1000
+            waited = []
+            with ghapi.wait_for_rate_limit(waited.append):
+                self.assertEqual(ghapi.get("/slow"), {"ok": True})
+            self.assertEqual(waited, [1060])
+        self.assertEqual([path for path, _ in self.fake.seen], ["/slow", "/slow"])
+
+    def test_repeated_secondary_limit_stops_after_exponential_waits(self):
+        self.fake.routes["/slow"] = [resp(403, {"message": "You have exceeded a secondary rate limit."})]
+        waited = []
+
+        def wait(reset):
+            waited.append(reset)
+            self.assertLessEqual(len(waited), 3)
+
+        with mock.patch.object(ghapi, "time", wraps=time) as clock:
+            clock.time.return_value = 1000
+            with ghapi.wait_for_rate_limit(wait), self.assertRaises(ghapi.GitHubError):
+                ghapi.get("/slow")
+        self.assertEqual(waited, [1060, 1120, 1240])
+
+    def test_permission_error_does_not_trigger_rate_wait(self):
+        self.fake.routes["/forbidden"] = [resp(403, {"message": "Resource not accessible by integration",
+                                                    "detail": "secondary rate limit"})]
+        waited = []
+        with ghapi.wait_for_rate_limit(waited.append), self.assertRaises(ghapi.GitHubError):
+            ghapi.get("/forbidden")
+        self.assertEqual(waited, [])
 
     def test_strict_list_rejects_missing_or_invalid_responses(self):
         with self.assertRaises(ghapi.NotFound):

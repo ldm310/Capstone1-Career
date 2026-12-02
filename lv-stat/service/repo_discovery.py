@@ -12,15 +12,19 @@ PR_PATH = re.compile(r'repos/(' + FULL_NAME + r')/pulls/[1-9][0-9]*')
 INCOMPLETE = 'GitHub에서 공개 프로젝트 목록을 끝까지 확인하지 못했습니다. 다시 시도해 주세요.'
 
 
+def _repo_id(info):
+    value = info.get('id')
+    return value if type(value) is int and value > 0 else None
+
+
 def repo_info(info, owned):
     """색인에 필요한 공개 메타데이터만 보관한다."""
     size = info.get('size')
     repo = dict(full_name=info['full_name'], default_branch=info.get('default_branch') or 'main',
                 size=size if isinstance(size, int) else 0, pushed_at=info.get('pushed_at'), owned=owned,
                 fork=bool(info.get('fork')))
-    repo_id = info.get('id')
-    if (info.get('private') is False and info.get('visibility', 'public') == 'public'
-            and type(repo_id) is int and repo_id > 0):
+    repo_id = _repo_id(info)
+    if info.get('private') is False and info.get('visibility', 'public') == 'public' and repo_id is not None:
         repo['repoId'] = repo_id
     return repo
 
@@ -123,19 +127,20 @@ def _search(login, resource, visit):
 
 def repositories(login, owned_count):
     """레포 이름 변경·이전을 반영하고, 공개 저장소만 한 번씩 돌려준다."""
-    projects, names, ids = [], set(), set()
+    projects, names_by_id, resolved = {}, {}, set()
 
     def remember(repo):
         if not _public(repo):
             return
         name = _full_name(repo).lower()
-        repo_id = repo.get('id')
-        known_id = type(repo_id) is int and repo_id > 0
-        if name not in names and not (known_id and repo_id in ids):
-            projects.append(repo_info(repo, owned=name.split('/')[0] == login.lower()))
-        names.add(name)
-        if known_id:
-            ids.add(repo_id)
+        repo_id = _repo_id(repo)
+        previous_id = projects.get(name, {}).get('repoId')
+        if repo_id is not None:
+            if (previous_id is not None and previous_id != repo_id) or names_by_id.get(repo_id, name) != name:
+                raise G.GitHubError(INCOMPLETE)
+            names_by_id[repo_id] = name
+        if name not in projects or (previous_id is None and repo_id is not None):
+            projects[name] = repo_info(repo, owned=name.split('/')[0] == login.lower())
 
     for page in G.pages(f'users/{G.q(login)}/repos?type=owner&sort=pushed&per_page=100'):
         if not isinstance(page, list):
@@ -149,23 +154,23 @@ def repositories(login, owned_count):
     def from_commit(item):
         repo = item['repository']
         full = _full_name(repo)
-        repo_id = repo.get('id')
-        known_id = type(repo_id) is int and repo_id > 0
-        if not _public(repo) or (repo_id in ids if known_id else full.lower() in names):
+        name, repo_id = full.lower(), _repo_id(repo)
+        if not _public(repo) or (name, repo_id) in resolved:
+            return
+        if (repo_id is None and name in projects) or names_by_id.get(repo_id) == name:
             return
         current = G.get('repos/' + full)
-        if known_id and (not isinstance(current, dict) or current.get('id') != repo_id):
+        if repo_id is not None and (not isinstance(current, dict) or _repo_id(current) != repo_id):
             # 이전 이름이 재사용됐다. 공개 레포 생성 순서에서 이 ID의 현재 이름을 찾는다.
             listed, _ = G.request(f'repositories?since={repo_id - 1}')
             if (not isinstance(listed, list) or not listed or not isinstance(listed[0], dict)
-                    or listed[0].get('id') != repo_id):
+                    or _repo_id(listed[0]) != repo_id):
                 raise G.GitHubError(INCOMPLETE)
             current = G.get('repos/' + _full_name(listed[0]))
-            if not isinstance(current, dict) or current.get('id') != repo_id:
+            if not isinstance(current, dict) or _repo_id(current) != repo_id:
                 raise G.GitHubError(INCOMPLETE)
         remember(current)
-        if not known_id:
-            names.add(full.lower())
+        resolved.add((name, repo_id))
 
     def from_pull(item):
         pr = item.get('pull_request')
@@ -179,9 +184,10 @@ def repositories(login, owned_count):
             ref = details.get(side)
             if not isinstance(ref, dict) or 'repo' not in ref:
                 raise G.GitHubError(INCOMPLETE)
-            if ref['repo'] is not None:  # 삭제된 head 포크는 null일 수 있다.
-                remember(ref['repo'])
+            if side == 'head' and ref['repo'] is None:  # 삭제된 head 포크는 null일 수 있다.
+                continue
+            remember(ref['repo'])
 
     _search(login, 'commits', from_commit)
     _search(login, 'issues', from_pull)
-    return projects
+    return list(projects.values())

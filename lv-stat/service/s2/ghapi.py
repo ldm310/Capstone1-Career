@@ -33,10 +33,11 @@ class GitHubError(Exception):
 
 
 class RateLimited(Exception):
-    """GitHub 호출 한도(429, 또는 403 + X-RateLimit-Remaining: 0)."""
+    """GitHub가 알린 기본·2차 호출 한도."""
 
-    def __init__(self, reset_epoch):
+    def __init__(self, reset_epoch, secondary=False):
         self.reset_epoch = reset_epoch
+        self.secondary = secondary
         minutes = max(1, math.ceil((reset_epoch - time.time()) / 60))
         super().__init__(f"GitHub 호출 한도에 걸렸습니다({minutes}분 뒤 다시 시도)")
 
@@ -82,10 +83,30 @@ def _reset_epoch(headers):
             return time.time() + max(1, int(headers["retry-after"]))
         except ValueError:
             pass
-    try:
-        return int(headers["x-ratelimit-reset"])
-    except (KeyError, ValueError):
-        return time.time() + 60
+    if headers.get("x-ratelimit-remaining") == "0":
+        try:
+            return int(headers["x-ratelimit-reset"])
+        except (KeyError, ValueError):
+            pass
+    return time.time() + 60
+
+
+def _rate_limit(error, headers):
+    if error.code not in (403, 429):
+        return None
+    exhausted = headers.get("x-ratelimit-remaining") == "0"
+    secondary = not exhausted and (error.code == 429 or "retry-after" in headers)
+    if not secondary:
+        # 오류 본문을 메시지에 싣지 않는다. GitHub의 2차 한도 표지만 작은 JSON에서 확인한다.
+        try:
+            body = json.loads(error.read(8192))
+        except (ValueError, RecursionError, OSError, http.client.HTTPException):
+            body = None
+        message = body.get("message") if isinstance(body, dict) else None
+        secondary = isinstance(message, str) and "secondary rate limit" in message.lower()
+    if exhausted or secondary:
+        return RateLimited(_reset_epoch(headers), secondary=secondary)
+    return None
 
 
 @contextlib.contextmanager
@@ -100,6 +121,8 @@ def wait_for_rate_limit(callback):
 
 def request(path, timeout=30):
     """GET 응답 JSON과 소문자 헤더. 대기는 호출한 작업이 명시했을 때만 한다."""
+    secondary_retries = 0
+    previous_delay = 0
     while True:
         try:
             return _request(path, timeout)
@@ -107,7 +130,15 @@ def request(path, timeout=30):
             wait = _rate_waiter.get()
             if wait is None:
                 raise
-            wait(e.reset_epoch)
+            reset = e.reset_epoch
+            if e.secondary:
+                if secondary_retries >= RETRY_LIMIT:
+                    raise GitHubError("GitHub 2차 호출 한도가 계속되어 요청을 중단했습니다") from None
+                now = time.time()
+                previous_delay = max(1, reset - now, previous_delay * 2)
+                reset = now + previous_delay
+                secondary_retries += 1
+            wait(reset)
 
 
 def _request(path, timeout):
@@ -124,11 +155,14 @@ def _request(path, timeout):
         except urllib.error.HTTPError as e:
             status = e.code
             headers = {k.lower(): v for k, v in e.headers.items()} if e.headers else {}
-            e.close()
+            try:
+                limit = _rate_limit(e, headers)
+            finally:
+                e.close()
             if status in (404, 409, 451):
                 raise NotFound(f"HTTP {status}") from None
-            if status == 429 or (status == 403 and ("retry-after" in headers or headers.get("x-ratelimit-remaining") == "0")):
-                raise RateLimited(_reset_epoch(headers)) from None
+            if limit is not None:
+                raise limit from None
             if status >= 500:
                 if attempt < RETRY_LIMIT:
                     _sleep(2 ** attempt)

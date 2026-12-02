@@ -601,6 +601,32 @@ class AnalyzeTest(unittest.TestCase):
         _, repos = analyze.discover("tester", [])
         self.assertEqual([r["full_name"] for r in repos], ["group/product"])
 
+    def test_discover_rejects_conflicting_public_repository_identities(self):
+        self.user()
+        original = dict(repo_obj("tester/first", None), id=71)
+        self.owned([original])
+        pr = {"id": 7, "pull_request": {"url": self.api.base + "/repos/tester/first/pulls/17"}}
+        self.api.routes[PR_SEARCH] = (200, dict(total_count=1, incomplete_results=False, items=[pr]), {})
+        for changed in (dict(original, id=72), dict(original, full_name="tester/renamed")):
+            with self.subTest(changed=changed):
+                self.api.routes["/repos/tester/first/pulls/17"] = (200, {"base": {"repo": changed}, "head": {"repo": None}}, {})
+                with self.assertRaises(analyze.UserError):
+                    analyze.discover("tester", [])
+
+    def test_discover_rejects_missing_pr_base_but_allows_deleted_head(self):
+        self.user()
+        self.owned([])
+        base = repo_obj("group/base", None)
+        detail = {"base": {"repo": base}, "head": {"repo": None}}
+        self.api.routes["/repos/group/base/pulls/17"] = (200, detail, {})
+        pr = {"id": 7, "pull_request": {"url": self.api.base + "/repos/group/base/pulls/17"}}
+        self.api.routes[PR_SEARCH] = (200, dict(total_count=1, incomplete_results=False, items=[pr]), {})
+        _, found = analyze.discover("tester", [])
+        self.assertEqual([r["full_name"] for r in found], ["group/base"])
+        detail["base"]["repo"] = None
+        with self.assertRaises(analyze.UserError):
+            analyze.discover("tester", [])
+
     def test_discover_splits_over_1000_commits_and_checks_children(self):
         self.user()
         self.owned([])
