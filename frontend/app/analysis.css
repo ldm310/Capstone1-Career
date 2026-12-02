@@ -639,27 +639,6 @@
   line-height: 1.8;
   overflow-wrap: anywhere;
 }
-.github-lv-progress {
-  margin: 0;
-  padding-top: 12px;
-  color: #416d8d;
-  font-size: 14px;
-  font-weight: 600;
-}
-.github-lv-progress:empty {
-  padding: 0;
-}
-.github-registration-status {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  font-size: 13px;
-  color: #315e7e;
-}
-.github-registration-status > span {
-  margin-top: 12px;
-}
 .github-lv-failure {
   display: flex;
   flex-wrap: wrap;

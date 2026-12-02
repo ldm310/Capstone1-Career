@@ -16,7 +16,7 @@
 ## 폴더
 
 - 웹의 `CAREER_DATA_DIR`(스테이징 `~/career-data-staging`) 아래 `lv-stat/`를 쓴다. 작업자는 `--data-dir <CAREER_DATA_DIR>/lv-stat`로 받는다.
-  - `jobs/<jobId>.json`: 분석 요청 한 건. 웹이 만들고(`queued`), 그 뒤로는 작업자만 고친다.
+  - `jobs/<jobId>.json`: 분석 요청 한 건. 웹이 만들고(`queued`), 아직 시작되지 않은 등록은 본인이 수정하거나 취소할 수 있다. 웹과 작업자는 같은 큐 잠금으로 수정·취소와 작업 시작을 조정한다.
   - `profiles/<profileKey>.json`: 사람마다 마지막 분석 결과. 작업자가 쓰고 웹은 분석 삭제 시 제거한다.
   - `deleted/<profileKey>.json`: 웹이 기록하는 마지막 삭제. 삭제한 요청의 생성 시각까지 이전 요청을 회원 조회와 관리자 재분석에서 제외한다.
   - `work/`: 작업자의 임시 폴더(받은 레포). 분석이 끝나면 지운다.
