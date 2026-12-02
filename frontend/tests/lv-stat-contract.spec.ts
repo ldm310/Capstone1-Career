@@ -658,6 +658,29 @@ test.describe("store", () => {
     expect((await stat(file)).mode & 0o777).toBe(0o600);
   });
 
+  test("replaces only the current unstarted GitHub request", async () => {
+    const request = jobRequest("subject-a");
+    const original = await store.createJob(request);
+    const replacement = {
+      ...request,
+      replaceQueuedId: original.id,
+      login: "corrected-user",
+      input: "https://github.com/corrected-user",
+    };
+    await expect(
+      store.createJob({ ...replacement, replaceQueuedId: crypto.randomUUID() }),
+    ).rejects.toMatchObject({ status: 409 });
+    const updated = await store.createJob(replacement);
+    expect(updated).toMatchObject({
+      id: original.id,
+      login: replacement.login,
+      status: "queued",
+    });
+    expect(await store.latestJob("staging", "subject-a")).toEqual(updated);
+    await workerUpdate(updated.id, { status: "running" });
+    await expect(store.createJob(replacement)).rejects.toMatchObject({ status: 409 });
+  });
+
   test("rejects second active job", async () => {
     const first = await store.createJob(jobRequest("subject-a"));
     const second = store.createJob(jobRequest("subject-a"));
@@ -772,6 +795,34 @@ test.describe("store", () => {
       login: "different-user",
       status: "queued",
     });
+  });
+
+  test("a committed deletion frees the queue even if a job file remains", async () => {
+    const request = jobRequest("subject-a");
+    const canceled = await store.createJob(request);
+    for (let i = 0; i < 19; i++)
+      await store.createJob(jobRequest(`subject-cap-${i}`));
+    await store.deleteAnalysis(
+      request.namespace,
+      request.subjectId,
+      canceled.id,
+    );
+    await writeFile(
+      path.join(jobsDir(), `${canceled.id}.json`),
+      JSON.stringify(canceled),
+    );
+    expect(
+      await store.latestJob(request.namespace, request.subjectId),
+    ).toBeNull();
+    const registered = await store.createJob({
+      ...request,
+      login: "corrected-user",
+      input: "https://github.com/corrected-user",
+    });
+    expect(registered.id).not.toBe(canceled.id);
+    expect(await store.latestJob(request.namespace, request.subjectId)).toEqual(
+      registered,
+    );
   });
 
   test("global queue cap 20", async () => {
@@ -2819,6 +2870,25 @@ worker.process(dirs, name, job, 1, analyze_fn=analyze)
     expect(await jobFiles()).toEqual([`${first.id}.json`]);
     expect(await get()).toEqual(found(first));
     expect(errors.calls).toEqual([]);
+  });
+
+  test("an explicit queued edit changes only the owner's current request", async () => {
+    member("member-a");
+    const first = await queued();
+    const update = {
+      replaceQueuedId: first.id,
+      url: "https://github.com/corrected-user",
+    };
+    member("member-b");
+    expect((await post(update)).status).toBe(409);
+    member("member-a");
+    expect((await post(update)).status).toBe(202);
+    expect(await jobFiles()).toEqual([`${first.id}.json`]);
+    expect(await get()).toEqual(found({
+      ...first,
+      login: "corrected-user",
+      input: update.url,
+    }));
   });
 
   test("a POST at the queue cap of 20 is 503", async () => {

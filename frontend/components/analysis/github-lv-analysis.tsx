@@ -171,11 +171,11 @@ function received(state: State, reply: Reply | null): State {
     const { receipt, previousId, misses } = state.submission;
     const matches =
       job &&
-      job.id !== previousId &&
-      (!receipt ||
-        (job.clientRequestId === receipt.id &&
+      (receipt
+        ? job.clientRequestId === receipt.id &&
           typeof job.login === "string" &&
-          job.login.toLowerCase() === receipt.login.toLowerCase()));
+          job.login.toLowerCase() === receipt.login.toLowerCase()
+        : job.id !== previousId);
     if (!matches) {
       const nextMisses = misses + 1;
       return {
@@ -253,7 +253,7 @@ export function useGithubLvAnalysis() {
     computing: 0,
   });
   const [retryRead, setRetryRead] = useState(false);
-  const [url, setUrl] = useState("");
+  const [draftUrl, setUrl] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
   const [removing, setRemoving] = useState(false);
@@ -336,7 +336,7 @@ export function useGithubLvAnalysis() {
     removing,
   ]);
 
-  async function send(address: string) {
+  async function send(address: string, replaceQueuedId?: string) {
     if (lock.current) return;
     const account = parseGithubAccount(address);
     if (!account) {
@@ -357,10 +357,11 @@ export function useGithubLvAnalysis() {
           "Content-Type": "application/json",
           [submissionIdHeader]: requestId,
         },
-        body: JSON.stringify({ url: account.url }),
+        body: JSON.stringify({ url: account.url, replaceQueuedId }),
       }).catch(() => null);
       const job = (reply?.body as { job?: LvJob } | null)?.job;
-      if (reply?.status === 202 && job && canTrackJob(job))
+      if (reply?.status === 202 && job && canTrackJob(job)) {
+        setUrl(null);
         setState((current) => ({
           ...current,
           job,
@@ -370,7 +371,7 @@ export function useGithubLvAnalysis() {
           computing: 0,
           readError: "",
         }));
-      else if (reply?.status === 401)
+      } else if (reply?.status === 401)
         setState((current) => ({
           ...current,
           signedIn: false,
@@ -382,7 +383,11 @@ export function useGithubLvAnalysis() {
           stale: 0,
           computing: 0,
         }));
-      else if (!reply || reply.status === 409 || reply.status === 202) {
+      else if (replaceQueuedId && reply?.status === 409) {
+        setSendError(errorText(reply.body));
+        const read = await call().catch(() => null);
+        setState((current) => received(current, read));
+      } else if (!reply || reply.status === 409 || reply.status === 202) {
         // 서버가 이미 접수했을 수 있다. POST는 다시 보내지 않고 새 작업을 찾는다.
         setState((current) => ({
           ...current,
@@ -438,7 +443,7 @@ export function useGithubLvAnalysis() {
         !reply.body.job &&
         !reply.body.profile
       ) {
-        setUrl("");
+        setUrl(null);
         setSendError("");
         setState((current) => ({
           ...current,
@@ -473,14 +478,34 @@ export function useGithubLvAnalysis() {
   const registeredUrl = registeredLogin
     ? `https://github.com/${registeredLogin}`
     : "";
+  const url = draftUrl ?? registeredUrl;
+  const enteredLogin = parseGithubAccount(url)?.login;
+  const changed = Boolean(
+    registeredLogin &&
+    (enteredLogin
+      ? enteredLogin.toLowerCase() !== registeredLogin.toLowerCase()
+      : url.trim() !== registeredUrl),
+  );
+  const editableQueue = job?.status === "queued" && !job.startedAt && !profile;
+  async function submit() {
+    const account = parseGithubAccount(url);
+    if (!account) {
+      setSendError(githubAccountHelp);
+      return;
+    }
+    const switching =
+      registeredLogin &&
+      account.login.toLowerCase() !== registeredLogin.toLowerCase();
+    if (switching && canRemove && !(await remove())) return;
+    await send(account.url, switching && editableQueue ? job.id : undefined);
+  }
   const failed = job?.status === "failed";
   const runProblem =
     state.readError || (state.stale > extraReads ? resultLost : "");
-  const problem =
-    sendError || state.busyNote || runProblem;
+  const problem = sendError || state.busyNote || runProblem;
   const result =
     profile && !sending && !running && !state.stale ? profile : null;
-  const registrationProgress = awaitingJob
+  const jobProgress = awaitingJob
     ? "새 분석 요청을 확인하고 있어요."
     : job && running
       ? progressText(job)
@@ -505,15 +530,16 @@ export function useGithubLvAnalysis() {
         ? "결과 불러오는 중"
         : computing
           ? "기술별 계산 중"
-          : registrationProgress,
-    registrationProgress,
+          : jobProgress,
     problem,
     runProblem,
     failedJob: failed ? job : null,
     previousResult: failed || !job,
     result,
-    url: registeredUrl || url,
-    registeredUrl,
+    url,
+    changed,
+    editableQueue,
+    submit,
     setUrl,
     send,
     setSendError,
@@ -538,10 +564,8 @@ export function GithubLvAnalysis({
     loginNote,
     url,
     sending,
-    running,
     retrySubmission,
     problem,
-    registrationProgress,
     failedJob,
     result,
   } = analysis;
@@ -571,7 +595,7 @@ export function GithubLvAnalysis({
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            void analysis.send(url);
+            void analysis.submit();
           }}
         >
           <input
@@ -579,10 +603,8 @@ export function GithubLvAnalysis({
             autoComplete="url"
             aria-label="GitHub 개인 계정 URL"
             value={url}
-            readOnly={Boolean(analysis.registeredUrl)}
             onChange={(event) => analysis.setUrl(event.target.value)}
             onPaste={(event) => {
-              if (analysis.registeredUrl) return;
               // URL 입력은 붙여넣은 줄바꿈 등을 조용히 지울 수 있다.
               if (/\p{Cc}/u.test(event.clipboardData.getData("text/plain"))) {
                 event.preventDefault();
@@ -591,13 +613,26 @@ export function GithubLvAnalysis({
               }
             }}
             placeholder="https://github.com/아이디"
-            disabled={sending || running || analysis.removing}
+            disabled={sending || analysis.removing}
           />
           <button
             type="submit"
-            disabled={!url.trim() || analysis.busy || analysis.removing || Boolean(failedJob)}
+            disabled={
+              !url.trim() ||
+              sending ||
+              analysis.removing ||
+              (analysis.busy &&
+                !(analysis.editableQueue && analysis.changed)) ||
+              (Boolean(failedJob) && !analysis.changed)
+            }
           >
-            {result ? "다시 분석" : retrySubmission ? "다시 시도" : "GitHub 등록"}
+            {analysis.changed
+              ? "GitHub 변경"
+              : result
+                ? "다시 분석"
+                : retrySubmission
+                  ? "다시 시도"
+                  : "GitHub 등록"}
           </button>
         </form>
       )}
@@ -606,12 +641,6 @@ export function GithubLvAnalysis({
           {problem}
         </p>
       )}
-      <div className="github-registration-status">
-        {running && <span>등록 완료, 백그라운드 분석 중</span>}
-        <p className="github-lv-progress" role="status">
-          {registrationProgress}
-        </p>
-      </div>
       {failedJob && (
         <div className="github-lv-failure">
           <p className="github-lv-error" role="alert">
@@ -670,11 +699,11 @@ export function GithubLvRemoveControl({
 export function GithubLvResult({
   profile,
   previous,
-  showJobsLink = true,
+  showLinks = true,
 }: {
   profile: PublicProfile;
   previous: boolean;
-  showJobsLink?: boolean;
+  showLinks?: boolean;
 }) {
   return (
     <div className="github-lv-summary">
@@ -693,10 +722,12 @@ export function GithubLvResult({
           ...profile.categories[code],
         }))}
       />
-      <nav className="github-lv-links" aria-label="GitHub 분석 결과 메뉴">
-        {showJobsLink && <Link href="/jobs">공고별 LV 보기</Link>}
-        <Link href={analysisEvidenceHref}>역량 근거</Link>
-      </nav>
+      {showLinks && (
+        <nav className="github-lv-links" aria-label="GitHub 분석 결과 메뉴">
+          <Link href="/jobs">공고별 LV 보기</Link>
+          <Link href={analysisEvidenceHref}>역량 근거</Link>
+        </nav>
+      )}
     </div>
   );
 }

@@ -224,6 +224,50 @@ class FilesTest(Base):
 
 
 class QueueTest(Base):
+    def test_claim_uses_the_same_lock_as_registration_changes(self):
+        original = new_job()
+        name = self.put(original)
+        with worker.review_queue.admission(self.dirs.root):
+            self.put(dict(original, login="corrected-user", input="https://github.com/corrected-user"))
+            with self.assertRaises(worker.review_queue.Busy):
+                worker._claim_next(self.dirs, set())
+        claimed, updated = worker._claim_next(self.dirs, set())
+        self.assertEqual(claimed, name)
+        self.assertEqual(updated["login"], "corrected-user")
+        self.assertEqual(self.job_file(name)["status"], "running")
+        self.assertTrue(self.job_file(name)["fullAccount"])
+        worker.recover(self.dirs)
+        self.assertEqual(self.job_file(name)["status"], "queued")
+
+    def test_claim_ignores_a_deleted_request_left_after_interrupted_cleanup(self):
+        job = new_job(created="2026-11-28T00:00:00Z")
+        self.put(job)
+        deleted = os.path.join(self.dirs.root, "deleted")
+        os.mkdir(deleted)
+        member = worker.profile_key(job["namespace"], job["subjectId"])
+        worker.write_json(os.path.join(deleted, member + ".json"), {
+            "through": int(worker.review_queue.timestamp(job["createdAt"]).timestamp() * 1000),
+        })
+        self.assertIsNone(worker._claim_next(self.dirs, set()))
+        self.assertEqual(worker.review_queue.queued_count(self.dirs, [job]), 0)
+
+    def test_claim_skips_a_bad_deletion_record_and_advances_the_queue(self):
+        first = new_job(created="2026-11-28T00:00:00Z")
+        second = new_job(created="2026-11-28T01:00:00Z", subjectId="another-member")
+        first_name = self.put(first)
+        second_name = self.put(second)
+        deleted = os.path.join(self.dirs.root, "deleted")
+        os.mkdir(deleted)
+        member = worker.profile_key(first["namespace"], first["subjectId"])
+        worker.write_json(os.path.join(deleted, member + ".json"), {"through": "invalid"})
+        skip = set()
+        with self.assertLogs(worker.log, level="ERROR"):
+            with self.assertRaises(worker.ClaimFailed):
+                worker._claim_next(self.dirs, skip)
+        claimed, _ = worker._claim_next(self.dirs, skip)
+        self.assertEqual(claimed, second_name)
+        self.assertEqual(skip, {first_name})
+
     def test_next_job_takes_oldest_queued(self):
         later = new_job(created="2026-11-28T01:00:00.000Z")
         first = new_job(created="2026-11-28T09:30:00+09:00")      # = 00:30Z. 글자 순서로는 later보다 뒤

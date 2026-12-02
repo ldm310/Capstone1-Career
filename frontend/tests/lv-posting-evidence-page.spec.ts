@@ -486,7 +486,7 @@ for (const width of [1440, 390, 320]) {
   );
 }
 
-test("회원 분석 레이더와 빈 축에서 진입하고 같은 공고 탭으로 복귀한다", async ({
+test("공고에 역량 근거 링크 없이 직접 주소에서 같은 공고 탭으로 복귀한다", async ({
   page,
 }) => {
   await read(page);
@@ -537,8 +537,11 @@ test("회원 분석 레이더와 빈 축에서 진입하고 같은 공고 탭으
   );
   await openPostingEvidenceHarness(page, harness, entry);
   const link = page.getByRole("link", { name: "역량 근거", exact: true });
-  await expect(link).toHaveAttribute("href", route);
-  await link.click();
+  await expect(
+    page.getByRole("heading", { name: "공고별 LV 비교" }),
+  ).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await page.goto(route);
   await expect(
     page.getByRole("region", { name: "선택한 요구사항" }),
   ).toBeVisible();
@@ -546,7 +549,7 @@ test("회원 분석 레이더와 빈 축에서 진입하고 같은 공고 탭으
   await page.getByRole("link", { name: "비교 화면으로" }).click();
   await expect(page).toHaveURL(new RegExp("/jobs\\?job=be%3A73&view=stats$"));
   await expect(page.getByText(/현재 표시할 카테고리/)).toBeVisible();
-  await expect(link).toHaveAttribute("href", route);
+  await expect(link).toHaveCount(0);
   source = "RDS";
   empty = false;
   await page.reload();

@@ -2,6 +2,26 @@
 
 import { useState } from "react";
 
+export function RadarAxisHighlight({ x, y }: { x: number; y: number }) {
+  return (
+    <g
+      transform={`translate(${x} ${y})`}
+      aria-hidden="true"
+      pointerEvents="none"
+    >
+      <circle className="analysis-lv-halo" r="15" fill="#c8e8f8" />
+      <circle
+        className="analysis-lv-pulse"
+        r="8"
+        fill="none"
+        stroke="#257786"
+        strokeWidth="1.3"
+      />
+      <circle r="4.5" fill="#fbfdfe" stroke="#257786" strokeWidth="2" />
+    </g>
+  );
+}
+
 // A generous hit target supports mouse, keyboard and touch. Tooltip stays in the SVG bounds.
 export function RadarPoint({
   x,
