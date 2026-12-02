@@ -116,7 +116,7 @@ export function Header() {
             </>
           )}
           <LinkButton href="/analysis">
-            시작하기 <ArrowUpRight size={15} />
+            분석하기 <ArrowUpRight size={15} />
           </LinkButton>
           <button
             className="icon-button mobile-only"

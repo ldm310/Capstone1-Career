@@ -313,6 +313,71 @@ test.describe("analysis API", () => {
     );
   });
 
+  test("the comparison tab opens saved GitHub results without the registration forms", async ({
+    baseURL,
+    page,
+  }) => {
+    const { api, id } = await signUp(baseURL!);
+    const job = await finishedJob(id);
+    await analyzed(id, job.id);
+    await page.context().addCookies((await api.storageState()).cookies);
+    await page.goto("/comparison");
+    const result = page.getByRole("region", { name: "분석 결과" });
+    await expect(result.locator("[data-analysis-axis]")).toHaveCount(7);
+    await expect(page.getByLabel("GitHub 개인 계정 URL")).toHaveCount(0);
+    await expect(page.getByLabel("PDF 이력서 추가")).toHaveCount(0);
+
+    const home = result.getByRole("link", { name: "홈 화면 가기" });
+    await expect(home).toHaveAttribute("href", "/");
+    await home.click();
+    await expect(page).toHaveURL(baseURL + "/");
+    await page.getByRole("button", { name: "Career 홈페이지 열기" }).click();
+    await page
+      .getByRole("banner")
+      .getByRole("link", { name: "분석하기" })
+      .click();
+    await expect(page).toHaveURL(baseURL + "/analysis");
+    await expect(page.getByLabel("GitHub 개인 계정 URL")).toBeEditable();
+    await expect(page.getByLabel("PDF 이력서 추가")).toBeEnabled();
+    await page.reload();
+    await expect(page.getByLabel("PDF 이력서 추가")).toBeEnabled();
+    await page
+      .getByRole("navigation", { name: "주 메뉴" })
+      .getByRole("link", { name: "역량 비교" })
+      .click();
+    await expect(result).toBeVisible();
+    await expect(page.getByLabel("PDF 이력서 추가")).toHaveCount(0);
+  });
+
+  test("the comparison tab opens a saved PDF-only result after leaving analysis", async ({
+    baseURL,
+    page,
+  }) => {
+    const { api } = await signUp(baseURL!);
+    const uploaded = await api.post("/api/documents", {
+      headers: { Origin: baseURL! },
+      multipart: {
+        file: {
+          name: "test-resume.pdf",
+          mimeType: "application/pdf",
+          buffer: await readFile("public/downloads/career-resume-template.pdf"),
+        },
+        source: "cv",
+      },
+    });
+    expect(uploaded.ok()).toBe(true);
+    await page.context().addCookies((await api.storageState()).cookies);
+    await page.goto("/comparison");
+    await expect(
+      page.getByRole("heading", { name: "PDF 분석 완료" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "홈 화면 가기" }),
+    ).toHaveAttribute("href", "/");
+    await expect(page.getByLabel("PDF 이력서 추가")).toHaveCount(0);
+    await expect(page.getByLabel("GitHub 개인 계정 URL")).toHaveCount(0);
+  });
+
   test("deleting a GitHub registration checks ownership, origin and active work", async ({
     baseURL,
   }) => {
@@ -682,7 +747,9 @@ test.describe("analysis screen", () => {
     const begin = page.getByRole("button", { name: "분석 시작", exact: true });
     await expect(begin).toBeEnabled();
     expect(api.calls.posts).toEqual([{ url: address }]);
-    await expect(start).toBeDisabled();
+    await expect(
+      block.getByRole("button", { name: "등록 완료", exact: true }),
+    ).toBeDisabled();
     await expect(block.getByRole("listitem")).toHaveCount(0);
     await expect(block.getByRole("status")).toHaveCount(0);
     await begin.click();
@@ -1008,7 +1075,9 @@ test.describe("analysis screen", () => {
     await expect(block.getByRole("status")).toHaveCount(0);
     await expect(block.getByRole("alert")).toHaveText(busy);
     expect(api.calls.get).toBe(first + 1);
-    await expect(start).toBeDisabled();
+    await expect(
+      block.getByRole("button", { name: "등록 완료", exact: true }),
+    ).toBeDisabled();
     return { api, block, first, readAgain };
   }
 
@@ -1062,7 +1131,7 @@ test.describe("analysis screen", () => {
       api.answerPost(post);
       api.answerGet(failedRead);
       await block
-        .getByRole("button", { name: "GitHub 등록", exact: true })
+        .getByRole("button", { name: "다시 분석", exact: true })
         .click();
       await expect.poll(() => api.calls.get).toBe(first + 1);
       await expect(block.getByRole("status")).toHaveCount(0);
@@ -1146,7 +1215,7 @@ test.describe("analysis screen", () => {
       );
       const before = api.calls.get;
       await block
-        .getByRole("button", { name: "GitHub 등록", exact: true })
+        .getByRole("button", { name: "다시 분석", exact: true })
         .click();
       await expect.poll(() => api.calls.get).toBe(before + 1);
       await expect(evidence).toHaveCount(0);
