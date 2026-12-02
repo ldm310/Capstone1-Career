@@ -18,6 +18,7 @@ import java.util.regex.Pattern;
 @Service
 public class SkillCategoryService {
     private static final Pattern SPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
+    private static final String PROGRAMMING_LANGUAGE_NAME = "프로그래밍 언어 활용";
     private final ObjectMapper mapper;
     private final Catalog catalog;
     private final JsonNode entries;
@@ -38,7 +39,16 @@ public class SkillCategoryService {
                           int unclassifiedSentences, int otherSentences, boolean categoriesOverlap,
                           boolean levelScoringEnabled, List<Category> categories, List<Category> auxiliaryTags,
                           List<RelatedGroup> otherGroups, boolean otherGroupsOverlap,
-                          int certificateReferenceSentences) {}
+                          int certificateReferenceSentences) {
+        public Catalog {
+            categories = categories.stream().map(category -> "L".equals(category.code())
+                    ? new Category(category.code(), PROGRAMMING_LANGUAGE_NAME, category.sentenceCount())
+                    : category).toList();
+            otherGroups = otherGroups.stream().map(group -> "L".equals(group.id())
+                    ? new RelatedGroup(group.id(), "1. " + PROGRAMMING_LANGUAGE_NAME + " 관련", group.kind(), group.count())
+                    : group).toList();
+        }
+    }
 
     public Catalog catalog() { return catalog; }
 

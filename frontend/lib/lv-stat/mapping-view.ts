@@ -1,6 +1,6 @@
 import { lvScoredCodes } from "@/lib/lv-stat/lines";
+import { names as categoryNames } from "@/lib/lv-stat/evidence-rules";
 import type {
-  LvCategoryCode,
   LvLineListStatus,
   LvLineSource,
   LvMappingReport,
@@ -33,17 +33,6 @@ export const lineSourceLabels: Record<LvLineSource, string> = {
   team: "팀 자료",
   rule: "규칙",
   llm: "LLM",
-};
-
-// 우리 카테고리 이름(s2/calc.py NAMES). 팀 카테고리 이름(lib/skill-categories.ts)과 다르다.
-const categoryNames: Record<LvCategoryCode, string> = {
-  L: "프로그래밍 활용",
-  O: "운영 배포",
-  B: "백엔드 개발",
-  E: "데이터 엔지니어",
-  D: "데이터베이스",
-  F: "프론트엔드 앱",
-  A: "AI 기술",
 };
 
 const joined = (items: string[]) => (items.length ? items.join(" · ") : "없음");

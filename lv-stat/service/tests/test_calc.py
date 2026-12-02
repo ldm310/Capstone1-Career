@@ -204,12 +204,12 @@ class CalcTest(unittest.TestCase):
         out, _ = self.run_py(["-c", PROBE_MEAN, CODE, json.dumps(cases)])
         self.assertEqual(json.loads(out), [1.4, 2.5, 1.5])
 
-    # ---------------- 프로그래밍 활용
+    # ---------------- 프로그래밍 언어 활용
     def test_spec_example_programming_33(self):
         # 명세 예시: 커밋 120(3단계)·바꾼 줄 8,000(4단계)·기간 90일(3단계) → (3 + 4 + 3) / 3 = 3.33 → 3.3
         self.final("prog", {"prog.commits:Java": rec(120), "prog.lines:Java": rec(8000), "prog.period:Java": rec(90),
                             "prog.related_code:Java": rec(True, role="tf", unit="T/F")})
-        self.assertEqual(self.calc()["L"], {"name": "프로그래밍 활용", "lv": 3.3, "unknown": 0,
+        self.assertEqual(self.calc()["L"], {"name": "프로그래밍 언어 활용", "lv": 3.3, "unknown": 0,
                                             "languages": {"Java": 3.3}, "best": "Java"})
 
     def test_best_language_and_per_language(self):
@@ -232,7 +232,7 @@ class CalcTest(unittest.TestCase):
     def test_prog_file_without_languages_is_zero(self):
         # prog 파일은 있는데 언어 변수가 하나도 없음(설정·문서만 고친 사람) → 0.0
         self.final("prog", {}, stats={"languages": {}})
-        self.assertEqual(self.calc()["L"], {"name": "프로그래밍 활용", "lv": 0.0, "unknown": 0,
+        self.assertEqual(self.calc()["L"], {"name": "프로그래밍 언어 활용", "lv": 0.0, "unknown": 0,
                                             "languages": {}, "best": None})
 
     # ---------------- 데이터베이스
@@ -480,7 +480,7 @@ class CalcTest(unittest.TestCase):
         got = self.calc()
         self.assertEqual(list(got), ["L", "O", "B", "E", "D", "F", "A"])
         self.assertEqual(got, {
-            "L": {"name": "프로그래밍 활용", "lv": None, "unknown": 0, "languages": {}, "best": None},
+            "L": {"name": "프로그래밍 언어 활용", "lv": None, "unknown": 0, "languages": {}, "best": None},
             "O": {"name": "운영 배포", "lv": None, "unknown": 2},
             "B": {"name": "백엔드 개발", "lv": None, "unknown": 6, "note": "백엔드 게이트를 판정하지 못함"},
             "E": {"name": "데이터 엔지니어", "lv": None, "unknown": 2},

@@ -1,4 +1,7 @@
-import { visibleSkillCategories } from "@/lib/skill-categories";
+import {
+  programmingLanguageCategoryName,
+  visibleSkillCategories,
+} from "@/lib/skill-categories";
 import type { LvCategoryCode } from "@/types/lv-stat";
 
 export type CategoryScore = {
@@ -18,6 +21,8 @@ export function BasicLvSummary({
 }) {
   const axes = categories.map((category) => ({
     ...category,
+    name:
+      category.code === "L" ? programmingLanguageCategoryName : category.name,
     labels: visibleSkillCategories.find(({ code }) => code === category.code)
       ?.label ?? [category.name],
   }));
@@ -194,7 +199,7 @@ export function BasicLvSummary({
       </figure>
       {!chartOnly && (
         <ul aria-label="기본 역량별 LV">
-          {categories.map(({ code, name, lv }) => (
+          {axes.map(({ code, name, lv }) => (
             <li key={code}>
               <span>{name}</span>{" "}
               <strong>

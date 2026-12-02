@@ -41,7 +41,7 @@ FIXED = {'prog.commits': [1, 7, 30, 180, 365], 'prog.lines': [1, 200, 1000, 5000
          'api_calls': [1, 3, 10, 30, 100], 'data_io': [1, 3, 10, 30, 100], 'events': [1, 10, 30, 100, 300]}
 SPEC = {'ai.integrations': [1, 2, 4, 8, 15], 'ai.features': [1, 2, 3, 5, 8],
         'ai.techniques.llm': [1, 2, 3, 5, 7], 'ai.techniques.ml': [1, 2, 3, 4, 6]}
-NAMES = {'L': '프로그래밍 활용', 'O': '운영 배포', 'B': '백엔드 개발', 'E': '데이터 엔지니어', 'D': '데이터베이스',
+NAMES = {'L': '프로그래밍 언어 활용', 'O': '운영 배포', 'B': '백엔드 개발', 'E': '데이터 엔지니어', 'D': '데이터베이스',
          'F': '프론트엔드 앱', 'A': 'AI 기술'}
 FILES = ('prog', 'deploy', 'backend_a', 'backend_b', 'de', 'db', 'fe', 'ai')
 PROG = ('prog.commits', 'prog.lines', 'prog.period')

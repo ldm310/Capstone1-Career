@@ -236,7 +236,7 @@ test.describe("공고 근거 브라우저 통합", () => {
       origin + "/comparison/evidence?job=be%3A73",
     );
     await expect(
-      page.getByRole("tab", { name: /프로그래밍 활용/ }),
+      page.getByRole("tab", { name: /프로그래밍 언어 활용/ }),
     ).toContainText("60점");
     const selected = page.getByRole("region", { name: "선택한 요구사항" });
     await expect(selected).toContainText(mixed);

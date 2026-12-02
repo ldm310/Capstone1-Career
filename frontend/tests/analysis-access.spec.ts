@@ -13,7 +13,7 @@ test("visitors can download both templates and browse jobs but cannot start extr
   await expect(page.getByLabel("GitHub 개인 계정 URL")).toHaveCount(0);
   await expect(page.getByLabel("PDF 이력서 추가")).toBeDisabled();
   await expect(
-    page.getByRole("button", { name: "PDF 등록하기", exact: true }),
+    page.getByRole("button", { name: "분석 시작", exact: true }),
   ).toBeDisabled();
   const word = page.getByRole("link", {
     name: "Career 이력서 양식 다운로드, Word",
@@ -95,9 +95,9 @@ test("registration returns to analysis and a member can submit an actual PDF", a
   await page
     .getByLabel("PDF 이력서 추가")
     .setInputFiles("public/downloads/career-resume-template.pdf");
-  await page.getByRole("button", { name: "PDF 등록하기", exact: true }).click();
+  await page.getByRole("button", { name: "분석 시작", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "PDF 등록 완료", exact: true }),
+    page.getByRole("heading", { name: "PDF 분석 완료", exact: true }),
   ).toBeVisible();
 });
 
@@ -122,7 +122,7 @@ test("expired membership is rechecked before any selected source is sent", async
     .getByLabel("PDF 이력서 추가")
     .setInputFiles("public/downloads/career-resume-template.pdf");
   member = false;
-  await page.getByRole("button", { name: "PDF 등록하기", exact: true }).click();
+  await page.getByRole("button", { name: "분석 시작", exact: true }).click();
   await expect(page.locator(".analysis-error")).toContainText("로그인 후");
   expect(submissions).toBe(0);
 });

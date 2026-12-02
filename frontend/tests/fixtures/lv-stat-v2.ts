@@ -47,7 +47,7 @@ export function v2Profile(
     // repos 0)이다. 여기서는 B byBranch의 batch와 D byKind의 nosql이 그 칸이다.
     categories: {
       L: {
-        name: "프로그래밍 활용",
+        name: "프로그래밍 언어 활용",
         lv: 3.5,
         unknown: 0,
         languages: { Java: 2.5, Python: 3.5 },
@@ -172,7 +172,7 @@ export function expectedMemberProfile(p: LvAnyProfile) {
       failed: p.repos.failed,
     },
     categories: {
-      L: summary(L),
+      L: { name: "프로그래밍 언어 활용", lv: L.lv },
       O: summary(O),
       B: summary(B),
       E: summary(E),

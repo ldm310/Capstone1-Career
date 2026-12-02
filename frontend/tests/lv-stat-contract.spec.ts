@@ -116,7 +116,7 @@ function profile(
     repos: { found: 1, analyzed: 1, failed: 0, notes: [] },
     categories: {
       L: {
-        name: "프로그래밍 활용",
+        name: "프로그래밍 언어 활용",
         lv: 3.3,
         unknown: 0,
         languages: { Java: 3.3, Python: 2.0 },
@@ -756,6 +756,24 @@ test.describe("store", () => {
     ).resolves.toMatchObject({ subjectId: "subject-a", status: "queued" });
   });
 
+  test("a different GitHub account requires removing the current registration", async () => {
+    const first = await store.createJob(jobRequest("subject-a"));
+    await workerUpdate(first.id, { status: "done", stage: "끝" });
+    const replacement = {
+      ...jobRequest("subject-a"),
+      login: "different-user",
+      input: "https://github.com/different-user",
+    };
+    await expect(store.createJob(replacement)).rejects.toMatchObject({
+      status: 409,
+    });
+    await store.deleteAnalysis("staging", "subject-a", first.id);
+    await expect(store.createJob(replacement)).resolves.toMatchObject({
+      login: "different-user",
+      status: "queued",
+    });
+  });
+
   test("global queue cap 20", async () => {
     // 「Claude 임시값」 전체 대기 20건. 19건이 대기 중이면 한 자리가 남는다.
     const queued: LvJob[] = [];
@@ -1064,7 +1082,7 @@ test.describe("store", () => {
       contractKey("staging", "subject-a"),
       "subject-a",
       "synthetic-user",
-      "프로그래밍 활용",
+      "프로그래밍 언어 활용",
     ])
       expect(logged, leak).not.toContain(leak);
     // 파일이 없거나 반쯤 쓴 JSON이면, 그리고 모양이 맞으면 남기지 않는다.

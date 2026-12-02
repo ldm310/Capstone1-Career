@@ -141,6 +141,23 @@ class ReviewWorkerTest(unittest.TestCase):
         self.assertEqual(self.receipt()["observedJobId"], saved["targetJobId"])
         self.assertEqual(len(self.jobs()), 2)
 
+    def test_deleted_registration_cannot_be_requeued_from_an_old_job(self):
+        self.send()
+        target = uuid4()
+        with mock.patch.object(review_queue, "admit", return_value=dict(state="saved", code=None)):
+            saved = self.receipt()
+        self.assertEqual(saved["state"], "saved")
+        latest = self.job(id=target, status="failed", createdAt="2025-02-01T00:00:00.000Z")
+        through = int(review_queue.timestamp(latest["createdAt"]).timestamp() * 1000)
+        save(self.root / "deleted" / (self.member + ".json"),
+             dict(analysisId=target, through=through, jobId=target, profileId=self.original["id"]))
+        (self.root / "jobs" / (target + ".json")).unlink()
+        (self.root / "profiles" / (self.member + ".json")).unlink()
+        self.assertEqual(review_queue.admit(self.dirs, self.ns, saved, self.original, 1),
+                         dict(state="conflict", code="job_changed"))
+        self.assertEqual((self.receipt()["state"], self.receipt()["code"]), ("conflict", "job_changed"))
+        self.assertEqual(len(self.jobs()), 1)
+
     def test_current_account_rechecked_at_save_and_after_queue_full(self):
         self.send()
         for i in range(20):
