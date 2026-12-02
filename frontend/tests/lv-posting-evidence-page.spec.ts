@@ -49,7 +49,7 @@ const evidence: LvPostingEvidence = {
   categories: [
     {
       code: "L",
-      name: "프로그래밍 활용",
+      name: "프로그래밍 언어 활용",
       score: 35,
       lines: 3,
       items: [
@@ -147,7 +147,7 @@ test("같은 문장의 카테고리 반영 점수와 전체 점수, 원문과 �
     page.getByRole("heading", { level: 1, name: "공고별 역량 근거" }),
   ).toBeVisible();
   await expect(page.getByRole("tab")).toHaveCount(2);
-  await expect(tab(page, "프로그래밍 활용")).toContainText("35점");
+  await expect(tab(page, "프로그래밍 언어 활용")).toContainText("35점");
   await expect(page.getByText(/104점.*÷.*3.*35점/)).toBeVisible();
   await expect(detail(page)).toContainText("합성 문장 <b>가</b>");
   await expect(detail(page).locator("b")).toHaveCount(0);
@@ -165,7 +165,7 @@ test("같은 문장의 카테고리 반영 점수와 전체 점수, 원문과 �
   await expect(
     inputs.getByRole("listitem").filter({ hasText: "Java" }),
   ).not.toContainText("선택");
-  await tab(page, "프로그래밍 활용").press("ArrowRight");
+  await tab(page, "프로그래밍 언어 활용").press("ArrowRight");
   await expect(tab(page, "백엔드 개발")).toBeFocused();
   await expect(detail(page)).toContainText(/카테고리 반영 점수\s*40점/);
   await expect(detail(page)).toContainText(/문장 전체 점수\s*51점/);
@@ -486,7 +486,7 @@ for (const width of [1440, 390, 320]) {
   );
 }
 
-test("회원 분석 레이더와 빈 축에서 진입하고 같은 공고 탭으로 복귀한다", async ({
+test("공고에 역량 근거 링크 없이 직접 주소에서 같은 공고 탭으로 복귀한다", async ({
   page,
 }) => {
   await read(page);
@@ -537,8 +537,11 @@ test("회원 분석 레이더와 빈 축에서 진입하고 같은 공고 탭으
   );
   await openPostingEvidenceHarness(page, harness, entry);
   const link = page.getByRole("link", { name: "역량 근거", exact: true });
-  await expect(link).toHaveAttribute("href", route);
-  await link.click();
+  await expect(
+    page.getByRole("heading", { name: "공고별 LV 비교" }),
+  ).toBeVisible();
+  await expect(link).toHaveCount(0);
+  await page.goto(route);
   await expect(
     page.getByRole("region", { name: "선택한 요구사항" }),
   ).toBeVisible();
@@ -546,7 +549,7 @@ test("회원 분석 레이더와 빈 축에서 진입하고 같은 공고 탭으
   await page.getByRole("link", { name: "비교 화면으로" }).click();
   await expect(page).toHaveURL(new RegExp("/jobs\\?job=be%3A73&view=stats$"));
   await expect(page.getByText(/현재 표시할 카테고리/)).toBeVisible();
-  await expect(link).toHaveAttribute("href", route);
+  await expect(link).toHaveCount(0);
   source = "RDS";
   empty = false;
   await page.reload();

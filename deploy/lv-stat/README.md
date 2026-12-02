@@ -12,8 +12,8 @@
 - 데이터: `~/career-data-staging/lv-stat/`(jobs·profiles·work, 0700)
 - 작업자 환경 파일(토큰·키·LLM 스위치, 소유자만 읽음): `~/career-data-staging/lv-worker.env`. 배포가 `LV_GITHUB_TOKEN=`(있을 때)·`ANTHROPIC_API_KEY=`(있을 때)·`LV_LLM_ENABLED=on|off`(늘)·그 밖의 줄(그대로) 차례로 쓰고, systemd가 작업자 환경에 넣는다. 백엔드 주소 `LV_BACKEND_URL=http://127.0.0.1:18081`은 서비스 파일(`Environment=`)이 준다.
 - 자원 한도(「Claude 임시값」, 실제 분석으로 맞출 값): `Nice=10`, `IOSchedulingClass=idle`, `CPUQuota=100%`, `MemoryHigh=400M`, `MemoryMax=512M`. 같은 EC2의 운영 웹과 스테이징 웹·백엔드보다 우선순위를 낮췄다.
-- 메모리 한도의 까닭: 첫 배포 로그(`메모리(MB)` 줄)에서 서버 메모리 1905MB 중 사용 가능이 751MB였다. 운영 웹·스테이징 웹·백엔드가 같은 서버를 쓰므로 작업자가 그 남은 메모리를 다 쓰지 않게 묶는다. `MemoryHigh`를 넘으면 커널이 메모리를 거둬 느려지고, `MemoryMax`를 넘으면 그 프로세스가 죽는다. `OOMPolicy=continue`라 메모리 한도로 자식(색인·git) 하나가 죽어도 작업자는 계속 돌고 그 단계만 실패 메모로 남는다. 다만 커널은 한도를 넘긴 묶음에서 메모리를 가장 많이 쓰는 프로세스를 고르므로 작업자 자신이 죽을 수도 있다. 그러면 systemd가 10초 뒤 다시 켜고(`Restart=on-failure`. `OOMPolicy=continue`라 상태는 `Result=signal`·`ExecMainStatus=9`(SIGKILL)이고, journal에 `A process of this unit has been killed by the OOM killer.` 줄이 남는다), 하던 요청은 다시 켤 때 `작업자가 다시 시작되어 중단됐습니다. 다시 요청해 주세요.`로 닫힌다.
-- 디스크: 작업자는 받기 전마다, 받기·색인 중에도 남은 공간을 본다. 2GiB(「Claude 임시값」) 밑이면 그 단계를 멈추고 메모를 남긴다(CONTRACT.md '작업자 실행'). 받기 전 점검이 받기를 멈추면 작업자 로그(journal)에 경고 한 줄(레포 수(전체·받음·받기 실패·받지 않음), 남은 공간 MiB. 경로·레포 이름은 없음)도 남긴다. 첫 배포 로그의 `디스크(HOME)` 줄은 `전체 19G, 남음 8.2G`여서 2GiB는 그대로 둔다. 배포 로그의 이 줄과 작업자 로그의 경고를 보고 다시 정한다.
+- 메모리 한도의 까닭: 첫 배포 로그(`메모리(MB)` 줄)에서 서버 메모리 1905MB 중 사용 가능이 751MB였다. 운영 웹·스테이징 웹·백엔드가 같은 서버를 쓰므로 작업자가 그 남은 메모리를 다 쓰지 않게 묶는다. `MemoryHigh`를 넘으면 커널이 메모리를 거둬 느려지고, `MemoryMax`를 넘으면 그 프로세스가 죽는다. `OOMPolicy=continue`라 메모리 한도로 자식(색인·git) 하나가 죽어도 작업자는 계속 돌고 전체 계정의 필수 단계가 실패하면 그 요청을 실패로 닫는다. 다만 커널은 한도를 넘긴 묶음에서 메모리를 가장 많이 쓰는 프로세스를 고르므로 작업자 자신이 죽을 수도 있다. 그러면 systemd가 10초 뒤 다시 켜고(`Restart=on-failure`. `OOMPolicy=continue`라 상태는 `Result=signal`·`ExecMainStatus=9`(SIGKILL)이고, journal에 `A process of this unit has been killed by the OOM killer.` 줄이 남는다), 전체 계정 요청은 검증한 중간 자료에서 재개한다. 같은 지점에서 세 번 연속 비정상 종료된 요청은 실패로 닫고 다음 회원 요청으로 진행한다.
+- 디스크: 작업자는 받기 전마다, 받기·색인 중에도 남은 공간을 본다. 2GiB(「Claude 임시값」) 밑이면 전체 계정 요청을 실패로 닫는다(CONTRACT.md '작업자 실행'). 받기 전 점검이 받기를 멈추면 작업자 로그(journal)에 경고 한 줄(레포 수(전체·받음·받기 실패·받지 않음), 남은 공간 MiB. 경로·레포 이름은 없음)도 남긴다. 첫 배포 로그의 `디스크(HOME)` 줄은 `전체 19G, 남음 8.2G`여서 2GiB는 그대로 둔다. 배포 로그의 이 줄과 작업자 로그의 경고를 보고 다시 정한다.
 - 배포 순서: 판 복사 → LLM venv(같은 커밋이면 다 만든 venv를 다시 쓰고, 못 만들었던 것은 다시 만들어 본다. 못 만들어도 배포는 venv 없이 계속한다) → `worker.py --self-check`(새 판의 venv python3로, venv가 없으면 시스템 python3로. Python 3.10 이상·git·데이터 폴더 쓰기·Linguist 자료 세 파일·서비스 폴더 모든 `.py`의 문법(메모리에서 compile)) → 작업자 환경 파일 → `current` 교체 → 서비스 다시 켜기 → 10초 동안 active인지, 그 사이 systemd가 다시 켠 적(`NRestarts` 증가)이 없는지 확인한다. 자체 점검에 실패하면 도는 작업자를 건드리지 않는다. 다시 켠 뒤 멈추면 이전 판, 서비스 설정, 작업자 환경 파일로 자동으로 되돌리고 잡은 실패로 끝난다. 같은 커밋으로 다시 돌리면 판과 다 만든 venv는 그대로 두고 서비스만 다시 켠다.
 - CI 로그: 팀 레포가 공개라 Actions 로그도 공개된다. 그래서 스크립트는 작업자 로그(분석한 계정·레포 이름이 들어 있음)와 git 판을 CI 로그에 남기지 않는다. 되돌릴 때는 systemd 상태 값(`ActiveState`·`Result`·`ExecMainStatus` 등)만 남긴다. 원인은 EC2에서 `journalctl -u career-lv-worker-staging -n 50`으로 본다. 자체 점검은 결과(`OK` 또는 `자체 점검 실패: …` 줄)만 CI 로그에 남기고, 작업자 로그(stderr)는 EC2의 `~/lv-stat/staging/self-check.log`(소유자만 읽음, 배포마다 새로 씀)에 둔다. git 판은 자체 점검이 찍지 않고 작업자 시작 로그(journal)에만 남는다.
 
@@ -123,7 +123,7 @@ sudo systemctl daemon-reload
 sudo systemctl restart career-lv-worker-staging
 ```
 
-잠깐 멈추려면 `sudo systemctl stop career-lv-worker-staging`를 실행한다. 작업자는 SIGTERM을 받으면 하던 분석의 자식 프로세스(git·색인)를 끝내고 받은 레포(`work/<요청 id>`)를 지운 뒤 종료 코드 143으로 끝난다. 서비스 설정의 `SuccessExitStatus=143`이 이 코드를 성공으로 보므로, 멈춘 서비스는 `failed`가 아니라 `inactive`로 남는다. 그 요청은 다음에 켤 때 `작업자가 다시 시작되어 중단됐습니다. 다시 요청해 주세요.`로 닫힌다. 다음 배포 때 다시 켜진다.
+잠깐 멈추려면 `sudo systemctl stop career-lv-worker-staging`를 실행한다. 작업자는 SIGTERM을 받으면 하던 분석의 자식 프로세스(git·색인)를 끝내고 전체 계정의 중간 자료(`work/<요청 id>`)를 보존한 뒤 종료 코드 143으로 끝난다. 서비스 설정의 `SuccessExitStatus=143`이 이 코드를 성공으로 보므로, 멈춘 서비스는 `failed`가 아니라 `inactive`로 남는다. 전체 계정 요청은 다음에 켤 때 재개한다. 정상 종료와 새로운 진행 지점 도달은 연속 비정상 종료 횟수를 초기화한다. 다음 배포 때 다시 켜진다.
 
 ## 시험
 

@@ -1,10 +1,12 @@
 // Same flat taxonomy as GET /api/skill-categories. Keywords here are display
 // fixtures, not a replacement for the saved sentence classifier or LV rules.
+export const programmingLanguageCategoryName = "프로그래밍 언어 활용";
+
 export const skillCategories = [
   {
     code: "L",
-    name: "프로그래밍·CS 기초",
-    label: ["프로그래밍", "CS 기초"],
+    name: programmingLanguageCategoryName,
+    label: ["프로그래밍", "언어 활용"],
     keywords: ["Java", "Python", "자료구조"],
   },
   {

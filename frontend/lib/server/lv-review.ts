@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import { programmingLanguageCategoryName } from "@/lib/skill-categories";
 import { sensitiveReviewPart as sensitive } from "../lv-review-sensitive";
 import { demoAccount } from "@/lib/server/demo-account";
 import {
@@ -23,6 +24,7 @@ import {
 } from "@/lib/server/lv-route";
 import {
   isMissing,
+  isRemovedAnalysisProfile,
   isRecord,
   lvDataDir,
   lvStatEnabled,
@@ -284,7 +286,8 @@ async function membersIn(namespace: string): Promise<Member[]> {
         j.subjectId === p.subjectId &&
         j.login.toLowerCase() === (p.login as string).toLowerCase(),
     );
-    if (!published) continue;
+    if (!published || await isRemovedAnalysisProfile(namespace, published.subjectId, published.id))
+      continue;
     const summary: Member["summary"] = [];
     for (const category of categories) {
       const value = p.categories[category];
@@ -1565,7 +1568,17 @@ export async function reviewRoute(operation: Operation, request: Request) {
       return reply(200, { ...paging, members });
     }
     parse(z.strictObject({}), params);
-    if (operation === "variables") return reply(200, await catalog(ns));
+    if (operation === "variables") {
+      const dictionary = await catalog(ns);
+      return reply(200, {
+        ...dictionary,
+        categories: dictionary.categories.map((category) =>
+          category.code === "L"
+            ? { ...category, label: programmingLanguageCategoryName }
+            : category,
+        ),
+      });
+    }
     const body: unknown = await request.json().catch(() => null);
     return reply(202, await submit(ns, current.id, parse(commandSchema, body)));
   } catch (e) {

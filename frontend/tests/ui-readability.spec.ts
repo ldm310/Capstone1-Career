@@ -52,7 +52,7 @@ test("primary screens keep a visible heading gap and fit desktop, tablet and sma
 }) => {
   const screens = [
     ["home", "/#market-preview", ".home-panel"],
-    ["analysis", "/analysis", "#analysis-start-title"],
+    ["analysis", "/analysis", ".analysis-flow"],
     ["jobs", "/jobs", ".job-list-row"],
     ["detail", "/jobs?job=study-demo-backend&demo=low", ".job-public-content"],
     [

@@ -116,7 +116,7 @@ def read_blobs(repo, files):
 
 
 def root_key(repo):
-    refs = [x['ref'] for x in repo.refs] or ['HEAD']
+    refs = [x['ref'] for x in repo.project_refs] or ['HEAD']
     rc, out = L.git(repo.dir, 'rev-list', '--max-parents=0', *refs, timeout=120)
     roots = sorted(set(out.decode().split())) if rc == 0 else []
     return h8(','.join(roots)) if roots else h8(repo.key)
@@ -1011,7 +1011,7 @@ def extract(person):
     t0 = time.time()
     data = dict(category=CAT, pid=person.pid, variables={}, s5_targets=[], definition_choices=[], stats={})
     reps = []
-    for repo in person.repos:
+    for repo in (view for project in person.repos for view in project.snapshots()):
         if repo.meta.get('error') or not repo.refs:
             reps.append((repo, None))
             continue
@@ -1036,6 +1036,8 @@ def extract(person):
         t = dict(target_id=tid, var=var, repo=rs.repo.key, template=template,
                  material=dict(files=[dict(path=a, start=b, end=c) for a, b, c in files], commits=list(commits or [])),
                  rule_result=rule_result, trace=trace, priority=priority)
+        if rs.repo.snapshot_ref:
+            t['snapshotRef'] = rs.repo.snapshot_ref
         if text:
             t['material']['text'] = text[:600]
         if review:
@@ -1127,8 +1129,8 @@ def extract(person):
         for nt in rs.norule_trace:
             if not is_example(nt['path']):
                 unresolved_int.append((rs, nt['path'], None, (max(1, nt['lines'][0] - 30), nt['lines'][0] + 120), 'no-rule-language'))
-        by_repo_int[rs.repo.key] = len(rp)
-        pairs_repo[rs.repo.key] = rp
+        pairs_repo.setdefault(repo.key, set()).update(rp)
+        by_repo_int[repo.key] = len(pairs_repo[repo.key])
     # 의존성만 있는 레포(코드에 AI 흔적 없음)
     for repo, rs in reps:
         if rs is None:
@@ -1471,11 +1473,14 @@ def extract(person):
                 if h[0] is rs:
                     ai_files.add(h[1])
         ai_files |= {f['path'] for f in rs.repo.files if PROMPT_FILE.search(f['path'])}
-        ai_files_by_repo[rs.repo.key] = ai_files
+        ai_files_by_repo.setdefault(rs.repo.key, set()).update(ai_files)
+    history = {repo.key: repo for repo in person.repos}
+    seen_history = set()
     for repo, rs in reps:
-        if rs is None or not rs.repo.prs:
+        if rs is None or not rs.repo.prs or repo.key in seen_history:
             continue
-        reach = reachable(rs.repo)
+        seen_history.add(repo.key)
+        reach = reachable(history[repo.key])
         commits_by_pr = collections.defaultdict(list)
         for c in rs.repo.commits:
             if c.get('pr'):

@@ -34,7 +34,7 @@ AI_COAUTHOR = re.compile(r'Co-authored-by:[^\n]*(claude|anthropic|copilot|cursor
 # 목록 API는 옛 gh api --paginate처럼 다음 쪽이 없을 때까지 받는다(쪽 수 상한 없음).
 # ghapi.get_all 기본값(10쪽)에서 멈추면 1,000개가 넘는 내 커밋 SHA·PR이 표시 없이 빠진다.
 # 옛 gh 호출과 다른 점: 목록 하나를 300초로 묶던 제한(subprocess timeout)이 없고(ghapi는 요청마다 30초),
-# 쪽마다 줄이지 않고 모든 쪽을 메모리에 받은 뒤 줄인다.
+# 전체 계정 모드는 한 쪽씩 필요한 칸으로 줄인다.
 # 커밋 목록은 작성자로 거른 것이지만 PR 목록은 레포의 모든 PR이다. 그래서 PR이 많은 레포는 요청 수·시간·메모리가
 # PR 수만큼 늘고, 한 쪽이라도 실패하면(호출 한도 포함) 그 레포 색인 전체가 error가 된다(main).
 # 2단계는 본인 소유·포크 아님·400MB 이하 레포만 PR을 받았다(가장 많은 레포가 PR 122개). prs를 켤 레포는
@@ -42,12 +42,29 @@ AI_COAUTHOR = re.compile(r'Co-authored-by:[^\n]*(claude|anthropic|copilot|cursor
 API_PAGES = sys.maxsize
 
 
-def api_shas(path):
+def _rows(path, strict):
+    if not strict:
+        yield from G.get_all(path, max_pages=API_PAGES)
+        return
+    # 프로젝트 하나의 API 원문 전체를 메모리에 쌓지 않는다. 첫 페이지 오류도 작업 실패다.
+    for page in G.pages(path):
+        if not isinstance(page, list) or any(not isinstance(row, dict) for row in page):
+            raise G.GitHubError('레포 목록 응답을 확인하지 못했습니다')
+        yield from page
+
+
+def api_shas(path, strict=False):
     """커밋 목록 API → SHA 목록(옛 jq '.[].sha'). 없는 레포·빈 레포(404·409)는 []."""
-    return [c['sha'] for c in G.get_all(path, max_pages=API_PAGES) if c.get('sha')]
+    shas = []
+    for row in _rows(path, strict):
+        if row.get('sha'):
+            shas.append(row['sha'])
+        elif strict:
+            raise ValueError('커밋 목록 모양이 다름')
+    return shas
 
 
-def api_prs(path):
+def api_prs(path, strict=False):
     """PR 목록 API → 옛 jq와 같은 칸만 남긴 목록:
     {number, title, body: ((.body // "") | .[0:4000]), merged_at, merge_commit_sha, user: .user.login,
      head_sha: .head.sha, created_at, labels: [.labels[].name]}"""
@@ -55,7 +72,7 @@ def api_prs(path):
                  merged_at=p.get('merged_at'), merge_commit_sha=p.get('merge_commit_sha'),
                  user=(p.get('user') or {}).get('login'), head_sha=(p.get('head') or {}).get('sha'),
                  created_at=p.get('created_at'), labels=[x.get('name') for x in p.get('labels') or []])
-            for p in G.get_all(path, max_pages=API_PAGES)]
+            for p in _rows(path, strict)]
 
 
 def ensure_ref(d, branch):
@@ -278,7 +295,7 @@ def numstat_entries(out):
 COMMIT_FORMAT = '--format=%x1e%H%x1f%aI%x1f%ae%x1f%s%x1f%b%x1f'
 
 
-def commits_of(d, refs, own, login, partial=None):
+def commits_of(d, refs, own, login, partial=None, strict=False):
     """머지 아닌 모든 커밋(모든 작성자)과 파일 항목(numstat).
     partial(표시한 레포의 prefetch_mine 결과)이 있으면 커밋 정보는 diff 없이 받고, 파일 항목은 partial['paths']만 받는다.
     그 경로를 건드리지 않은 커밋은 files == []. 그 numstat이 실패하면 모든 커밋의 files를 []로 두고
@@ -292,6 +309,8 @@ def commits_of(d, refs, own, login, partial=None):
         rc, out = L.git(d, 'log', '--no-merges', COMMIT_FORMAT, *refs, timeout=1200)
         by_sha = numstat_by_sha(d, refs, partial['paths'])
         partial['numstat_ok'] = by_sha is not None
+    if strict and rc != 0:
+        raise RuntimeError('커밋 기록 읽기 실패')
     text = out.decode('utf-8', errors='replace')
     noreply = noreply_re(login)
     res = []
@@ -317,6 +336,8 @@ def commits_of(d, refs, own, login, partial=None):
                         ai_coauthor=bool(AI_COAUTHOR.search(body)), files=files))
     # PR 번호: 'Merge pull request #N' 머지 커밋의 두 부모 사이 커밋, 제목 끝 '(#N)'
     rc, out = L.git(d, 'log', '--merges', '--format=%H%x1f%s%x1f%P', *refs, timeout=600)
+    if strict and rc != 0:
+        raise RuntimeError('PR 머지 기록 읽기 실패')
     pr_of = {}
     for line in out.decode('utf-8', errors='replace').splitlines():
         f = line.split('\x1f')
@@ -326,6 +347,8 @@ def commits_of(d, refs, own, login, partial=None):
         ps = f[2].split()
         if mo and len(ps) == 2:
             rc2, o2 = L.git(d, 'rev-list', f'{ps[0]}..{ps[1]}', timeout=120)
+            if strict and rc2 != 0:
+                raise RuntimeError('PR 커밋 범위 읽기 실패')
             for s in o2.decode().split():
                 pr_of.setdefault(s, int(mo.group(1)))
     for c in res:
@@ -334,10 +357,12 @@ def commits_of(d, refs, own, login, partial=None):
     return res
 
 
-def snapshot(d, refs):
-    files, seen = [], set()
+def snapshot(d, refs, strict=False, touched=()):
+    files, seen = [], {}
     for r in refs:
         rc, out = L.git(d, 'ls-tree', '-r', '-z', r['sha'], timeout=300)
+        if strict and rc != 0:
+            raise RuntimeError('브랜치 파일 목록 읽기 실패')
         for rec in out.split(b'\0'):
             if b'\t' not in rec:
                 continue
@@ -346,13 +371,23 @@ def snapshot(d, refs):
             if len(parts) < 3 or parts[1] != b'blob':
                 continue
             p = path.decode('utf-8', errors='replace')
-            if p in seen:
+            sha = parts[2].decode()
+            # 같은 blob이라도 서로 다른 이력에서 작성자가 다를 수 있다.
+            revision = r['sha'] if p in touched else sha
+            key = (p, revision, parts[0]) if strict else p
+            if key in seen:
+                if strict:
+                    seen[key]['tips'].append(r['ref'])
                 continue
-            seen.add(p)
-            files.append(dict(path=p, sha=parts[2].decode(), commit=r['sha'], mode=parts[0].decode(),
-                              ref=r['ref'], **L.classify(p)))
+            f = dict(path=p, sha=sha, commit=r['sha'], mode=parts[0].decode(), ref=r['ref'], **L.classify(p))
+            if strict:
+                f['tips'] = [r['ref']]
+            seen[key] = f
+            files.append(f)
     if files:
         rc, out = L.git(d, 'cat-file', '--batch-check=%(objectname) %(objectsize)', inp=('\n'.join(f['sha'] for f in files) + '\n').encode(), timeout=300)
+        if strict and rc != 0:
+            raise RuntimeError('파일 크기 읽기 실패')
         size = {}
         for line in out.decode().splitlines():
             a = line.split()
@@ -363,37 +398,61 @@ def snapshot(d, refs):
     return files
 
 
-def blame(d, f, own):
-    rc, out = L.git(d, 'blame', '--porcelain', f['commit'], '--', f['path'], timeout=300)
+def blame(d, f, own, origins=None):
+    rc, out = L.git(d, 'blame', '--line-porcelain' if origins is not None else '--porcelain', f['commit'], '--', f['path'], timeout=300)
     if rc != 0:
         return None, None
-    lines, mine, cur = 0, [], None
+    lines, mine, unique, spans, cur = 0, [], [], [], None
     for line in out.decode('utf-8', errors='replace').splitlines():
-        m = re.match(r'^([0-9a-f]{40}) \d+ (\d+)', line)
+        m = re.match(r'^([0-9a-f]{40}) (\d+) (\d+)', line)
         if m:
-            cur = (m.group(1), int(m.group(2)))
+            cur = (m.group(1), int(m.group(2)), int(m.group(3)))
             continue
+        if origins is not None and line.startswith('filename '):
+            original_path = line[9:]
         if line.startswith('\t') and cur:
             lines += 1
             if cur[0] in own:
-                mine.append(cur[1])
+                mine.append(cur[2])
+                if origins is not None:
+                    sha, original, current = cur
+                    # 연속 원본 줄은 한 구간이다. 현재 이름이 바뀌어도 원본 좌표는 같다.
+                    if (spans and spans[-1][1] + 1 == current and spans[-1][2] == sha
+                            and spans[-1][3] == original_path and spans[-1][4] + current - spans[-1][0] == original):
+                        spans[-1][1] = current
+                    else:
+                        spans.append([current, current, sha, original_path, original])
+                    # 큰 레포 전체의 줄별 튜플 대신 원본 256줄 단위의 비트 집합을 보관한다.
+                    block, offset = divmod(original, 256)
+                    key = (sha, original_path, block)
+                    seen = origins.get(key, 0)
+                    bit = 1 << offset
+                    if not seen & bit:
+                        unique.append(current)
+                        origins[key] = seen | bit
             cur = None
-    ranges = []
-    for n in sorted(mine):
-        if ranges and n == ranges[-1][1] + 1:
-            ranges[-1][1] = n
-        else:
-            ranges.append([n, n])
-    return ranges, lines
+    if origins is not None:
+        f['unique_ranges'] = L.line_ranges(unique)
+        if spans:
+            f['origins'] = spans
+    return L.line_ranges(mine), lines
 
 
-def index_repo(pid, login, r):
+def index_repo(pid, login, r, strict=False):
     d = r['dir']
     refs = []
-    for name in [r['default_branch']] + [b for b in ('develop', 'dev') if b != r['default_branch'] and r.get('has_' + b)]:
+    if strict:
+        rc, _ = L.git(d, 'show-ref', '--quiet')
+        if rc == 1:  # 성공적으로 받은 빈 공개 레포
+            return dict(key=r['key'], full_name=r['full_name'], dir=d, refs=[], commits=[], files=[], prs=[])
+        if rc:
+            raise RuntimeError('레포 참조 읽기 실패')
+    for name in [r['default_branch']] + [b for b in ('main', 'develop', 'dev') if b != r['default_branch'] and r.get('has_' + b)]:
         ref, sha = ensure_ref(d, name)
         if ref:
             refs.append(dict(name=name, ref=ref, sha=sha))
+        elif strict:
+            raise RuntimeError('분석 브랜치 읽기 실패')
     if not refs:
         rc, out = L.git(d, 'rev-parse', '-q', '--verify', 'HEAD^{commit}')
         if rc != 0:
@@ -401,29 +460,33 @@ def index_repo(pid, login, r):
         refs = [dict(name='HEAD', ref='HEAD', sha=out.decode().strip())]
     own = set()
     for x in refs:
-        own.update(api_shas(f"repos/{r['full_name']}/commits?author={G.q(login)}&sha={G.q(x['name'] if x['name'] != 'HEAD' else r['default_branch'])}&per_page=100"))
+        revision = x['sha'] if strict else (x['name'] if x['name'] != 'HEAD' else r['default_branch'])
+        own.update(api_shas(f"repos/{r['full_name']}/commits?author={G.q(login)}&sha={G.q(revision)}&per_page=100", strict))
     partial = prefetch_mine(d, [x['ref'] for x in refs], own, login) if L.is_partial(d) else None
-    cs = commits_of(d, [x['ref'] for x in refs], own, login, partial)
+    cs = commits_of(d, [x['ref'] for x in refs], own, login, partial, strict)
     own_shas = {c['sha'] for c in cs if c['own']}
     touched = {f['path'] for c in cs if c['own'] for f in c['files']}
-    files = snapshot(d, refs)
+    files = snapshot(d, refs, strict, touched if strict else ())
     failed = []                      # blame이 실패한 파일. 표시한 레포만 partial.blame_failed에 남긴다
-    for f in files:
+    origins = {} if strict and len({r['sha'] for r in refs}) > 1 else None
+    for f in files:  # 기본 브랜치 순서로 원본 줄의 첫 판을 정한다.
         f['my_ranges'], f['lines'] = None, None
         # Astro는 Linguist markup(other)이지만 F 검토에 실제 본인 줄이 필요하다.
         review_astro = (f['kind'] == 'other' and f['path'].lower().endswith('.astro')
                         and f.get('mode') in ('100644', '100755') and safe_path(f['path']))
         blameable = f['kind'] in ('code', 'config', 'migration', 'test') or review_astro
         if blameable and (f.get('size') or 0) <= MAX_BLAME and f['path'] in touched:
-            f['my_ranges'], f['lines'] = blame(d, f, own_shas)
+            f['my_ranges'], f['lines'] = blame(d, f, own_shas, origins)
             if f['my_ranges'] is None:
                 failed.append(f['path'])
         elif blameable and f['path'] not in touched:
             f['my_ranges'] = []
         f['my_lines'] = sum(b - a + 1 for a, b in f['my_ranges']) if f['my_ranges'] else 0
+    if strict and (failed or partial is not None and (not partial['fetched'] or not partial['numstat_ok'])):
+        raise RuntimeError('커밋 또는 본인 파일 읽기 실패')
     prs = []
     if r.get('prs'):
-        prs = api_prs(f"repos/{r['full_name']}/pulls?state=all&per_page=100")
+        prs = api_prs(f"repos/{r['full_name']}/pulls?state=all&per_page=100", strict)
     tot = len(cs)
     rec = dict(key=r['key'], full_name=r['full_name'], dir=d, refs=refs, commits=cs, files=files, prs=prs,
                own_share=round(len(own_shas) / tot, 3) if tot else 0, api_own=len(own), evidence=r.get('evidence', False))
@@ -441,6 +504,26 @@ def blame_failed(paths):
 
 
 def main():
+    if len(sys.argv) == 5 and sys.argv[2] == '--repo':
+        from pathlib import Path
+        from lines import write_json
+        pid, key, login = sys.argv[1], sys.argv[3], sys.argv[4]
+        if not re.fullmatch(r'[0-9]+-[A-Za-z0-9._-]+', key) or pid != 'P01':
+            raise ValueError('잘못된 색인 키')
+        home = Path(L.S2)
+        repo = json.loads((home / 'clones' / (key + '.json')).read_text(encoding='utf-8'))
+        wait_path = home / 'github-wait.json'
+
+        def wait(reset):
+            write_json(wait_path, reset)
+            try:
+                G.sleep_until_reset(reset)
+            finally:
+                wait_path.unlink(missing_ok=True)
+        with G.wait_for_rate_limit(wait):
+            record = index_repo(pid, login, repo, strict=True)
+        write_json(Path(L.INDEX) / pid / (key + '.json'), record)
+        return
     ppl = {p['pid']: p for p in L.people()}
     for pid in sys.argv[1:]:
         p = ppl[pid]

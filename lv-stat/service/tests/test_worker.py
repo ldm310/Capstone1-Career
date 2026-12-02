@@ -120,7 +120,7 @@ def new_job(created="2026-11-28T00:00:00.000Z", status="queued", **extra):
 
 def fake_profile(request):
     """analyze가 돌려주는 profile과 같은 모양(합성 값)."""
-    names = {"L": "프로그래밍 활용", "O": "운영 배포", "B": "백엔드 개발", "E": "데이터 엔지니어", "D": "데이터베이스",
+    names = {"L": "프로그래밍 언어 활용", "O": "운영 배포", "B": "백엔드 개발", "E": "데이터 엔지니어", "D": "데이터베이스",
              "F": "프론트엔드 앱", "A": "AI 기술"}
     cats = {code: {"name": name, "lv": 0.0, "unknown": 0} for code, name in names.items()}
     cats["L"].update(lv=1.3, languages={"Python": 1.3}, best="Python")
@@ -240,6 +240,26 @@ class QueueTest(Base):
         self.put(dict(undated, status="done"))
         self.assertIsNone(worker.next_job(self.dirs))
 
+    def test_three_abnormal_restarts_at_same_point_release_queue(self):
+        first = new_job(created="2026-01-01T00:00:00Z", fullAccount=True)
+        first_name = self.put(first)
+        later_name = self.put(new_job(created="2026-01-02T00:00:00Z"))
+        def crash(done, stop=None):
+            def step(request, work, deadline, progress):
+                progress("레포 찾기", None, None)
+                progress("색인", done, 4)
+                if stop:
+                    raise SystemExit(143)
+                raise KeyboardInterrupt()
+            with self.assertRaises(SystemExit if stop else KeyboardInterrupt):
+                worker.process(self.dirs, first_name, self.job_file(first_name), analyze_fn=step)
+            worker.recover(self.dirs)
+            return self.job_file(first_name)["status"]
+        self.assertEqual([crash(1), crash(1), crash(2), crash(2)], ["queued"] * 4)
+        self.assertEqual(crash(2, stop=True), "queued")
+        self.assertEqual([crash(2), crash(2), crash(2)], ["queued", "queued", "failed"])
+        self.assertEqual(worker.next_job(self.dirs)[0], later_name)
+
     def test_ignores_non_uuid_names(self):
         good = new_job(created="2026-11-28T05:00:00Z")
         good_name = self.put(good)
@@ -258,6 +278,20 @@ class QueueTest(Base):
         os.symlink(outside, os.path.join(self.dirs.jobs, v4() + ".json"))   # 링크는 읽지 않는다
         self.assertEqual(worker.list_jobs(self.dirs), [(good_name, good)])
         self.assertEqual(worker.next_job(self.dirs), (good_name, good))
+
+    def test_resume_rejects_symlinked_workspace(self):
+        job = new_job(status="queued", fullAccount=True)
+        name = self.put(job)
+        target = os.path.join(self.tmp, "foreign")
+        os.makedirs(target)
+        os.symlink(target, os.path.join(self.dirs.work, job["id"]))
+        worker.recover(self.dirs)
+        def forbidden(*args):
+            raise AssertionError("재개 경로 밖으로 분석을 시작함")
+        result = worker.process(self.dirs, name, job, analyze_fn=forbidden)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("작업 폴더", result["error"])
+        self.assertEqual(os.listdir(target), [])
 
     def test_recover_closes_running(self):
         running = new_job(status="running", stage="색인", progress={"done": 1, "total": 3},
@@ -286,6 +320,20 @@ class QueueTest(Base):
 
 
 class ProcessTest(Base):
+    def test_explicit_worker_deadline_refuses_partial_publication(self):
+        job = new_job()
+        name = self.put(job)
+        old = {"jobId": "earlier"}
+        path = os.path.join(self.dirs.profiles, KEY_USER_1 + ".json")
+        worker.write_json(path, old)
+        def slow(request, *args, **kwargs):
+            time.sleep(0.2)
+            return fake_profile(request)
+        with mock.patch.object(worker.A, "analyze", slow):
+            result = worker.process(self.dirs, name, job, 0.001)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.read(path), old)
+
     def run_job(self, job, analyze_fn, max_minutes=20):
         name = self.put(job)
         worker.process(self.dirs, name, job, max_minutes, analyze_fn=analyze_fn)
@@ -507,7 +555,7 @@ class MainTest(Base):
         self.assertEqual(self.job_file(new_name)["status"], "queued")    # --once는 하나만
         (call,) = calls
         self.assertEqual(call["id"], old["id"])
-        self.assertAlmostEqual(call["deadline"], t + 20 * 60, delta=5)    # 기본 20분
+        self.assertIsNone(call["deadline"])
         self.assertEqual(call["s2home"], self.dirs.work)                 # s2lib의 빈 HOME이 코드 폴더에 생기지 않게
 
     def test_max_minutes_option_sets_deadline(self):
@@ -981,12 +1029,11 @@ class Phase2ScheduleTest(Base):
         self.assertEqual(self.results, ["paused", "done", "done"])
         self.assertEqual(self.job_file(self.by_label["C"]["id"] + ".json")["status"], "done")
 
-    def test_pending_overflow_cuts_oldest(self):
-        self.assertEqual(worker.PENDING_MAX, 2)
+    def test_pending_projects_are_all_measured(self):
         self.jobs("A", "B", "C")
         rc, logs = self.run_main(stop_after_sleeps=1)
         self.assertIsNone(rc)
-        self.assertEqual(self.order, ["1:A", "1:B", "cut:A", "1:C", "2:B", "2:C"])   # 기다리는 2개 + 새 요청 → 가장 이른 것 한 번
+        self.assertEqual(self.order, ["1:A", "1:B", "1:C", "2:A", "2:B", "2:C"])   # 기다리던 세 작업을 모두 계산한다.
         self.assertEqual(os.listdir(self.dirs.work), [])
         self.assertEqual(self.read(self.profile_path("A"))["phase2"], "running")   # 자른 프로필을 쓰는 것은 phase2.cut의 몫(가짜는 안 씀)
 
@@ -1031,7 +1078,6 @@ class Phase2ScheduleTest(Base):
         section = text.split("\n## 작업자 실행\n", 1)[1].split("\n## ", 1)[0]
         for word in ("1단계", "2단계", "--once", "skipped"):
             self.assertTrue(word in section, word)            # 실패할 때 절 전체를 찍지 않게
-        self.assertTrue("PENDING_MAX" in section or "2개" in section)
 
     # --- 시험이 정하지 않은 판단: 조각의 예외, 건너뛰는 요청(둘 다 끝없이 도는 고리를 막는다)
     def test_phase2_slice_error_cuts_and_logs_type_only(self):
@@ -1133,7 +1179,7 @@ class StopTest(Base):
     """systemctl stop은 작업자에 SIGTERM을 보낸다. 진짜 작업자 프로세스(python3 -I -u worker.py)에 진짜 SIGTERM을 보낸다.
     GitHub는 127.0.0.1의 가짜 API, git은 PATH 맨 앞의 가짜 git(clone이면 손주를 띄우고 잠, 아무것도 받지 않음)이다."""
 
-    def test_sigterm_during_clone_cleans_up_and_the_next_start_closes_the_job(self):
+    def test_sigterm_during_clone_kills_group_and_keeps_job_for_resume(self):
         if shutil.disk_usage(self.tmp).free < worker.A.DISK_FLOOR + 1024 ** 3:
             self.skipTest("디스크 여유가 모자라 작업자가 레포를 받으러 가지 않는다")
         api = FakeAPI()
@@ -1143,6 +1189,10 @@ class StopTest(Base):
         api.routes.update({
             "/users/tester": (200, {"login": "tester", "type": "User"}, {}),
             "/users/tester/repos?type=owner&sort=pushed&per_page=100": (200, [repo], {}),
+            "/search/issues?q=author%3Atester%20is%3Apublic%20is%3Apr&sort=created&order=desc&per_page=100":
+                (200, {"total_count": 0, "incomplete_results": False, "items": []}, {}),
+            "/search/commits?q=author%3Atester%20is%3Apublic&sort=committer-date&order=desc&per_page=100":
+                (200, {"total_count": 0, "incomplete_results": False, "items": []}, {}),
             "/search/commits?q=author:tester&sort=committer-date&order=desc&per_page=100":
                 (200, {"total_count": 0, "incomplete_results": False, "items": []}, {}),
             "/repos/tester/demo/commits?author=tester&per_page=1&sha=main": (200, [{"sha": "a" * 40}], {}),
@@ -1178,14 +1228,12 @@ class StopTest(Base):
         with open(pids, encoding="utf-8") as f:
             for pid in (int(n) for n in f.read().split()):
                 self.assertTrue(gone(pid), "멈출 때 받던 git의 손주까지 끝내야 한다(_spawn의 os.killpg)")
-        self.assertFalse(os.path.exists(os.path.join(self.dirs.work, job["id"])))   # 받던 레포를 지웠다
-        self.assertEqual(self.job_file(name)["status"], "running")                 # 요청은 그대로 진행 중
-        # 다음에 켤 때 recover가 닫는다
-        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=120)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        done = self.job_file(name)
-        self.assertEqual((done["status"], done["error"]), ("failed", RESTART))
-        self.assertEqual(os.listdir(self.dirs.work), [])
+        home = os.path.join(self.dirs.work, job["id"])
+        self.assertTrue(os.path.isfile(os.path.join(home, worker.A.MANIFEST)))
+        self.assertEqual(self.job_file(name)["status"], "running")
+        worker.recover(self.dirs)
+        self.assertEqual(self.job_file(name)["status"], "queued")
+        self.assertTrue(os.path.isfile(os.path.join(home, worker.A.MANIFEST)))
 
     def test_main_restores_the_previous_sigterm_handler(self):
         # 시험이 같은 프로세스에서 main을 불러도 SIGTERM 처리가 남지 않는다(작업자 프로세스는 끝나므로 상관없음).

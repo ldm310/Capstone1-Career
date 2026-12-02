@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 import uuid
 from unittest import mock
 
@@ -34,10 +35,11 @@ import analyze  # noqa: E402
 
 GITHUB_ENV = ("LV_GITHUB_API", "LV_GITHUB_TOKEN", "LV_GITHUB_OFFLINE")
 OWNED = "/users/tester/repos?type=owner&sort=pushed&per_page=100"
-SEARCH = "/search/commits?q=author:tester&sort=committer-date&order=desc&per_page=100"
+SEARCH = "/search/commits?q=author%3Atester%20is%3Apublic&sort=committer-date&order=desc&per_page=100"
+PR_SEARCH = "/search/issues?q=author%3Atester%20is%3Apublic%20is%3Apr&sort=created&order=desc&per_page=100"
 BIG_KB = 400 * 1024 + 1      # GitHub size는 KB. 400MB를 넘음
 LABELS = ["2단계 규칙", "LLM 보충 끔", "제안 기준", "본인 확인 안 됨"]
-NAMES = {"L": "프로그래밍 활용", "O": "운영 배포", "B": "백엔드 개발", "E": "데이터 엔지니어", "D": "데이터베이스",
+NAMES = {"L": "프로그래밍 언어 활용", "O": "운영 배포", "B": "백엔드 개발", "E": "데이터 엔지니어", "D": "데이터베이스",
          "F": "프론트엔드 앱", "A": "AI 기술"}
 STAGES = ["레포 찾기", "레포 받기", "색인", "규칙 적용", "계산"]
 RATE_MESSAGE = r"^GitHub 호출 한도에 걸렸습니다\(\d+분 뒤 다시 시도\)$"
@@ -162,11 +164,6 @@ def repo_obj(full, pushed, size=10, fork=False, private=False, branch="main"):
     """GitHub 레포 정보(목록·repos/{full} 응답에서 analyze가 읽는 칸)."""
     return {"full_name": full, "fork": fork, "private": private, "size": size, "default_branch": branch,
             "pushed_at": pushed, "owner": {"login": full.split("/")[0]}}
-
-
-def commit_check(r):
-    """본인 소유 레포에 내 커밋이 있는지 묻는 요청(기본 브랜치, 한 개만)."""
-    return "/repos/%s/commits?author=tester&per_page=1&sha=%s" % (r["full_name"], r["default_branch"])
 
 
 def index_commits(full, branch="main"):
@@ -392,12 +389,11 @@ class AnalyzeTest(unittest.TestCase):
     def user(self, asked="tester", login="tester", kind="User"):
         self.api.routes["/users/" + asked] = (200, {"login": login, "type": kind}, {})
 
-    def owned(self, repos, without_mine=()):
-        """본인 소유 목록(한 쪽). without_mine 말고는 기본 브랜치에 내 커밋이 있다."""
+        for path in (SEARCH, PR_SEARCH):
+            self.api.routes[path] = (200, {"total_count": 0, "incomplete_results": False, "items": []}, {})
+
+    def owned(self, repos):
         self.api.routes[OWNED] = (200, repos, {})
-        for r in repos:
-            if r["full_name"] not in without_mine:
-                self.api.routes[commit_check(r)] = (200, [{"sha": "a" * 40}], {})
 
     def search(self, repos):
         """커밋 검색 결과(레포마다 커밋 하나)와 그 레포 정보(repos/{full})."""
@@ -502,25 +498,18 @@ class AnalyzeTest(unittest.TestCase):
         notes = []
         login, repos = analyze.discover("Tester", notes)
         self.assertEqual(login, "tester")
-        self.assertEqual([r["full_name"] for r in repos], ["someone/lib", "tester/app"])  # pushed_at 최근 순
-        self.assertEqual({r["full_name"]: r["owned"] for r in repos}, {"someone/lib": False, "tester/app": True})
-        self.assertEqual(notes, ["포크 레포 1개는 뺌"])
-        # 포크·비공개는 내 커밋도 정보도 묻지 않는다. 남의 레포는 내 커밋을 묻지 않는다(검색이 찾은 커밋이 있음).
-        for target in (commit_check(fork), commit_check(private), commit_check(other), "/repos/someone/forklib"):
-            self.assertNotIn(target, self.api.seen)
-        self.assertIn("/repos/someone/lib", self.api.seen)
+        self.assertEqual([(r["full_name"], r["owned"]) for r in repos],
+                         [("tester/forked", True), ("someone/forklib", False), ("someone/lib", False), ("tester/app", True)])
+        self.assertEqual(notes, [])
 
-    def test_discover_drops_owned_without_my_commits(self):
+    def test_discover_keeps_owned_when_only_develop_has_my_work(self):
         self.user()
-        has = repo_obj("tester/has", "2026-03-01T00:00:00Z")
-        none = repo_obj("tester/none", "2026-03-02T00:00:00Z")
-        empty = repo_obj("tester/empty", "2026-03-03T00:00:00Z", branch="dev#1")
-        self.owned([has, none, empty], without_mine={"tester/none", "tester/empty"})
-        self.api.routes[commit_check(none)] = (200, [], {})            # 그 브랜치에 내 커밋 없음
-        self.api.routes[commit_check(empty).replace("dev#1", "dev%231")] = (409, {"message": "Git Repository is empty."}, {})
+        project = repo_obj("tester/branch-work", "2026-03-01T00:00:00Z")
+        self.owned([project])
+        self.api.routes[index_commits("tester/branch-work")] = (200, [], {})
+        self.api.routes[index_commits("tester/branch-work", "develop")] = (200, [{"sha": "a" * 40}], {})
         _, repos = analyze.discover("tester", [])
-        self.assertEqual([r["full_name"] for r in repos], ["tester/has"])
-        self.assertIn(commit_check(empty).replace("dev#1", "dev%231"), self.api.seen)  # 브랜치 이름은 인코딩해 묻는다
+        self.assertEqual([r["full_name"] for r in repos], ["tester/branch-work"])
 
     def test_discover_org_rejected(self):
         self.user(asked="acme", login="acme", kind="Organization")
@@ -535,55 +524,170 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual(str(cm.exception), "GitHub 계정을 찾을 수 없습니다. 주소를 확인해 주세요.")
         self.assertEqual(self.api.seen, ["/users/ghost"])
 
-    def test_discover_caps_40_with_note(self):
+    def test_discover_keeps_all_45_owned_repositories(self):
         self.user()
         start = datetime.datetime(2026, 1, 1)
-        repos = [repo_obj("tester/r%02d" % i, (start + datetime.timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        repos = [repo_obj("tester/r%02d" % i, (start + datetime.timedelta(hours=i)).isoformat())
                  for i in range(45)]
-        self.owned(repos)  # 목록 차례(오래된 것부터)와 관계없이 pushed_at으로 줄 세운다
+        self.owned(repos)
         notes = []
         _, got = analyze.discover("tester", notes)
-        newest = sorted(repos, key=lambda r: r["pushed_at"], reverse=True)
-        self.assertEqual([r["full_name"] for r in got], [r["full_name"] for r in newest[:40]])
-        self.assertEqual(notes, ["레포가 많아 최근 40개만 봄"])
-        # 자른 레포는 내 커밋을 묻지 않는다(호출 한도를 아낌)
-        self.assertEqual([t for t in self.api.seen if t.startswith("/repos/")], [commit_check(r) for r in newest[:40]])
+        self.assertEqual([r["full_name"] for r in got], [r["full_name"] for r in reversed(repos)])
+        self.assertEqual(notes, [])
 
-    def test_discover_reads_three_pages(self):
+    def test_discover_reads_four_pages_of_each_source(self):
         self.user()
-        own = [repo_obj("tester/o%d" % n, "2026-01-%02dT00:00:00Z" % n) for n in range(1, 5)]
-        others = [repo_obj("someone/s%d" % n, "2026-02-%02dT00:00:00Z" % n) for n in range(1, 5)]
-        self.owned(own)      # 내 커밋 확인 경로
-        self.search(others)  # 레포 정보 경로
-        # 목록을 한 쪽에 하나씩 4쪽으로 나눈다(다음 쪽은 Link rel="next")
+        own = [repo_obj("tester/o%d" % n, None) for n in range(4)]
+        others = [repo_obj("someone/s%d" % n, None) for n in range(4)]
+        self.search(others)
         for first, bodies in ((OWNED, [[r] for r in own]),
-                              (SEARCH, [{"items": [{"sha": "b" * 40, "repository": r}]} for r in others])):
+                              (SEARCH, [dict(total_count=4, incomplete_results=False,
+                                             items=[{"sha": "b" * 40, "repository": r}]) for r in others])):
             for n, body in enumerate(bodies, 1):
                 target = first if n == 1 else "%s&page=%d" % (first, n)
-                self.api.routes[target] = (200, body, {"Link": '<%s%s&page=%d>; rel="next"' % (self.api.base, first, n + 1)})
+                headers = {"Link": '<%s&page=%d>; rel="next"' % (first, n + 1)} if n < 4 else {}
+                self.api.routes[target] = (200, body, headers)
         _, got = analyze.discover("tester", [])
-        self.assertEqual(sorted(r["full_name"] for r in got), ["someone/s1", "someone/s2", "someone/s3",
-                                                                "tester/o1", "tester/o2", "tester/o3"])
-        self.assertNotIn(OWNED + "&page=4", self.api.seen)   # 본인 소유 목록은 3쪽까지
-        self.assertNotIn(SEARCH + "&page=4", self.api.seen)  # 커밋 검색도 3쪽까지
+        self.assertCountEqual([r["full_name"] for r in got], [r["full_name"] for r in own + others])
 
-    def test_discover_search_failure_is_note(self):
-        # 커밋 검색은 best-effort: 한도(RateLimited)·그 밖의 GitHub 오류(2차 한도 403 + Retry-After 등)면 notes에 남기고 계속한다.
-        secondary = (403, {"message": "You have exceeded a secondary rate limit."}, {"Retry-After": "60", "X-RateLimit-Remaining": "25"})
-        cases = {"search rate limited": {SEARCH: rate_limited()},
-                 "search secondary limit": {SEARCH: secondary},
-                 "repo info secondary limit": {"/repos/someone/lib": secondary}}
-        for name, broken in cases.items():
-            with self.subTest(name):
-                self.api.routes.clear()
-                self.user()
-                self.owned([repo_obj("tester/app", "2026-03-01T00:00:00Z")])
-                self.search([repo_obj("someone/lib", "2026-03-03T00:00:00Z")])
-                self.api.routes.update(broken)
-                notes = []
-                _, repos = analyze.discover("tester", notes)
-                self.assertEqual([r["full_name"] for r in repos], ["tester/app"])
-                self.assertEqual(notes, ["커밋 검색을 하지 못해 남의 레포를 다 찾지 못함"])
+    @mock.patch.object(analyze.G, "_sleep", lambda _: None)
+    def test_discover_rejects_incomplete_or_unavailable_pages(self):
+        self.user()
+        self.owned([])
+        repo = repo_obj("someone/lib", None)
+        self.api.routes["/repos/someone/lib"] = (200, repo, {})
+        item = {"sha": "b" * 40, "repository": repo}
+        for path, response in [
+                (SEARCH, (200, dict(total_count=1, incomplete_results=True, items=[item]), {})),
+                (SEARCH, (200, dict(total_count=2, incomplete_results=False, items=[item]), {})),
+                (SEARCH, (200, dict(total_count=2, incomplete_results=False, items=[item, item]), {})),
+                (PR_SEARCH, (404, {}, {})),
+                (OWNED, (200, [], {"Link": '</missing>; rel="next"'})),
+                (OWNED, (200, [], {"Link": '<https://outside.invalid/x>; rel="next"'})),
+                (OWNED, (200, [], {"Link": '<%s>; rel="next"' % OWNED}))]:
+            with self.subTest(path=path, response=response), mock.patch.dict(self.api.routes, {path: response}):
+                with self.assertRaises(analyze.UserError):
+                    analyze.discover("tester", [])
+
+    def test_discover_search_rate_limits_and_metadata_failures_stop_the_job(self):
+        self.user()
+        self.owned([repo_obj("tester/app", None)])
+        self.search([repo_obj("someone/lib", None)])
+        for path, response, error in [
+                (SEARCH, rate_limited(), analyze.G.RateLimited),
+                ("/repos/someone/lib", (403, {}, {"Retry-After": "60"}), analyze.G.RateLimited),
+                ("/repos/someone/lib", (404, {}, {}), analyze.UserError)]:
+            with self.subTest(path=path), mock.patch.dict(self.api.routes, {path: response}):
+                with self.assertRaises(error):
+                    analyze.discover("tester", [])
+
+    def test_discover_uses_known_owned_total_to_detect_a_missing_repository(self):
+        self.user()
+        self.api.routes["/users/tester"] = (200, {"login": "tester", "type": "User", "public_repos": 2}, {})
+        self.owned([repo_obj("tester/one", None)])
+        with self.assertRaises(analyze.UserError):
+            analyze.discover("tester", [])
+
+    def test_discover_collects_unmerged_authored_pr_head_and_base(self):
+        self.user()
+        self.owned([])
+        base, head = repo_obj("group/product", None), repo_obj("other/proposed", None, fork=True)
+        url = self.api.base + "/repos/group/product/pulls/17"
+        pr = {"id": 7, "pull_request": {"url": url}}
+        self.api.routes[PR_SEARCH] = (200, dict(total_count=1, incomplete_results=False, items=[pr]), {})
+        self.api.routes["/repos/group/product/pulls/17"] = (200, {"base": {"repo": base}, "head": {"repo": head}}, {})
+        _, repos = analyze.discover("tester", [])
+        self.assertCountEqual([r["full_name"] for r in repos], ["group/product", "other/proposed"])
+        head.update(private=True)
+        _, repos = analyze.discover("tester", [])
+        self.assertEqual([r["full_name"] for r in repos], ["group/product"])
+
+    def test_discover_rejects_conflicting_public_repository_identities(self):
+        self.user()
+        original = dict(repo_obj("tester/first", None), id=71)
+        self.owned([original])
+        pr = {"id": 7, "pull_request": {"url": self.api.base + "/repos/tester/first/pulls/17"}}
+        self.api.routes[PR_SEARCH] = (200, dict(total_count=1, incomplete_results=False, items=[pr]), {})
+        for changed in (dict(original, id=72), dict(original, full_name="tester/renamed")):
+            with self.subTest(changed=changed):
+                self.api.routes["/repos/tester/first/pulls/17"] = (200, {"base": {"repo": changed}, "head": {"repo": None}}, {})
+                with self.assertRaises(analyze.UserError):
+                    analyze.discover("tester", [])
+
+    def test_discover_rejects_missing_pr_base_but_allows_deleted_head(self):
+        self.user()
+        self.owned([])
+        base = repo_obj("group/base", None)
+        detail = {"base": {"repo": base}, "head": {"repo": None}}
+        self.api.routes["/repos/group/base/pulls/17"] = (200, detail, {})
+        pr = {"id": 7, "pull_request": {"url": self.api.base + "/repos/group/base/pulls/17"}}
+        self.api.routes[PR_SEARCH] = (200, dict(total_count=1, incomplete_results=False, items=[pr]), {})
+        _, found = analyze.discover("tester", [])
+        self.assertEqual([r["full_name"] for r in found], ["group/base"])
+        detail["base"]["repo"] = None
+        with self.assertRaises(analyze.UserError):
+            analyze.discover("tester", [])
+
+    def test_discover_splits_over_1000_prs_by_creation_and_keeps_both_sides(self):
+        self.user()
+        self.owned([])
+        stamps = ["2010-01-01T00:00:00Z", "2010-01-01T00:00:01Z"]
+        def page(n, items, following=None):
+            return (200, dict(total_count=n, incomplete_results=False, items=items),
+                    {"Link": '<%s>; rel="next"' % following} if following else {})
+        for side, count in enumerate((500, 501)):
+            path = "/repos/group/base%d/pulls/1" % side
+            base, head = repo_obj("group/base%d" % side, None), repo_obj("fork/head%d" % side, None)
+            self.api.routes[path] = (200, {"base": {"repo": base}, "head": {"repo": head}}, {})
+            items = [dict(id=side * 500 + i, created_at=stamps[side], pull_request={"url": self.api.base + path})
+                     for i in range(1, count + 1)]
+            if side:
+                self.api.routes[PR_SEARCH] = page(1001, items[:100])
+            else:
+                self.api.routes[PR_SEARCH.replace("desc&per_page=100", "asc&per_page=1")] = page(1001, items[:1])
+            window = urllib.parse.quote(" created:" + stamps[side] + ".." + stamps[side], safe="")
+            first = PR_SEARCH.replace("&sort=", window + "&sort=")
+            for offset in range(0, count, 100):
+                num = offset // 100 + 1
+                current = first if num == 1 else first + "&page=%d" % num
+                following = first + "&page=%d" % (num + 1) if offset + 100 < count else None
+                self.api.routes[current] = page(count, items[offset:offset+100], following)
+        _, repos = analyze.discover("tester", [])
+        self.assertCountEqual([r["full_name"] for r in repos], ["group/base0", "group/base1", "fork/head0", "fork/head1"])
+
+    def test_discover_splits_over_1000_commits_and_checks_children(self):
+        self.user()
+        self.owned([])
+        first = "2010-01-01T00:00:00Z"
+        last = "2010-01-01T00:00:01Z"
+        repos = [repo_obj("other/old", None), repo_obj("other/new", None)]
+        self.search(repos)
+
+        def commits(ts, n, r):
+            return [{"sha": "%040x" % i, "commit": {"committer": {"date": ts}}, "repository": r} for i in range(n)]
+
+        def page(total, items, nxt=None):
+            return (200, dict(total_count=total, incomplete_results=False, items=items),
+                    {"Link": '<%s>; rel="next"' % nxt} if nxt else {})
+
+        oldest = SEARCH.replace("order=desc&per_page=100", "order=asc&per_page=1")
+        self.api.routes[oldest] = page(1001, commits(first, 1, repos[0]))
+        self.api.routes[SEARCH] = page(1001, commits(last, 100, repos[1]))
+        for stamp, count, repo in ((first, 500, repos[0]), (last, 501, repos[1])):
+            term = urllib.parse.quote(" committer-date:" + stamp + ".." + stamp, safe="")
+            path = SEARCH.replace("&sort=", term + "&sort=")
+            items = commits(stamp, count, repo)
+            for offset in range(0, count, 100):
+                n = offset // 100 + 1
+                target = path if n == 1 else path + "&page=%d" % n
+                nxt = path + "&page=%d" % (n + 1) if offset + 100 < count else None
+                self.api.routes[target] = page(count, items[offset:offset + 100], nxt)
+        _, found = analyze.discover("tester", [])
+        self.assertCountEqual([r["full_name"] for r in found], ["other/old", "other/new"])
+
+        self.api.routes[oldest] = page(1001, commits(last, 1, repos[1]))
+        with self.assertRaises(analyze.UserError):
+            analyze.discover("tester", [])
 
     def test_search_result_renamed_to_a_known_repo_is_counted_once(self):
         # 커밋 검색이 옛 이름을 줄 수 있다. repos/{옛 이름}은 지금 이름의 정보를 준다. 이미 찾은 레포면 다시 넣지 않는다.
@@ -605,91 +709,26 @@ class AnalyzeTest(unittest.TestCase):
         _, repos = analyze.discover("tester", [])
         self.assertEqual([r["full_name"] for r in repos], ["someone/lib", "tester/app"])
 
-    def test_owned_commit_check_error_keeps_the_repo(self):
-        # 「제안」 내 커밋 확인이 GitHub 오류(5xx를 3번 다시 해도 실패, 2차 한도 403)면 그 레포를 넣는다(색인이 다시 묻는다)
-        for name, broken in (("5xx", (502, {"message": "Bad Gateway"}, {})),
-                             ("secondary limit", (403, {"message": "You have exceeded a secondary rate limit."},
-                                                  {"Retry-After": "60", "X-RateLimit-Remaining": "25"}))):
-            with self.subTest(name), mock.patch.object(analyze.G, "_sleep", lambda s: None):
-                self.api.routes.clear()
-                self.user()
-                good, flaky = repo_obj("tester/good", "2026-03-01T00:00:00Z"), repo_obj("tester/flaky", "2026-03-02T00:00:00Z")
-                self.owned([good, flaky])
-                self.api.routes[commit_check(flaky)] = broken
-                _, repos = analyze.discover("tester", [])
-                self.assertEqual([r["full_name"] for r in repos], ["tester/flaky", "tester/good"])
-
-    def test_owned_commit_check_stops_after_the_first_error(self):
-        # 「제안」 내 커밋 확인이 GitHub 오류면 이 실행에서는 더 묻지 않고 그 레포와 뒤의 본인 소유 레포를 모두 넣는다. ghapi의 다시
-        # 시도는 한 번만 쓴다(5xx는 첫 시도 + 3번, 2차 한도 403은 한 번). 레포마다 다시 시도하면 레포 찾기가 시간 상한을 넘을 수
-        # 있다. 실행마다 새로 묻는다(두 번째 subTest도 첫 레포는 묻는다).
-        secondary = (403, {"message": "You have exceeded a secondary rate limit."}, {"Retry-After": "60", "X-RateLimit-Remaining": "25"})
-        for name, broken, sent, waits in (("5xx", (502, {"message": "Bad Gateway"}, {}), 4, [1, 2, 4]),
-                                          ("secondary limit", secondary, 1, [])):
-            with self.subTest(name):
-                self.api.routes.clear()
-                self.api.seen.clear()
-                self.user()
-                repos = [repo_obj("tester/r%d" % n, "2026-03-%02dT00:00:00Z" % n) for n in (3, 2, 1)]   # 앞일수록 최근
-                self.owned(repos)
-                for r in repos:
-                    self.api.routes[commit_check(r)] = broken
-                sleeps = []
-                # 묻는 수는 assertLogs 안에서 본다(틀리면 경고가 없다는 실패보다 이 실패가 먼저 보인다)
-                with mock.patch.object(analyze.G, "_sleep", sleeps.append), self.assertLogs("analyze", "WARNING"):
-                    _, got = analyze.discover("tester", [])
-                    self.assertEqual([t for t in self.api.seen if t.startswith("/repos/")], [commit_check(repos[0])] * sent)
-                    self.assertEqual(sleeps, waits)
-                self.assertEqual([r["full_name"] for r in got], ["tester/r3", "tester/r2", "tester/r1"])
-
-    def test_owned_commit_check_stop_is_one_warning_with_the_count(self):
-        # 확인을 멈추면 작업자 로그(journal)에만 경고 한 줄을 남긴다(사용자 메모 없음, 레포 이름 없음). 수는 확인 없이 넣은 본인 소유
-        # 레포(오류가 난 레포와 그 뒤)다. 오류 전에 확인한 레포(넣음·뺌), 남의 레포, 40개(「Claude 임시값」 MAX_REPOS)로 자른 레포는 세지 않는다.
-        bad = (502, {"message": "Bad Gateway"}, {})
-        warning = "내 커밋 확인을 GitHub 오류로 멈춤(HTTP 502, 3번 다시 시도 뒤 실패): 본인 소유 레포 %d개는 확인 없이 넣음"
-        with self.subTest("checked, dropped, other people's"), mock.patch.object(analyze.G, "_sleep", lambda s: None):
-            self.user()
-            a, b, c, d, e = (repo_obj("tester/" + n, "2026-03-%02dT00:00:00Z" % day)
-                             for n, day in (("a", 6), ("b", 5), ("c", 4), ("d", 2), ("e", 1)))
-            self.owned([a, b, c, d, e], without_mine={"tester/b"})
-            self.api.routes[commit_check(b)] = (200, [], {})    # 확인함: 기본 브랜치에 내 커밋 없음(뺌)
-            self.api.routes[commit_check(c)] = bad
-            self.search([repo_obj("someone/lib", "2026-03-03T00:00:00Z")])
-            notes = []
-            with self.assertLogs("analyze", "WARNING") as logs:
-                _, got = analyze.discover("tester", notes)
-            self.assertEqual([r["full_name"] for r in got], ["tester/a", "tester/c", "someone/lib", "tester/d", "tester/e"])
-            self.assertEqual([t for t in self.api.seen if "/commits?author=" in t],
-                             [commit_check(a), commit_check(b)] + [commit_check(c)] * 4)
-            self.assertEqual(notes, [])
-            self.assertEqual([r.getMessage() for r in logs.records], [warning % 3])
-        with self.subTest("cut at 40"), mock.patch.object(analyze.G, "_sleep", lambda s: None):
-            self.api.routes.clear()
-            self.api.seen.clear()
-            self.user()
-            start = datetime.datetime(2026, 1, 1)
-            repos = [repo_obj("tester/r%02d" % i, (start + datetime.timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M:%SZ"))
-                     for i in range(45)]
-            self.owned(repos)
-            newest = sorted(repos, key=lambda r: r["pushed_at"], reverse=True)
-            self.api.routes[commit_check(newest[0])] = bad
-            notes = []
-            with self.assertLogs("analyze", "WARNING") as logs:
-                _, got = analyze.discover("tester", notes)
-            self.assertEqual([r["full_name"] for r in got], [r["full_name"] for r in newest[:40]])
-            self.assertEqual([t for t in self.api.seen if t.startswith("/repos/")], [commit_check(newest[0])] * 4)
-            self.assertEqual(notes, ["레포가 많아 최근 40개만 봄"])
-            self.assertEqual([r.getMessage() for r in logs.records], [warning % 40])
+    def test_discover_uses_stable_repository_id_after_name_reuse(self):
+        self.user()
+        self.owned([])
+        old = dict(repo_obj("other/old-name", None), id=78)
+        renamed = dict(old, full_name="group/new-name")
+        replacement = dict(old, id=79)
+        self.search([old])
+        self.api.routes[SEARCH] = (200, dict(total_count=1, incomplete_results=False,
+                                              items=[{"sha": "a" * 40, "repository": old}]), {})
+        self.api.routes["/repos/other/old-name"] = (200, replacement, {})
+        self.api.routes["/repositories?since=77"] = (200, [renamed], {})
+        self.api.routes["/repos/group/new-name"] = (200, renamed, {})
+        _, projects = analyze.discover("tester", [])
+        self.assertEqual([(r["full_name"], r["repoId"]) for r in projects], [("group/new-name", 78)])
 
     def test_discover_rate_limit_is_raised(self):
-        # 계정·본인 소유 목록·내 커밋 확인의 호출 한도는 그대로 올린다(작업자가 그 글로 요청을 닫음). 커밋 검색만 best-effort.
-        app = repo_obj("tester/app", "2026-03-01T00:00:00Z")
-        for name, target in (("user", "/users/tester"), ("owned list", OWNED), ("commit check", commit_check(app))):
-            with self.subTest(name):
-                self.api.routes.clear()
-                self.user()
-                self.owned([app])
-                self.api.routes[target] = rate_limited()
+        self.user()
+        self.owned([])
+        for path in ("/users/tester", OWNED, PR_SEARCH):
+            with self.subTest(path=path), mock.patch.dict(self.api.routes, {path: rate_limited()}):
                 with self.assertRaisesRegex(analyze.G.RateLimited, RATE_MESSAGE):
                     analyze.discover("tester", [])
 
@@ -778,6 +817,392 @@ class AnalyzeTest(unittest.TestCase):
             self.fail("시간을 넘기면 손주 프로세스까지 끝내야 한다(os.killpg)")
 
     # ---------------- 분석
+    def index_page(self, full, clone):
+        tip = git_run(["-C", clone.srcs[full], "rev-parse", "HEAD"], self.genv).strip()
+        return index_commits(full, tip)
+
+    def test_full_account_resumes_validated_clones_after_twenty_minutes(self):
+        job, clock = new_job(), Clock()
+        repos = [dict(full_name="tester/" + key, default_branch="main", owned=True, size=1)
+                 for key in ("first", "second", "untouched")]
+        local = LocalClone({"tester/first": self.make_src("first", PY_COMMITS),
+                            "tester/second": self.make_src("second", GO_COMMITS),
+                            "tester/untouched": self.make_src("untouched", [(OTHER_EMAIL, "other", {"other.rb": "puts 1"})])},
+                           self.genv)
+        for repo in repos:
+            for path in (self.index_page(repo["full_name"], local), pulls(repo["full_name"])):
+                self.api.routes[path] = (200, [], {})
+        attempts = []
+
+        def clone(full, dest, big, timeout):
+            attempts.append(full)
+            if len(attempts) == 2:
+                raise SystemExit(143)
+            clock.skew += 1201
+            return local(full, dest, big, timeout)
+        with mock.patch.object(analyze, "discover", return_value=("tester", repos)) as lookup, mock.patch.object(analyze, "time", clock):
+            with self.assertRaises(SystemExit):
+                analyze.analyze(job, self.work, None, Progress(), clone_fn=clone)
+            self.assertTrue(os.path.isdir(self.home(job)))
+            profile = analyze.analyze(job, self.work, None, Progress(), clone_fn=clone)
+        self.assertEqual(lookup.call_count, 1)
+        self.assertEqual(attempts, ["tester/first", "tester/second", "tester/second", "tester/untouched"])
+        self.assertEqual(profile["repos"], dict(found=3, analyzed=2, failed=0, notes=[]))
+        self.assertEqual(set(profile["categories"]["L"]["languages"]), {"Python", "Go"})
+
+    def test_active_child_can_outlive_idle_timeout_but_stuck_child_stops(self):
+        args = [sys.executable, "-I", "-B", "-u", "-c"]
+        with mock.patch.object(analyze, "OPERATION_S", 0.6), mock.patch.object(analyze, "POLL_S", 0.05):
+            rc, _, _ = analyze._spawn(args + ["import time;\nfor _ in range(8): print(1); time.sleep(.15)"], {}, None)
+            self.assertEqual(rc, 0)
+            rc, _, _ = analyze._spawn(args + ["import time; time.sleep(5)"], {}, None)
+            self.assertIsNone(rc)
+
+    def test_active_quiet_grandchild_survives_until_it_completes(self):
+        # git clone과 같이 리더는 기다리고, 손주가 오랫동안 조용히 CPU를 쓴다.
+        inner = "import time; end = time.monotonic() + 3.5\nwhile time.monotonic() < end: pass"
+        leader = "import subprocess, sys; subprocess.run([sys.executable, '-c', sys.argv[1]], check=True)"
+        with mock.patch.object(analyze, "OPERATION_S", 1.7), mock.patch.object(analyze, "POLL_S", 0.1):
+            rc, _, _ = analyze._spawn([sys.executable, "-I", "-B", "-c", leader, inner], {}, None)
+        self.assertEqual(rc, 0)
+
+    def test_strict_index_queries_the_cloned_tip_after_the_remote_branch_moves(self):
+        full = "tester/replaced"
+        src = self.make_src("replaced", [(OTHER_EMAIL, "original", {"owned.py": "x = 1\n"})])
+        sha = git_run(["-C", src, "rev-parse", "HEAD"], self.genv).strip()
+        local = LocalClone({full: src}, self.genv)
+        def clone(*args):
+            cloned = local(*args)
+            git_run(["-C", src, "-c", "user.email=fixture@example.invalid", "commit", "--amend", "-qm", "replacement"],
+                    self.genv)
+            return cloned
+        self.api.routes[index_commits(full)] = (200, [], {})
+        self.api.routes[index_commits(full, sha)] = (200, [{"sha": sha}], {})
+        repo = dict(full_name=full, default_branch="main", owned=False, size=1)
+        with mock.patch.object(analyze, "discover", return_value=("tester", [repo])):
+            profile = analyze.analyze(new_job(), self.work, None, Progress(), clone_fn=clone)
+        self.assertEqual(profile['repos']['analyzed'], 1)
+        self.assertIn(index_commits(full, sha), self.api.seen)
+        self.assertNotIn(index_commits(full), self.api.seen)
+
+    def index_branch_fixture(self, src):
+        from pathlib import Path
+        import s2_index
+        import s2lib
+        home, key = Path(self.work), "01-branches"
+        clone = str(home / "repos" / key)
+        git_run(["clone", "-q", "--no-checkout", src, clone], self.genv)
+        entry = dict(dir=clone, key=key, full_name="tester/branches", default_branch="main", has_develop=True)
+        with mock.patch.object(s2_index, "api_shas", return_value=[]):
+            rec = s2_index.index_repo("P01", "tester", entry, strict=True)
+        idx = home / "index" / "P01"
+        idx.mkdir(parents=True)
+        analyze.lines.write_json(idx / (key + ".json"), rec)
+        analyze.lines.write_json(idx / "person.json", dict(pid="P01", login="tester", role=None, level=None, repo_keys=[key]))
+        analyze.lines.write_json(home / "people.json", [dict(pid="P01", login="tester", role=None, level=None, repos=[entry])])
+        repo = s2lib.Repo("P01", rec)
+        return repo, home
+
+    def commit_branch_files(self, src, tip, files):
+        from pathlib import Path
+        git_run(["-C", src, "checkout", "-q", tip], self.genv)
+        for path, body in files.items():
+            dest = Path(src, path)
+            if body is None:
+                dest.unlink()
+            else:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(body)
+        git_run(["-C", src, "add", "-A"], self.genv)
+        git_run(["-C", src, "commit", "-qm", tip], dict(self.genv, GIT_AUTHOR_EMAIL=OWN_EMAIL))
+
+    def test_disjoint_branch_trees_cannot_satisfy_gate_together(self):
+        import backend_gate
+        from s2fixture import express_api, out_json, run_s2
+        src = self.make_src("disjoint", [(OTHER_EMAIL, "base", {"README.md": "fixture"})], branches=("develop",))
+        files = express_api(routes=1, schedule=False, queue=False)[0][2]
+        self.commit_branch_files(src, "main", files)
+        other = "const express = require('express');\n" + "".join("const v%d = %d;\n" % (i, i) for i in range(55))
+        self.commit_branch_files(src, "develop", {"helpers.js": other})
+        repo, home = self.index_branch_fixture(src)
+        self.assertFalse(backend_gate.project_gate(repo)["pass"])
+        views = {v.refs[0]["name"]: {f["path"] for f in v.files} for v in repo.snapshots()}
+        self.assertEqual(views, {"main": {"README.md", "package.json", "server.js"}, "develop": {"README.md", "helpers.js"}})
+        run_s2(str(home), "cat_backend_a.py")
+        candidates = [t for t in out_json(str(home), "vars-backend_a.json")["s5_targets"] if t["var"] == "backend.gate"]
+        self.assertEqual([(t.get("snapshotRef"), [f["path"] for f in t["material"]["files"]]) for t in candidates],
+                         [(repo.refs[1]["ref"], ["helpers.js"])])
+
+    def test_gate_review_uses_eligible_unsupported_stack_tip(self):
+        from s2fixture import out_json, run_s2
+        src = self.make_src("flask", [(OTHER_EMAIL, "docs", {"README.md": "fixture"})], branches=("develop",))
+        code = "from flask import Flask\napp = Flask(__name__)\n" + "".join("v%d = %d\n" % (i, i) for i in range(60))
+        self.commit_branch_files(src, "develop", {"app.py": code})
+        repo, home = self.index_branch_fixture(src)
+        run_s2(str(home), "cat_backend_a.py")
+        result = out_json(str(home), "vars-backend_a.json")
+        targets = [t for t in result["s5_targets"] if t["var"] == "backend.gate"]
+        self.assertEqual([(t["template"], t.get("snapshotRef")) for t in targets],
+                         [("gate_other_stack", repo.refs[1]["ref"])])
+        self.assertEqual(targets[0]["rule_result"]["my_code_lines"], 62)
+        self.assertEqual([f["path"] for f in targets[0]["material"]["files"]], ["app.py"])
+
+    def test_gate_review_prefers_real_database_trace_over_longer_ineligible_tip(self):
+        from s2fixture import express_api, out_json, run_s2
+        src = self.make_src("review", [(OTHER_EMAIL, "docs", {"README.md": "fixture"})], branches=("develop",))
+        main = express_api(routes=116, schedule=False, queue=False)[0][2]
+        main["package.json"] = '{"dependencies":{"express":"4"}}'
+        main["server.js"] = main["server.js"].replace("await Item.find()", "[]")
+        self.commit_branch_files(src, "main", main)
+        develop = express_api(routes=60, schedule=False, queue=False)[0][2]
+        develop["server.js"] = develop["server.js"].replace("Item.find()", "Item.distinct('name')")
+        self.commit_branch_files(src, "develop", develop)
+        repo, home = self.index_branch_fixture(src)
+        run_s2(str(home), "cat_backend_a.py")
+        result = out_json(str(home), "vars-backend_a.json")
+        targets = [t for t in result["s5_targets"] if t["var"] == "backend.gate"]
+        self.assertEqual([(t["template"], t.get("snapshotRef")) for t in targets], [("gate_db", repo.refs[1]["ref"])])
+        self.assertEqual(targets[0]["rule_result"]["my_backend_lines"], 67)
+        self.assertTrue(targets[0]["review"]["anchors"])
+
+    def test_renamed_branch_file_counts_only_unique_original_lines(self):
+        from s2fixture import out_json, run_s2
+        common = "".join("common%d = %d\n" % (i, i) for i in range(4))
+        src = self.make_src("renamed", [(OWN_EMAIL, "base", {"old.py": common})], branches=("develop",))
+        self.commit_branch_files(src, "develop", {"old.py": None, "renamed.py": common + "added = 1\n"})
+        repo, home = self.index_branch_fixture(src)
+        run_s2(str(home), "cat_prog_deploy.py")
+        prog = out_json(str(home), "vars-prog.json")
+        self.assertEqual(prog["stats"]["languages"]["Python"]["lines_remaining"], 5)
+        views = list(repo.snapshots())
+        self.assertEqual(views[0].line_key("old.py", 2), views[1].line_key("renamed.py", 2))
+
+    def test_backend_cap_reads_confirmed_hit_on_later_tip(self):
+        from s2fixture import express_api, out_json, run_s2
+        main = express_api(routes=52, schedule=True, queue=False)[0][2]
+        src = self.make_src("cap", [(OWN_EMAIL, "base", main)], branches=("develop",))
+        changes = express_api(routes=52, schedule=False, queue=True)[0][2]
+        changes["server.js"] += "app.post('/items', async (req, res) => { res.json(await Item.find()); });\n"
+        changes["Dockerfile"] = "FROM node\nCMD node server.js --reload\n"
+        self.commit_branch_files(src, "develop", changes)
+        repo, home = self.index_branch_fixture(src)
+        run_s2(str(home), "cat_backend_a.py")
+        variables = out_json(str(home), "vars-backend_a.json")["variables"]
+        with self.subTest("확실한 상한"):
+            cap = variables["backend.was.WAS-C1"]
+            self.assertEqual(cap["by_repo"], {repo.key: True})
+            self.assertEqual(cap["value"], 2)
+            self.assertIn("Dockerfile", [i["path"] for i in cap["instances"]])
+        with self.subTest("쓰기 API 적용 대상"):
+            self.assertEqual(variables["backend.login.SEC2"]["by_repo"][repo.key]["score"], 0)
+        with self.subTest("각자 점수를 얻은 두 작업 갈래"):
+            jobs = variables["backend.was.WAS4"]
+            self.assertEqual(jobs["value"], 1)
+            self.assertEqual(jobs["detail_by_repo"][repo.key]["branches"], ["async", "schedule"])
+
+    def test_same_api_migrated_between_frameworks_keeps_actual_source(self):
+        from s2fixture import express_api, fastapi_api, out_json, run_s2
+        src = self.make_src("migration", [(OTHER_EMAIL, "base", {"README.md": "base"})], branches=("develop",))
+        main = express_api(routes=4, schedule=False, queue=False)[0][2]
+        main["server.js"] += "".join("const v%d = %d;\n" % (i, i) for i in range(55))
+        main["server.js"] += "const level = LOG_LEVEL;\nconst keep = maxFiles;\ncache.set('item', item);\n"
+        self.commit_branch_files(src, "main", main)
+        develop = fastapi_api()[0][2]
+        develop["main.py"] = develop["main.py"].split("@app.get('/items4')", 1)[0] + "".join("v%d = %d\n" % (i, i) for i in range(55))
+        self.commit_branch_files(src, "develop", develop)
+        repo, home = self.index_branch_fixture(src)
+        run_s2(str(home), "cat_backend_b.py")
+        result = out_json(str(home), "vars-backend_b.json")
+        with self.subTest("두 프레임워크의 동일 라우트"):
+            count = result["variables"]["backend.api.API1"]
+            self.assertEqual((count["by_repo"][repo.key], count["value"]), (4, 0))
+        with self.subTest("로그 설정의 실제 판"):
+            log = result["variables"]["backend.log.LOG4"]
+            self.assertEqual(log["value"], 1)
+            self.assertEqual({(e["path"], e.get("ref")) for e in log["evidence"]}, {("server.js", repo.refs[0]["ref"])})
+        with self.subTest("캐시 검토의 실제 판"):
+            candidates = [t for t in result["s5_targets"] if t["var"] == "backend.api.API8"]
+            self.assertEqual([(t["material"]["files"][0]["path"], t.get("snapshotRef")) for t in candidates],
+                             [("server.js", repo.refs[0]["ref"])])
+
+    def test_divergent_branch_blobs_keep_own_lines_and_shared_apis_once(self):
+        from pathlib import Path
+        from s2fixture import express_api, out_json, run_rules
+        files = {"package.json": '{"dependencies":{"react":"18"}}',
+                 "src/pages/Home.jsx": "export const common = () => fetch('/api/common');\n",
+                 "app.py": "common = 1\n"}
+        files.update(express_api(routes=52, schedule=False, queue=False, folder="api")[0][2])
+        files["db/schema.sql"] = "CREATE TABLE shared (id INTEGER);\n"
+        files["dags/jobs.py"] = "from airflow import DAG\nshared = DAG(dag_id='shared')\n"
+        files["model.js"] = "import ollama from 'ollama';\n"
+        files[".github/workflows/ship.yml"] = "name: ship\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    steps:\n"
+        src = self.make_src("branches", [(OWN_EMAIL, "common", files)], branches=("develop",))
+        for tip in ("main", "develop"):
+            git_run(["-C", src, "checkout", "-q", tip], self.genv)
+            for path, new in [("src/pages/Home.jsx", "export const %s = () => fetch('/api/%s');\n" % (tip, tip)),
+                              ("app.py", "%s = 1\n" % tip),
+                              ("api/server.js", "app.get('/%s', async (req, res) => { res.json(await Item.find()); });\n" % tip),
+                              ("db/schema.sql", "CREATE TABLE %s (id INTEGER);\n" % tip),
+                              ("dags/jobs.py", "%s = DAG(dag_id='%s')\n" % (tip, tip)),
+                              ("model.js", ("export function run() { return ollama.chat({model:'m', messages:[]}); }\n"
+                                            if tip == 'main' else "import OpenAI from 'openai';\nconst client = new OpenAI();\n"
+                                            "export function run() { return client.embeddings.create({model:'m',input:'a'}); }\n")),
+                              (".github/workflows/ship.yml", "      - run: %s\n" % ("kubectl apply -f app.yml" if tip == 'main'
+                                                                                     else "aws s3 sync build s3://fixture"))]:
+                with open(os.path.join(src, path), "a") as writer:
+                    writer.write(new)
+            with open(os.path.join(src, "api/server.js"), "a") as writer:
+                paging = ".limit(10)" if tip == "develop" else ""
+                writer.write("app.get('/paged', async (req, res) => { res.json(await Item.find()%s); });\n" % paging)
+            if tip == "develop":
+                Path(src, "same.rb").write_text("puts 1\n")
+            git_run(["-C", src, "add", "-A"], self.genv)
+            git_run(["-C", src, "commit", "-qm", tip], dict(self.genv, GIT_AUTHOR_EMAIL=OWN_EMAIL))
+            if tip == "main":
+                Path(src, "same.rb").write_text("puts 1\n")
+                git_run(["-C", src, "add", "same.rb"], self.genv)
+                git_run(["-C", src, "commit", "-qm", "other ruby"], dict(self.genv, GIT_AUTHOR_EMAIL=OTHER_EMAIL))
+        repo, home = self.index_branch_fixture(src)
+        key = repo.key
+        run_rules(str(home))
+        pvars = out_json(str(home), "vars-prog.json")
+        fe = out_json(str(home), "final-fe.json")["variables"]["api_calls"]
+        with self.subTest("언어 활동"):
+            self.assertEqual(pvars["variables"]["prog.commits:Python"]["value"], 3)
+            self.assertEqual(pvars["stats"]["languages"]["Python"]["lines_remaining"], 7)
+        with self.subTest("같은 프로젝트의 API 키"):
+            self.assertEqual(fe["value"], 3)
+            self.assertEqual(len(fe["keys_by_repo"][key]), 3)
+        with self.subTest("두 브랜치의 서버 라우트"):
+            backend = out_json(str(home), "vars-backend_b.json")
+            self.assertEqual(backend["variables"]["backend.api.API1"]["ratio"]["count"], 55)
+            self.assertEqual(backend["variables"]["backend.api.API6"]["by_repo"][key], "1/55")
+        with self.subTest("두 브랜치의 데이터베이스 테이블"):
+            tables = out_json(str(home), "final-db.json")["variables"]["database.tables"]
+            self.assertEqual(tables["value"], 4)  # mongoose 모델 하나와 SQL 테이블 세 개
+        with self.subTest("두 브랜치의 DAG"):
+            dags = out_json(str(home), "final-de.json")["variables"]["dataeng.dags"]
+            self.assertEqual(dags["value"], 3)
+        with self.subTest("두 브랜치의 AI 연동"):
+            ai = out_json(str(home), "final-ai.json")["variables"]["ai.integrations"]
+            self.assertEqual(len(ai["pairs_by_repo"][key]), 2)
+        with self.subTest("두 브랜치의 배포"):
+            deploy = out_json(str(home), "final-deploy.json")
+            items = deploy["stats"]["repos"][key]["items"]
+            self.assertGreaterEqual(len({i["rule"] for i in items if i["cls"] == "deploy"}), 2)
+            self.assertEqual(deploy["variables"]["deploy.repos"]["value"], 1)
+        with self.subTest("같은 blob의 다른 작성자"):
+            self.assertEqual(repo.file("same.rb", ref="main")["my_lines"], 0)
+            self.assertEqual(repo.file("same.rb", ref="develop")["my_lines"], 1)
+            self.assertEqual(pvars["stats"]["languages"]["Ruby"]["lines_remaining"], 1)
+        with self.subTest("실제 브랜치 파일"):
+            for ref in repo.refs:
+                self.assertIn(ref["name"] + " = 1", repo.text("app.py", ref=ref["ref"]))
+                self.assertEqual(repo.file("app.py", ref=ref["ref"])["commit"], ref["sha"])
+
+    def test_strict_index_rejects_failed_pr_history_reads(self):
+        import s2_index
+        src = self.make_src("merges", PY_COMMITS)
+        git_run(["-C", src, "checkout", "-qb", "topic"], self.genv)
+        git_run(["-C", src, "-c", "user.email=fixture@example.invalid", "commit", "-qm", "topic", "--allow-empty"], self.genv)
+        git_run(["-C", src, "checkout", "-q", "main"], self.genv)
+        git_run(["-C", src, "-c", "user.email=fixture@example.invalid", "merge", "--no-ff", "-qm",
+                 "Merge pull request #12", "topic"], self.genv)
+        original = s2_index.L.git
+        for operation in (("log", "--merges"), ("rev-list",)):
+            def fail(d, *args, **kwargs):
+                return (128, b"") if args[:len(operation)] == operation else original(d, *args, **kwargs)
+            with self.subTest(operation=operation), mock.patch.object(s2_index.L, "git", fail), self.assertRaises(RuntimeError):
+                s2_index.commits_of(src, ["HEAD"], set(), "tester", strict=True)
+
+    def test_resume_reindexes_only_changed_valid_json(self):
+        entries = [dict(full_name="tester/" + k, key=k, dir=self.tmp) for k in ("01-one", "02-two")]
+        indexed = []
+        def run(script, home, deadline, *, args, poll):
+            entry = next(e for e in entries if e["key"] == args[1])
+            indexed.append(entry["key"])
+            analyze.lines.write_json(os.path.join(home, "index", analyze.PID, args[1] + ".json"),
+                                    dict(entry, refs=[], files=[], commits=[dict(own=True)]))
+            return True, ""
+        with mock.patch.object(analyze, "run_step", run):
+            self.assertEqual(analyze._index_full(self.work, "tester", entries, Progress()), (2, 0))
+            path = os.path.join(self.work, "index", analyze.PID, "01-one.json")
+            tampered = read_json(path)
+            tampered["commits"][0]["own"] = False
+            analyze.lines.write_json(path, tampered)
+            self.assertEqual(analyze._index_full(self.work, "tester", entries, Progress()), (2, 0))
+        self.assertEqual(indexed, ["01-one", "02-two", "01-one"])
+
+    def test_full_worker_publishes_only_completed_draft_and_resumes_index(self):
+        import worker
+        job = new_job()
+        dirs = worker.Dirs(self.work)
+        path = os.path.join(dirs.profiles, worker.profile_key(job['namespace'], job['subjectId']) + '.json')
+        old = {"jobId": "older"}
+        worker.write_json(path, old)
+        name = job["id"] + ".json"
+        worker.write_json(os.path.join(dirs.jobs, name), job)
+        repos = [dict(full_name="tester/" + key, default_branch="main", owned=True, size=1, repoId=i)
+                 for i, key in enumerate(("first", "second"), 1)]
+        clone = LocalClone({"tester/first": self.make_src("first", PY_COMMITS),
+                            "tester/second": self.make_src("second", GO_COMMITS)}, self.genv)
+        for repo in repos:
+            for url in (self.index_page(repo['full_name'], clone), pulls(repo['full_name'])):
+                self.api.routes[url] = (200, [], {})
+        calls = []
+        first_page = self.index_page("tester/first", clone)
+        def limited_once():
+            self.api.routes[first_page] = (200, [], {})
+            return 429, {}, {"X-RateLimit-Reset": str(int(time.time()) + 2)}
+        self.api.routes[first_page] = limited_once
+
+        def analyze_job(request, root, deadline, progress):
+            def record(stage, done, total):
+                calls.append(stage)
+                progress(stage, done, total)
+            return analyze.analyze(request, root, deadline, record, clone_fn=clone, phase2=True)
+
+        original = analyze.run_step
+        def interrupt(script, *args, **kwargs):
+            if script == 's2_index.py' and kwargs['args'][1].startswith('02-'):
+                raise SystemExit(143)
+            return original(script, *args, **kwargs)
+        with mock.patch.object(analyze, "discover", return_value=("tester", repos)) as lookup:
+            with mock.patch.object(analyze, "run_step", side_effect=interrupt), self.assertRaises(SystemExit):
+                worker.process(dirs, name, job, analyze_fn=analyze_job)
+            worker.recover(dirs)
+            self.assertEqual(read_json(path), old)
+            again = worker.next_job(dirs)
+            with mock.patch.object(worker.phase2, "run", side_effect=SystemExit(143)), self.assertRaises(SystemExit):
+                worker.process(dirs, *again, analyze_fn=analyze_job)
+            worker.recover(dirs)
+            self.assertEqual(read_json(path), old)
+            result = worker.process(dirs, *worker.next_job(dirs), analyze_fn=analyze_job)
+        self.assertEqual(result["status"], "done", result.get("error"))
+        self.assertEqual((read_json(path)["jobId"], read_json(path)["phase2"]), (job["id"], "done"))
+        self.assertEqual(lookup.call_count, 1)
+        self.assertEqual(self.api.seen.count(first_page), 2)  # 한도 뒤 같은 페이지를 재시도하고, 재시작 때는 저장한 색인을 쓴다.
+        self.assertIn("GitHub 호출 한도 대기", calls)
+
+    def test_full_account_rejects_missing_clone_or_rules(self):
+        src = self.make_src("project", PY_COMMITS)
+        repos = [dict(full_name="tester/" + key, default_branch="main", owned=True, size=1) for key in ("one", "two")]
+        clone = LocalClone({"tester/one": src}, self.genv)
+        for path in (self.index_page("tester/one", clone), pulls("tester/one")):
+            self.api.routes[path] = (200, [], {})
+        with mock.patch.object(analyze, "discover", return_value=("tester", repos)):
+            with self.assertRaises(analyze.UserError):
+                analyze.analyze(new_job(), self.work, None, Progress(), clone_fn=clone)
+            with mock.patch.object(analyze, "_disk_free", return_value=analyze.DISK_FLOOR):
+                with self.assertRaisesRegex(analyze.UserError, "디스크"):
+                    analyze.analyze(new_job(), self.work, None, Progress(), clone_fn=clone)
+        original = analyze.run_step
+        def fail(script, *args, **kwargs):
+            return (False, "synthetic failure") if script == "cat_db.py" else original(script, *args, **kwargs)
+        with mock.patch.object(analyze, "discover", return_value=("tester", repos[:1])), mock.patch.object(analyze, "run_step", fail):
+            with self.assertRaises(analyze.UserError):
+                analyze.analyze(new_job(), self.work, None, Progress(), clone_fn=clone)
+
     def test_analyze_end_to_end_synthetic(self):
         repos = self.account(["tester/demo"])
         repos[0]["id"] = 17
@@ -789,7 +1214,7 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual(p["repos"], {"found": 1, "analyzed": 1, "failed": 0, "notes": []})
         L = p["categories"]["L"]                          # 1판 칸만 본다(2판 칸은 test_profile_v2)
         self.assertEqual({k: L[k] for k in ("name", "lv", "unknown", "languages", "best")},
-                         {"name": "프로그래밍 활용", "lv": 1.3, "unknown": 0, "languages": {"Python": 1.3}, "best": "Python"})
+                         {"name": "프로그래밍 언어 활용", "lv": 1.3, "unknown": 0, "languages": {"Python": 1.3}, "best": "Python"})
         evidence = p["memberEvidence"]
         self.assertEqual((evidence["jobId"], evidence["analyzedAt"]), (job["id"], p["analyzedAt"]))
         self.assertEqual(evidence["variables"]["prog.commits:Python"], {
@@ -852,7 +1277,7 @@ class AnalyzeTest(unittest.TestCase):
 
     def test_no_repos_user_error(self):
         self.user()
-        self.owned([repo_obj("tester/none", "2026-03-01T00:00:00Z")], without_mine={"tester/none"})
+        self.owned([])
         clone = LocalClone({}, self.genv)
         job = new_job()
         with self.assertRaises(analyze.UserError) as cm:
@@ -1106,7 +1531,7 @@ class AnalyzeTest(unittest.TestCase):
         repos = {r["full_name"]: r for r in person["repos"]}
         self.assertEqual({n: r["prs"] for n, r in repos.items()}, {"tester/small": True, "tester/big": False, "someone/lib": False})
         for r in person["repos"]:
-            self.assertEqual(set(r), {"key", "full_name", "dir", "default_branch", "has_develop", "has_dev", "prs", "evidence"})
+            self.assertEqual(set(r), {"key", "full_name", "dir", "default_branch", "has_main", "has_develop", "has_dev", "prs", "evidence"})
             self.assertRegex(r["key"], r"^[A-Za-z0-9._-]+$")  # 파일 이름으로 쓰는 키
             self.assertEqual(r["dir"], os.path.join(self.home(job), "repos", r["key"]))
             self.assertIs(r["evidence"], False)

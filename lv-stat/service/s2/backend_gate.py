@@ -318,7 +318,7 @@ def own_set(repo, path):
     f = repo.file(path)
     if not f or kind_of(f) == f['kind'] or (f.get('size') or 0) > 300_000:
         return None
-    k = (repo.pid, repo.key, path)
+    k = (repo.pid, repo.key, f['sha'], f['ref'], path)
     if k not in _OWN:
         own = {c['sha'] for c in repo.commits if c['own']}
         touched = any(x['path'] == path for c in repo.commits if c['own'] for x in c['files'])
@@ -376,7 +376,7 @@ _CTX = {}
 
 def context(repo):
     """레포 문맥(한 번만 만든다)."""
-    k = (repo.pid, repo.key)
+    k = (repo.pid, repo.key, repo.snapshot_ref)
     if k not in _CTX:
         _CTX[k] = _build_context(repo)
     return _CTX[k]
@@ -508,6 +508,23 @@ def is_my_api(repo, ctx, ep):
 
 
 # ---------------- 게이트
+GATE_DB_TRACE = re.compile(r'(?i)spring-boot-starter-data|mybatis|jdbc|mongoose|typeorm|sequelize|prisma|knex|"pg"|mysql|sqlite|mongodb|sqlalchemy|psycopg|pymysql|motor|DATABASES|tortoise|peewee|firebase|supabase')
+
+
+def gate_review_template(gate, ctx):
+    """이 실제 트리의 기존 S5 후보 조건. 대표 판 선택과 후보 생성이 같은 판정을 사용한다."""
+    if gate['pass']:
+        return None
+    if gate['my_backend_lines'] >= 50:
+        if gate['fail_reason'] == 'API 없음':
+            return 'gate_other_stack'
+        if gate['fail_reason'] == 'DB까지 안 이어짐' and any(GATE_DB_TRACE.search(text) for text in ctx['build_texts'].values() if text):
+            return 'gate_db'
+    if gate['state'] == 'unknown_no_rule' and gate['other_stack_my_lines'] >= 50:
+        return 'gate_other_stack'
+    return None
+
+
 def gate_repo(repo):
     ctx = context(repo)
     res = dict(pass_=False, frameworks={}, other_fw=ctx['other_fw'], my_backend_lines=0, evidence=[], fail_reason=None,
@@ -594,7 +611,24 @@ def gate_repo(repo):
     res['pass'] = res.pop('pass_')
     for v in res['frameworks'].values():
         v['pass'] = v.pop('pass_')
+    res['review_template'] = gate_review_template(res, ctx)
     return res
+
+
+def project_gate(repo):
+    views = list(repo.snapshots())
+    if len(views) == 1:
+        return gate_repo(views[0])
+    results = [gate_repo(v) for v in views]
+    best, selected = max(zip(results, views), key=lambda pair: (pair[0]['pass'], bool(pair[0].get('review_template')), pair[0]['my_backend_lines']))
+    result = dict(best, frameworks={}, evidence=list(best['evidence']), snapshotRef=selected.snapshot_ref)
+    # 게이트는 한 실제 트리의 라우트-DB 연결과 본인 코드 50줄을 함께 요구한다.
+    for g in results:
+        for fw, check in g['frameworks'].items():
+            prior = result['frameworks'].get(fw)
+            if prior is None or (check['pass'], check['my_backend_lines']) > (prior['pass'], prior['my_backend_lines']):
+                result['frameworks'][fw] = check
+    return result
 
 
 def gate(person):
@@ -607,7 +641,7 @@ def gate(person):
                               state='unknown_failed' if r.meta.get('error') else 'zero_unused')
             continue
         try:
-            out[r.key] = gate_repo(r)
+            out[r.key] = project_gate(r)
         except Exception as e:  # 레포 하나가 실패해도 계속
             out[r.key] = dict(**{'pass': False}, framework=None, my_backend_lines=0, evidence=[], frameworks={}, other_fw=[],
                               fail_reason='분석 실패: ' + repr(e)[:120], state='unknown_failed')

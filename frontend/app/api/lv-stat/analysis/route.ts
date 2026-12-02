@@ -1,5 +1,11 @@
+import {
+  githubAccountHelp,
+  parseGithubAccount,
+  submissionIdHeader,
+} from "@/lib/lv-stat/github-account";
 import { canReadOwnDiagnostics, publicProfile } from "@/lib/server/lv-public";
 import { demoAccount } from "@/lib/server/demo-account";
+import { invalidateCompetitorProfiles } from "@/lib/server/lv-competitors";
 import {
   refuse,
   reply,
@@ -9,10 +15,10 @@ import {
 } from "@/lib/server/lv-route";
 import {
   createJob,
+  deleteAnalysis,
   latestJob,
   LvStatError,
   lvStatEnabled,
-  parseGithubLogin,
   readProfile,
 } from "@/lib/server/lv-stat";
 import { profileNamespace } from "@/lib/server/notices";
@@ -30,7 +36,6 @@ import {
 // 스테이징 스위치가 꺼진 서버(운영, 작업자 없음)에서는 둘 다 404다.
 export const runtime = "nodejs";
 
-const urlHelp = "GitHub 계정 주소를 넣어 주세요. 예: https://github.com/아이디";
 // store.ts rateLimit이 한도를 넘었을 때 던지는 글. 그 밖의 오류(DB 등)는 500으로 간다.
 const limited = "요청이 많습니다. 15분 후 다시 시도해 주세요.";
 
@@ -82,14 +87,15 @@ export async function POST(req: Request) {
         return refuse(429, limited);
       throw error;
     }
-    const input = await requestedUrl(req);
-    const login = parseGithubLogin(input);
-    if (!login) return refuse(400, urlHelp);
+    const body = await jsonBody(req).catch(() => null);
+    const account = parseGithubAccount(body?.url);
+    if (!account) return refuse(400, githubAccountHelp);
     const job = await createJob({
       namespace: profileNamespace(),
       subjectId: current.id,
-      login,
-      input,
+      login: account.login,
+      input: account.url,
+      clientRequestId: req.headers.get(submissionIdHeader) ?? undefined,
     });
     return reply(202, { job });
   } catch (error) {
@@ -104,12 +110,36 @@ export async function POST(req: Request) {
   }
 }
 
-// 본문 url의 앞뒤 공백을 뺀 것. 본문이 JSON이 아니거나 url이 글이 아니면 빈 글이다(parseGithubLogin이 거절한다).
-async function requestedUrl(req: Request) {
-  const body: unknown = await jsonBody(req).catch(() => null);
-  const url =
-    typeof body === "object" && body !== null && "url" in body
-      ? body.url
-      : null;
-  return typeof url === "string" ? url.trim() : "";
+export async function DELETE(req: Request) {
+  if (!lvStatEnabled()) return refuse(404, switchedOff);
+  try {
+    try {
+      originCheck(req);
+    } catch {
+      return refuse(403, "요청 출처를 확인할 수 없습니다.");
+    }
+    const current = await user();
+    if (!current || isGuest(current.id)) return refuse(401, signIn);
+    if (current.email === demoAccount.email)
+      return refuse(403, "데모 계정의 분석은 삭제할 수 없어요.");
+    const body = await jsonBody(req).catch(() => null);
+    const analysisId = body?.analysisId;
+    if (
+      typeof analysisId !== "string" ||
+      !analysisId.trim() ||
+      analysisId.length > 128
+    )
+      return refuse(400, "삭제할 GitHub 등록 정보를 확인해 주세요.");
+    await deleteAnalysis(profileNamespace(), current.id, analysisId);
+    invalidateCompetitorProfiles();
+    return reply(200, { job: null, profile: null });
+  } catch (error) {
+    if (error instanceof LvStatError)
+      return refuse(error.status, error.message);
+    return unexpected(
+      "LV analysis deletion failed",
+      error,
+      "GitHub 링크를 삭제하지 못했어요. 다시 시도해 주세요.",
+    );
+  }
 }

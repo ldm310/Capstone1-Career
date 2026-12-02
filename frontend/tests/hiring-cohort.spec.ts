@@ -5,6 +5,7 @@ import {
   skillCategories,
   categoryKeywords,
   categoryLevels,
+  programmingLanguageCategoryName,
 } from "@/lib/skill-categories";
 import { GET } from "@/app/api/jobs/benchmark/route";
 import { qualificationScore } from "@/lib/job-benchmark";
@@ -46,7 +47,11 @@ test("ten chart categories match the backend taxonomy and do not split frontend/
   );
   expect(skillCategories.map(({ code, name }) => ({ code, name }))).toEqual(
     snapshot.catalog.categories.map(
-      ({ code, name }: { code: string; name: string }) => ({ code, name }),
+      ({ code, name }: { code: string; name: string }) => ({
+        code,
+        // The backend normalizes the category label in this historical snapshot.
+        name: code === "L" ? programmingLanguageCategoryName : name,
+      }),
     ),
   );
   expect(skillCategories).toHaveLength(10);

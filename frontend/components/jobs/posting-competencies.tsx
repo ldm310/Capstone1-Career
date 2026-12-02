@@ -1,5 +1,4 @@
-import type { CSSProperties } from "react";
-import Link from "next/link";
+import type { CSSProperties, ReactNode } from "react";
 import {
   BasicLvSummary,
   type CategoryScore,
@@ -32,20 +31,12 @@ export function postingHighlight(job: PublicJob, keywords: PostingKeyword[]) {
   );
 }
 
-export function PostingCompetencies({
+export function PostingBasicRadar({
   levels,
   highlighted,
-  items,
-  focusError,
-  loginUrl,
-  example,
 }: {
   levels: Partial<Record<LvCategoryCode, number | null>>;
   highlighted: LvCategoryCode;
-  items: FocusBar[];
-  focusError?: boolean;
-  loginUrl?: string;
-  example?: boolean;
 }) {
   const categories: CategoryScore[] = visibleSkillCategories.map(
     ({ code, name }) => ({
@@ -54,36 +45,41 @@ export function PostingCompetencies({
       lv: levels[code as LvCategoryCode] ?? null,
     }),
   );
-  const hasLevels = categories.some(({ lv }) => lv !== null);
   const highlightedName = categories.find(
     ({ code }) => code === highlighted,
   )?.name;
   return (
+    <section aria-label="기본 역량">
+      <div className="posting-competency-heading">
+        <h3>기본 역량</h3>
+        <span>내 LV · 5점 만점</span>
+      </div>
+      <BasicLvSummary
+        categories={categories}
+        highlighted={highlighted}
+        chartOnly
+      />
+      <div className="posting-competency-highlight">
+        <i aria-hidden="true" /> 공고 핵심 축 <strong>{highlightedName}</strong>
+      </div>
+    </section>
+  );
+}
+
+export function PostingCompetencies({
+  radar,
+  items,
+  focusError,
+  example,
+}: {
+  radar: ReactNode;
+  items: FocusBar[];
+  focusError?: boolean;
+  example?: boolean;
+}) {
+  return (
     <div className="posting-competencies">
-      <section className="posting-competency-card" aria-label="기본 역량">
-        <div className="posting-competency-heading">
-          <h3>기본 역량</h3>
-          <span>{hasLevels ? "내 LV · 5점 만점" : "LV 0–5"}</span>
-        </div>
-        <BasicLvSummary
-          categories={categories}
-          highlighted={highlighted}
-          chartOnly
-        />
-        <div className="posting-competency-highlight">
-          <i aria-hidden="true" /> 공고 핵심 축{" "}
-          <strong>{highlightedName}</strong>
-        </div>
-        {!hasLevels && (
-          <p className="posting-competency-empty">
-            {loginUrl ? (
-              <Link href={loginUrl}>로그인하고 내 LV 확인</Link>
-            ) : (
-              <Link href="/analysis">GitHub 계정 분석하기</Link>
-            )}
-          </p>
-        )}
-      </section>
+      <div className="posting-competency-card">{radar}</div>
       <section
         className="posting-competency-card"
         aria-label="공고별 세부 역량"

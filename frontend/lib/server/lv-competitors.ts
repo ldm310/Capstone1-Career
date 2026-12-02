@@ -44,6 +44,10 @@ const shared = globalThis as unknown as {
   careerLvCompetitors?: Map<string, SaverList>;
 };
 
+export function invalidateCompetitorProfiles() {
+  shared.careerLvCompetitors = undefined;
+}
+
 // 그 공고를 ★한 회원을 회원 id 차례로 고른다. 게스트를 빼고, 데모 계정은 이메일(users 줄)과 id 둘 다로 뺀다.
 const saversSql = `SELECT s.user_id AS id FROM saved_jobs s
  WHERE s.job_id=? AND s.user_id <> 'demo-user'

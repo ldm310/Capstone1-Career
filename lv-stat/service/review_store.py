@@ -126,12 +126,27 @@ def _same_publication(profile, ob):
             and profile["analyzedAt"] == ob.get("analyzedAt"))
 
 
+def complete_account_publication(profile, ob):
+    """계정 작업의 마지막 관측과 완료 프로필이 같은 게시 건인지 확인한다."""
+    return (isinstance(profile, dict) and profile.get("schema") == "lv-stat-profile/2" and profile.get("phase2") == "done"
+            and isinstance(ob, dict) and ob.get("schema") == "lv-review-observation/1" and ob.get("phase2") == "done"
+            and ob.get("jobId") == profile.get("jobId") and type(ob.get("ruleRevision")) is int
+            and _same_publication(profile, ob))
+
+
 def published_before_crash(dirs, job):
     """worker가 프로필 교체 직후 중단되면 작업의 done 기록을 복원할 수 있다."""
     if not all(isinstance(job.get(k), str) for k in ("id", "namespace", "subjectId", "login")):
         return False
     member = queue.profile_key(job["namespace"], job["subjectId"])
-    return _published(dirs, job, member) is not None
+    profile = _published(dirs, job, member)
+    if not job.get("fullAccount"):
+        return profile is not None
+    if profile is None or profile["schema"] != "lv-stat-profile/2" or profile.get("phase2") != "done":
+        return False
+    folder = queue.directory(dirs.root, "review", queue.digest(job["namespace"]))
+    ob = _observation(folder, member, job["id"]) if folder else None
+    return complete_account_publication(profile, ob)
 
 
 def newer_profile(dirs, job):
@@ -253,7 +268,7 @@ def _receive(dirs, folder, key, record, ledger, jobs):
     receipt = _initial(record)
     try:
         _command_shape(cmd)
-        group = [j for j in jobs if queue.owned(j, key, member)]
+        group = queue.member_jobs(dirs, jobs, key, member)
         source = next((j for j in group if j["id"] == cmd["jobId"]), None)
         _check(source and source["status"] == "done" and source.get("profileKey") == member, "job_changed")
         profile = _published(dirs, source, member)
@@ -268,9 +283,9 @@ def _receive(dirs, folder, key, record, ledger, jobs):
         # 근거 판독 중 회원이 새 계정을 선택하면 해당 공통 규칙 자체도 발행하지 않는다.
         # 잠금 안에서는 최신 요청 재확인과 준비된 판의 저장만 한다.
         with queue.admission(dirs.root):
-            current = [j for j in queue.inventory(dirs) if queue.owned(j, key, member)]
+            current = queue.member_jobs(dirs, queue.inventory(dirs), key, member)
             profile = _published(dirs, source, member)
-            _check(current and profile, "job_changed")
+            _check(profile and any(job["id"] == source["id"] for job in current), "job_changed")
             if ob is not None:
                 _check(_same_publication(profile, ob), "stale_observation")
             _check(max(current, key=queue.job_order)["login"].lower() == source["login"].lower(), "account_changed")
@@ -314,7 +329,7 @@ def _result(receipt, job, profile, ob, ledger):
 
 def _advance(dirs, folder, key, ledger, receipt, jobs):
     member = receipt["memberId"]
-    group = [j for j in jobs if queue.owned(j, key, member)]
+    group = queue.member_jobs(dirs, jobs, key, member)
     by_id = {j["id"]: j for j in group}
     source = by_id.get(receipt["jobId"])
     if not source:

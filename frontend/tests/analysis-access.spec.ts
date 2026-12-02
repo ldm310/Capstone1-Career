@@ -10,10 +10,10 @@ test("visitors can download both templates and browse jobs but cannot start extr
   await mockPublicJobs(page);
   await page.goto("/analysis");
   await expect(page.getByText("회원 전용 분석")).toBeVisible();
-  await expect(page.getByLabel("공개 GitHub 저장소 URL")).toBeDisabled();
+  await expect(page.getByLabel("GitHub 개인 계정 URL")).toHaveCount(0);
   await expect(page.getByLabel("PDF 이력서 추가")).toBeDisabled();
   await expect(
-    page.getByRole("button", { name: "분석 시작하기", exact: true }),
+    page.getByRole("button", { name: "분석 시작", exact: true }),
   ).toBeDisabled();
   const word = page.getByRole("link", {
     name: "Career 이력서 양식 다운로드, Word",
@@ -84,7 +84,9 @@ test("registration returns to analysis and a member can submit an actual PDF", a
   await page
     .getByLabel("이메일", { exact: true })
     .fill(`resume-member-${randomUUID()}@example.com`);
-  await page.getByLabel("비밀번호", { exact: true }).fill("Career-test-2026!");
+  const password = randomUUID();
+  await page.getByLabel("비밀번호", { exact: true }).fill(password);
+  await page.getByLabel("비밀번호 확인", { exact: true }).fill(password);
   await page
     .getByRole("button", { name: "가입하고 분석 시작하기", exact: true })
     .click();
@@ -93,11 +95,9 @@ test("registration returns to analysis and a member can submit an actual PDF", a
   await page
     .getByLabel("PDF 이력서 추가")
     .setInputFiles("public/downloads/career-resume-template.pdf");
-  await page
-    .getByRole("button", { name: "분석 시작하기", exact: true })
-    .click();
+  await page.getByRole("button", { name: "분석 시작", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "분석 완료", exact: true }),
+    page.getByRole("heading", { name: "PDF 분석 완료", exact: true }),
   ).toBeVisible();
 });
 
@@ -113,20 +113,16 @@ test("expired membership is rechecked before any selected source is sent", async
         : { user: null, guest: false },
     }),
   );
-  await page.route("**/api/analyze", (route) => {
+  await page.route("**/api/documents", (route) => {
     submissions++;
     return route.fulfill({ json: { workspace: {} } });
   });
   await page.goto("/analysis");
-  await expect(page.getByLabel("공개 GitHub 저장소 URL")).toBeEnabled();
   await page
-    .getByLabel("공개 GitHub 저장소 URL")
-    .fill("https://github.com/example/project");
-  await page.getByRole("button", { name: "링크 추가", exact: true }).click();
+    .getByLabel("PDF 이력서 추가")
+    .setInputFiles("public/downloads/career-resume-template.pdf");
   member = false;
-  await page
-    .getByRole("button", { name: "분석 시작하기", exact: true })
-    .click();
+  await page.getByRole("button", { name: "분석 시작", exact: true }).click();
   await expect(page.locator(".analysis-error")).toContainText("로그인 후");
   expect(submissions).toBe(0);
 });

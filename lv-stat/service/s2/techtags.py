@@ -399,6 +399,8 @@ def _deploy_repo(info, cx, units, tags, unknown_target=frozenset()):
     unknown_target(cat_prog_deploy.UNKNOWN_TARGET)이거나 providers가 빔)의 단위 set(머리 설명의 unknownTarget)."""
     unknown = set()
     for it in info.get('items') or []:
+        if it.get('ref') and cx.r.snapshot_ref and it['ref'] != cx.r.snapshot_ref:
+            continue
         path, line = it.get('path') or '', it.get('line') or 0
         if it.get('cls') == 'deploy' and (it.get('mine') or [False])[0]:
             tail = str(it.get('rule') or '').split('@', 1)[0].rsplit('.', 1)[-1]
@@ -469,13 +471,14 @@ def build(pid, defs_path=None):
     for repo in person.repos:
         u = Units(repo.key, build_roots(repo.files, G.kind_of))
         units[repo.key] = u
-        cx = P.RepoCtx(repo)
-        _code_repo(repo, cx, u, det, tags, G.kind_of)
-        unknown_o |= _deploy_repo(deploy.get(repo.key) or {}, cx, u, tags, P.UNKNOWN_TARGET)
-        _gate_repo(gate.get(repo.key) or {}, repo, cx, u, tags, G)
-        for lg, repos in lang_repos.items():
-            if repo.key in repos:
-                languages.setdefault(lg, set()).update(_language_units(repo, u, lg))
+        for view in repo.snapshots():
+            cx = P.RepoCtx(view)
+            _code_repo(view, cx, u, det, tags, G.kind_of)
+            unknown_o |= _deploy_repo(deploy.get(repo.key) or {}, cx, u, tags, P.UNKNOWN_TARGET)
+            _gate_repo(gate.get(repo.key) or {}, view, cx, u, tags, G)
+            for lg, repos in lang_repos.items():
+                if repo.key in repos:
+                    languages.setdefault(lg, set()).update(_language_units(view, u, lg))
 
     def all_units(r):
         return units[r].keys if r in units else [r]

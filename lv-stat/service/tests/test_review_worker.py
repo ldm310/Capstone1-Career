@@ -141,6 +141,23 @@ class ReviewWorkerTest(unittest.TestCase):
         self.assertEqual(self.receipt()["observedJobId"], saved["targetJobId"])
         self.assertEqual(len(self.jobs()), 2)
 
+    def test_deleted_registration_cannot_be_requeued_from_an_old_job(self):
+        self.send()
+        target = uuid4()
+        with mock.patch.object(review_queue, "admit", return_value=dict(state="saved", code=None)):
+            saved = self.receipt()
+        self.assertEqual(saved["state"], "saved")
+        latest = self.job(id=target, status="failed", createdAt="2025-02-01T00:00:00.000Z")
+        through = int(review_queue.timestamp(latest["createdAt"]).timestamp() * 1000)
+        save(self.root / "deleted" / (self.member + ".json"),
+             dict(analysisId=target, through=through, jobId=target, profileId=self.original["id"]))
+        (self.root / "jobs" / (target + ".json")).unlink()
+        (self.root / "profiles" / (self.member + ".json")).unlink()
+        self.assertEqual(review_queue.admit(self.dirs, self.ns, saved, self.original, 1),
+                         dict(state="conflict", code="job_changed"))
+        self.assertEqual((self.receipt()["state"], self.receipt()["code"]), ("conflict", "job_changed"))
+        self.assertEqual(len(self.jobs()), 1)
+
     def test_current_account_rechecked_at_save_and_after_queue_full(self):
         self.send()
         for i in range(20):
@@ -207,6 +224,23 @@ class ReviewWorkerTest(unittest.TestCase):
         worker.process(self.dirs, follow["id"] + ".json", follow, 1, analyze_fn=fail)
         self.assertEqual(self.receipt(cmd["requestId"])["code"], "job_failed")
         self.assertEqual(read(self.root / "profiles" / (self.member + ".json")), before)
+
+    def test_full_recovery_requires_completed_matching_observation(self):
+        for phase, change, done in (("running", {}, False), ("done", None, False), ("done", {"phase2": "cut"}, False),
+                                    ("done", {"ruleRevision": 2}, False), ("done", {"analyzedAt": "2000-01-01T00:00:00Z"}, False),
+                                    ("done", {}, True)):
+            with self.subTest(phase=phase, change=change):
+                job = self.job(status="running", fullAccount=True)
+                ob = dict(self.ob, jobId=job["id"], phase2="done")
+                self.profile(job, ob, phase=phase)
+                path = self.store / "members" / self.member / (job["id"] + ".json")
+                if change is None:
+                    path.unlink()
+                else:
+                    save(path, dict(ob, **change))
+                worker.recover(self.dirs)
+                status = read(self.root / "jobs" / (job["id"] + ".json"))["status"]
+                self.assertEqual(status, "done" if done else "queued")
 
     def test_after_profile_publication_before_done_recovers(self):
         self.send()

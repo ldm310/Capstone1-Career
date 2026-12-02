@@ -259,7 +259,7 @@ function CategoryPanel({
       </div>
       {language && category.lv !== null && language.lv !== category.lv && (
         <p className="evidence-overall">
-          프로그래밍 활용 전체 LV {category.lv.toFixed(1)}
+          {category.name} 전체 LV {category.lv.toFixed(1)}
         </p>
       )}
       <p className="evidence-summary">
@@ -280,10 +280,12 @@ function EvidenceResult({
   evidence,
   selection,
   onSelect,
+  embedded = false,
 }: {
   evidence: LvMemberEvidence;
   selection: Selection;
   onSelect: (selection: Selection) => void;
+  embedded?: boolean;
 }) {
   const { categories } = evidence;
   const code = selection.code;
@@ -315,13 +317,17 @@ function EvidenceResult({
   }
   return (
     <>
-      <header className="evidence-report-heading">
-        <h2>기본 역량 분석 결과</h2>
-        <span>
-          분석한 저장소 {numbers.format(evidence.repositoriesAnalyzed)}개
-        </span>
-      </header>
-      <BasicLvSummary categories={categories} />
+      {!embedded && (
+        <>
+          <header className="evidence-report-heading">
+            <h2>기본 역량 분석 결과</h2>
+            <span>
+              분석한 저장소 {numbers.format(evidence.repositoriesAnalyzed)}개
+            </span>
+          </header>
+          <BasicLvSummary categories={categories} />
+        </>
+      )}
       <div role="tablist" aria-label="역량 카테고리" className="evidence-tabs">
         {categories.map((category, index) => (
           <button
@@ -362,18 +368,20 @@ function EvidenceResult({
           )}
         </section>
       ))}
-      <footer className="evidence-meta">
-        <span>
-          {Number.isFinite(date.getTime()) ? (
-            <>
-              분석일{" "}
-              <time dateTime={evidence.analyzedAt}>{dates.format(date)}</time>
-            </>
-          ) : (
-            "분석일 정보 없음"
-          )}
-        </span>
-      </footer>
+      {!embedded && (
+        <footer className="evidence-meta">
+          <span>
+            {Number.isFinite(date.getTime()) ? (
+              <>
+                분석일{" "}
+                <time dateTime={evidence.analyzedAt}>{dates.format(date)}</time>
+              </>
+            ) : (
+              "분석일 정보 없음"
+            )}
+          </span>
+        </footer>
+      )}
     </>
   );
 }
@@ -401,7 +409,7 @@ type EvidenceState =
   | { status: "loading" | "error" }
   | { status: "ready"; evidence: LvMemberEvidence | null };
 
-export function MemberEvidence() {
+export function MemberEvidence({ embedded = false }: { embedded?: boolean }) {
   const [state, setState] = useState<EvidenceState>({ status: "loading" });
   const [selection, setSelection] = useState<Selection>({});
   const container = useRef<HTMLDivElement>(null);
@@ -481,6 +489,7 @@ export function MemberEvidence() {
         <EvidenceResult
           evidence={state.evidence}
           selection={selection}
+          embedded={embedded}
           onSelect={(next) =>
             setSelection(resolveSelection(state.evidence, next))
           }
@@ -496,6 +505,8 @@ export function MemberEvidence() {
             다시 시도
           </button>
         </>
+      ) : embedded ? (
+        <p>이 분석의 역량 근거를 찾을 수 없어요.</p>
       ) : (
         <>
           <p>아직 완료된 GitHub 분석이 없습니다.</p>

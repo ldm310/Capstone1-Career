@@ -1,5 +1,9 @@
-import { visibleSkillCategories } from "@/lib/skill-categories";
+import {
+  programmingLanguageCategoryName,
+  visibleSkillCategories,
+} from "@/lib/skill-categories";
 import type { LvCategoryCode } from "@/types/lv-stat";
+import { RadarAxisHighlight } from "../jobs/radar-point";
 
 export type CategoryScore = {
   code: LvCategoryCode;
@@ -18,6 +22,8 @@ export function BasicLvSummary({
 }) {
   const axes = categories.map((category) => ({
     ...category,
+    name:
+      category.code === "L" ? programmingLanguageCategoryName : category.name,
     labels: visibleSkillCategories.find(({ code }) => code === category.code)
       ?.label ?? [category.name],
   }));
@@ -87,31 +93,7 @@ export function BasicLvSummary({
                   y2={end.y}
                   stroke="#d7e3ec"
                 />
-                {isHighlighted && (
-                  <g
-                    transform={`translate(${end.x} ${end.y})`}
-                    aria-hidden="true"
-                  >
-                    <circle
-                      className="analysis-lv-halo"
-                      r="15"
-                      fill="#c8e8f8"
-                    />
-                    <circle
-                      className="analysis-lv-pulse"
-                      r="8"
-                      fill="none"
-                      stroke="#257786"
-                      strokeWidth="1.3"
-                    />
-                    <circle
-                      r="4.5"
-                      fill="#fbfdfe"
-                      stroke="#257786"
-                      strokeWidth="2"
-                    />
-                  </g>
-                )}
+                {isHighlighted && <RadarAxisHighlight x={end.x} y={end.y} />}
                 <text
                   x={label.x}
                   y={label.y - (axis.labels.length - 1) * 7.5}
@@ -194,7 +176,7 @@ export function BasicLvSummary({
       </figure>
       {!chartOnly && (
         <ul aria-label="기본 역량별 LV">
-          {categories.map(({ code, name, lv }) => (
+          {axes.map(({ code, name, lv }) => (
             <li key={code}>
               <span>{name}</span>{" "}
               <strong>

@@ -7,7 +7,7 @@ test("demo login opens a workspace with sources and skills already filled", asyn
   await page.getByRole("button", { name: "데모 계정으로 로그인" }).click();
   await expect(page).toHaveURL(/\/analysis$/);
   await expect(page.locator(".header-user")).toHaveText("김커리어님");
-  await expect(page.getByLabel("공개 GitHub 저장소 URL")).toBeEnabled();
+  await expect(page.getByLabel("GitHub 개인 계정 URL")).toBeEnabled();
   const current = await (await page.request.get("/api/career")).json();
   expect(current.workspace.runs.length).toBeGreaterThanOrEqual(2);
   expect(current.workspace.documents.length).toBeGreaterThan(0);

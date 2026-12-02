@@ -1,3 +1,4 @@
+import { programmingLanguageCategoryName } from "@/lib/skill-categories";
 import type { LvCategoryCode } from "@/types/lv-stat";
 
 export type Aggregation =
@@ -30,7 +31,7 @@ export const groups = {
 } as const;
 export type Metric = (typeof groups)[LvCategoryCode][number];
 export const names: Record<LvCategoryCode, string> = {
-  L: "프로그래밍 활용",
+  L: programmingLanguageCategoryName,
   O: "운영 배포",
   B: "백엔드 개발",
   E: "데이터 엔지니어",

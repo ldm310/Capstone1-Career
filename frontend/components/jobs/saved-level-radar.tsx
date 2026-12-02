@@ -1,4 +1,3 @@
-import Link from "next/link";
 import "../../app/member-evidence.css";
 import {
   visibleSkillCategories as skillCategories,
@@ -7,7 +6,7 @@ import {
 import type { DisplayPostingRow, PublicPostingLevels } from "@/types/lv-public";
 import type { LvCategoryCode } from "@/types/lv-stat";
 import type { LvReference } from "@/types/posting-level";
-import { RadarPoint } from "./radar-point";
+import { RadarAxisHighlight, RadarPoint } from "./radar-point";
 
 // 2판 답의 파란 선: 그 공고를 ★한 다른 회원(3명 이상)의 축마다 평균(약속 C5). 3명이 안 되면 답에 없다.
 const competitorLabel = "경쟁자 평균";
@@ -15,7 +14,8 @@ const noCompetitors = "경쟁자가 3명 이상이면 비교선이 보입니다"
 
 // 레이더 축 하나: 카테고리와 내 값·비교 값(0~100).
 type Axis = (typeof skillCategories)[number] & {
-  mine: number;
+  mine: number | null;
+  lines: number;
   reference: number | null;
 };
 
@@ -32,6 +32,7 @@ function answerAxes(
       {
         ...category,
         mine: axis.score,
+        lines: axis.lines,
         reference: reference?.axes[code] ?? null,
       },
     ];
@@ -55,6 +56,7 @@ function rowAxes(levels: DisplayPostingRow[]): Axis[] {
       {
         ...category,
         mine: items.reduce((sum, row) => sum + row.score, 0) / items.length,
+        lines: items.length,
         reference:
           references.length === items.length
             ? references.reduce((sum, row) => sum + row.referenceScore!, 0) /
@@ -71,7 +73,8 @@ export function SavedLevelRadar({
   axes: lineAxes,
   reference,
   hints,
-  evidenceHref,
+  highlighted,
+  pendingCategories,
 }: {
   levels: DisplayPostingRow[];
   // LV_STAT 결과 라벨(PostingLevels.labels). axes가 없는 확정 결과에서는 라벨이 있으면 비교선을 숨긴다.
@@ -82,9 +85,25 @@ export function SavedLevelRadar({
   reference?: LvReference | null;
   // 매핑을 기다리는 공고 등 사용자에게 필요한 안내. 빈 차트에도 보인다.
   hints?: string[];
-  evidenceHref?: string;
+  highlighted?: LvCategoryCode;
+  pendingCategories?: string[];
 }) {
-  const axes = lineAxes ? answerAxes(lineAxes, reference) : rowAxes(levels);
+  const pending = pendingCategories !== undefined;
+  const className = pending
+    ? "saved-level-radar"
+    : "personal-radar-card saved-level-radar";
+  const axes: Axis[] = pendingCategories
+    ? skillCategories
+        .filter(({ code }) => pendingCategories.includes(code))
+        .map((category) => ({
+          ...category,
+          mine: null,
+          reference: null,
+          lines: 0,
+        }))
+    : lineAxes
+      ? answerAxes(lineAxes, reference)
+      : rowAxes(levels);
   const visibleLevels = levels.filter((row) =>
     hasVisibleSkillCategory(axisCodes(row)),
   );
@@ -99,20 +118,33 @@ export function SavedLevelRadar({
     <header className="evidence-radar-heading">
       <div>
         <h4>공고별 LV 비교</h4>
-        {axes.length > 0 && <p>카테고리별 역량 문장 LV 평균, 0–100</p>}
+        {axes.length > 0 && (
+          <p>
+            {pending
+              ? "공고에서 요구하는 역량"
+              : "카테고리별 역량 문장 LV 평균, 0–100"}
+          </p>
+        )}
       </div>
-      {evidenceHref && <Link href={evidenceHref}>역량 근거</Link>}
     </header>
   );
   if (!axes.length) {
     return (
-      <section className="personal-radar-card saved-level-radar">
+      <section className={className} aria-label="공고별 LV 비교">
         {heading}
-        <p>현재 표시할 카테고리의 평가 결과가 없습니다.</p>
+        <p>
+          {pending
+            ? "이 공고의 역량 카테고리를 준비 중이에요."
+            : "현재 표시할 카테고리의 평가 결과가 없습니다."}
+        </p>
         {notes}
       </section>
     );
   }
+  const primary = highlighted
+    ? (axes.find(({ code }) => code === highlighted) ??
+      axes.reduce((best, axis) => (axis.lines > best.lines ? axis : best)))
+    : null;
   // 2판 답은 모든 축에 경쟁자 평균이 있을 때 라벨이 있어도 파란 선을 그린다. 그 밖의 답은 지금처럼 라벨이 없고
   // 모든 축에 비교 값이 있으며 비교 값의 종류가 하나일 때만 그린다.
   const hasReference = lineAxes
@@ -147,28 +179,28 @@ export function SavedLevelRadar({
       })
       .join(" ");
   const description = axes
-    .map(
-      (axis) =>
-        `${axis.name}: 내 LV ${axis.mine.toFixed(1)}${hasReference ? `, ${referenceLabel} LV ${axis.reference!.toFixed(1)}` : ""}`,
+    .map((axis) =>
+      axis.mine === null
+        ? axis.name
+        : `${axis.name}: 내 LV ${axis.mine.toFixed(1)}${hasReference ? `, ${referenceLabel} LV ${axis.reference!.toFixed(1)}` : ""}`,
     )
     .join(". ");
   return (
-    <section
-      className="personal-radar-card saved-level-radar"
-      aria-label="공고별 LV 비교"
-    >
+    <section className={className} aria-label="공고별 LV 비교">
       {heading}
-      <div className="saved-level-legend">
-        {hasReference && (
+      {!pending && (
+        <div className="saved-level-legend">
+          {hasReference && (
+            <span>
+              <i className="reference" />
+              {legendLabel}
+            </span>
+          )}
           <span>
-            <i className="reference" />
-            {legendLabel}
+            <i className="mine" />내 LV{demo ? " (더미)" : ""}
           </span>
-        )}
-        <span>
-          <i className="mine" />내 LV{demo ? " (더미)" : ""}
-        </span>
-      </div>
+        </div>
+      )}
       {notes}
       {lineAxes && !hasReference && (
         <p className="saved-level-hint">{noCompetitors}</p>
@@ -195,8 +227,13 @@ export function SavedLevelRadar({
           {axes.map((axis, index) => {
             const edge = point(index, 118),
               label = point(index, 159);
+            const selected = primary?.code === axis.code;
             return (
-              <g key={axis.code}>
+              <g
+                key={axis.code}
+                data-analysis-axis={axis.code}
+                data-highlighted={selected || undefined}
+              >
                 <line
                   x1="260"
                   y1="200"
@@ -204,6 +241,7 @@ export function SavedLevelRadar({
                   y2={edge.y}
                   stroke="#e0e7ef"
                 />
+                {selected && <RadarAxisHighlight x={edge.x} y={edge.y} />}
                 <text
                   x={label.x}
                   y={label.y}
@@ -215,7 +253,8 @@ export function SavedLevelRadar({
                         : "end"
                   }
                   fontSize="11"
-                  fill="#43566d"
+                  fill={selected ? "#165774" : "#43566d"}
+                  fontWeight={selected ? 750 : undefined}
                 >
                   {axis.label.map((line, i) => (
                     <tspan key={line} x={label.x} dy={i ? 14 : 0}>
@@ -240,6 +279,7 @@ export function SavedLevelRadar({
           {hasReference && (
             <polygon
               data-series="reference"
+              data-analysis-result=""
               points={polygon((axis) => axis.reference!)}
               fill="#3973eb"
               fillOpacity=".14"
@@ -248,15 +288,18 @@ export function SavedLevelRadar({
               strokeLinejoin="round"
             />
           )}
-          <polygon
-            data-series="mine"
-            points={polygon((axis) => axis.mine)}
-            fill="#55ae54"
-            fillOpacity=".23"
-            stroke="#479b45"
-            strokeWidth="2.5"
-            strokeLinejoin="round"
-          />
+          {!pending && (
+            <polygon
+              data-series="mine"
+              data-analysis-result=""
+              points={polygon((axis) => axis.mine ?? 0)}
+              fill="#55ae54"
+              fillOpacity=".23"
+              stroke="#479b45"
+              strokeWidth="2.5"
+              strokeLinejoin="round"
+            />
+          )}
           {axes.flatMap((axis, index) =>
             [
               ...(hasReference
@@ -268,7 +311,9 @@ export function SavedLevelRadar({
                     },
                   ]
                 : []),
-              { kind: "mine", score: axis.mine, color: "#479b45" },
+              ...(axis.mine === null
+                ? []
+                : [{ kind: "mine", score: axis.mine, color: "#479b45" }]),
             ].map((series) => {
               const p = point(index, (series.score / 100) * 118);
               return (
@@ -288,17 +333,32 @@ export function SavedLevelRadar({
         </svg>
       ) : (
         <p className="personal-comparison-note">
-          {axes
-            .map(
-              (axis) =>
-                `${axis.name} LV ${axis.mine.toFixed(1)}${lineAxes && hasReference ? ` (${competitorLabel} ${axis.reference!.toFixed(1)})` : ""}`,
-            )
-            .join(",  ")}
+          {axes.map((axis, index) => (
+            <span
+              key={axis.code}
+              data-analysis-axis={axis.code}
+              data-highlighted={primary?.code === axis.code || undefined}
+            >
+              {index > 0 && ",  "}
+              {axis.name}
+              {axis.mine !== null && ` LV ${axis.mine.toFixed(1)}`}
+              {lineAxes &&
+                hasReference &&
+                ` (${competitorLabel} ${axis.reference!.toFixed(1)})`}
+            </span>
+          ))}
         </p>
       )}
-      <p className="personal-comparison-note">
-        중심 0, 바깥선 100, 점에 마우스를 올리거나 선택하면 LV 표시
-      </p>
+      {primary && (
+        <div className="posting-competency-highlight">
+          <i aria-hidden="true" /> 공고 핵심 축 <strong>{primary.name}</strong>
+        </div>
+      )}
+      {!pending && axes.length >= 3 && (
+        <p className="personal-comparison-note">
+          점에 마우스를 올리거나 선택하면 LV 표시
+        </p>
+      )}
     </section>
   );
 }
