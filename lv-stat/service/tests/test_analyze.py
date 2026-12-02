@@ -550,6 +550,7 @@ class AnalyzeTest(unittest.TestCase):
         _, got = analyze.discover("tester", [])
         self.assertCountEqual([r["full_name"] for r in got], [r["full_name"] for r in own + others])
 
+    @mock.patch.object(analyze.G, "_sleep", lambda _: None)
     def test_discover_rejects_incomplete_or_unavailable_pages(self):
         self.user()
         self.owned([])
