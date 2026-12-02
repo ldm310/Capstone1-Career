@@ -39,7 +39,7 @@ SEARCH = "/search/commits?q=author%3Atester%20is%3Apublic&sort=committer-date&or
 PR_SEARCH = "/search/issues?q=author%3Atester%20is%3Apublic%20is%3Apr&sort=created&order=desc&per_page=100"
 BIG_KB = 400 * 1024 + 1      # GitHub size는 KB. 400MB를 넘음
 LABELS = ["2단계 규칙", "LLM 보충 끔", "제안 기준", "본인 확인 안 됨"]
-NAMES = {"L": "프로그래밍 활용", "O": "운영 배포", "B": "백엔드 개발", "E": "데이터 엔지니어", "D": "데이터베이스",
+NAMES = {"L": "프로그래밍 언어 활용", "O": "운영 배포", "B": "백엔드 개발", "E": "데이터 엔지니어", "D": "데이터베이스",
          "F": "프론트엔드 앱", "A": "AI 기술"}
 STAGES = ["레포 찾기", "레포 받기", "색인", "규칙 적용", "계산"]
 RATE_MESSAGE = r"^GitHub 호출 한도에 걸렸습니다\(\d+분 뒤 다시 시도\)$"
@@ -1214,7 +1214,7 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual(p["repos"], {"found": 1, "analyzed": 1, "failed": 0, "notes": []})
         L = p["categories"]["L"]                          # 1판 칸만 본다(2판 칸은 test_profile_v2)
         self.assertEqual({k: L[k] for k in ("name", "lv", "unknown", "languages", "best")},
-                         {"name": "프로그래밍 활용", "lv": 1.3, "unknown": 0, "languages": {"Python": 1.3}, "best": "Python"})
+                         {"name": "프로그래밍 언어 활용", "lv": 1.3, "unknown": 0, "languages": {"Python": 1.3}, "best": "Python"})
         evidence = p["memberEvidence"]
         self.assertEqual((evidence["jobId"], evidence["analyzedAt"]), (job["id"], p["analyzedAt"]))
         self.assertEqual(evidence["variables"]["prog.commits:Python"], {

@@ -49,7 +49,7 @@ const evidence: LvPostingEvidence = {
   categories: [
     {
       code: "L",
-      name: "프로그래밍 활용",
+      name: "프로그래밍 언어 활용",
       score: 35,
       lines: 3,
       items: [
@@ -147,7 +147,7 @@ test("같은 문장의 카테고리 반영 점수와 전체 점수, 원문과 �
     page.getByRole("heading", { level: 1, name: "공고별 역량 근거" }),
   ).toBeVisible();
   await expect(page.getByRole("tab")).toHaveCount(2);
-  await expect(tab(page, "프로그래밍 활용")).toContainText("35점");
+  await expect(tab(page, "프로그래밍 언어 활용")).toContainText("35점");
   await expect(page.getByText(/104점.*÷.*3.*35점/)).toBeVisible();
   await expect(detail(page)).toContainText("합성 문장 <b>가</b>");
   await expect(detail(page).locator("b")).toHaveCount(0);
@@ -165,7 +165,7 @@ test("같은 문장의 카테고리 반영 점수와 전체 점수, 원문과 �
   await expect(
     inputs.getByRole("listitem").filter({ hasText: "Java" }),
   ).not.toContainText("선택");
-  await tab(page, "프로그래밍 활용").press("ArrowRight");
+  await tab(page, "프로그래밍 언어 활용").press("ArrowRight");
   await expect(tab(page, "백엔드 개발")).toBeFocused();
   await expect(detail(page)).toContainText(/카테고리 반영 점수\s*40점/);
   await expect(detail(page)).toContainText(/문장 전체 점수\s*51점/);

@@ -8,7 +8,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { demoAccount } from "@/lib/server/demo-account";
@@ -313,6 +313,87 @@ test.describe("analysis API", () => {
     );
   });
 
+  test("deleting a GitHub registration checks ownership, origin and active work", async ({
+    baseURL,
+  }) => {
+    const owner = await signUp(baseURL!);
+    const other = await signUp(baseURL!);
+    const { job } = await (await post(owner.api, valid, baseURL)).json();
+    const data = { analysisId: job.id };
+    const headers = { Origin: baseURL! };
+    expect((await owner.api.delete(route, { data })).status()).toBe(403);
+    expect(
+      (await (await visitor(baseURL!)).delete(route, { headers, data })).status(),
+    ).toBe(401);
+    expect(
+      (await other.api.delete(route, { headers, data })).status(),
+    ).toBe(409);
+    expect(
+      (await owner.api.delete(route, { headers, data })).status(),
+    ).toBe(409);
+    await plant(
+      jobsDir,
+      `${job.id}.json`,
+      JSON.stringify({ ...job, status: "running" }),
+    );
+    expect((await owner.api.delete(route, { headers, data })).status()).toBe(409);
+    expect((await (await owner.api.get(route)).json()).job.id).toBe(job.id);
+  });
+
+  test("a member can delete a finished GitHub link and result without restoring an older link", async ({
+    baseURL,
+    page,
+  }) => {
+    const { api, id } = await signUp(baseURL!);
+    const older = await finishedJob(id);
+    const current = {
+      ...older,
+      id: randomUUID(),
+      createdAt: "2026-11-29T00:00:00.000Z",
+      finishedAt: "2026-11-29T00:05:00.000Z",
+    };
+    await plant(jobsDir, `${current.id}.json`, JSON.stringify(current));
+    await analyzed(id, current.id);
+    files.push(path.join(dataDir, "deleted", `${profileKey(id)}.json`));
+    const headers = { Origin: baseURL! };
+    expect(
+      (await api.delete(route, { headers, data: { analysisId: older.id } })).status(),
+    ).toBe(409);
+    await page.context().addCookies((await api.storageState()).cookies);
+    await page.goto("/analysis?view=progress");
+    await expect(
+      page.getByRole("heading", { name: "분석 결과", exact: true }),
+    ).toBeVisible();
+    page.once("dialog", (dialog) => dialog.dismiss());
+    const button = page.getByRole("button", { name: "GitHub 링크 삭제" });
+    await button.click();
+    await expect(page.locator(".github-lv-summary")).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    await button.click();
+    await expect(page).toHaveURL(baseURL + "/analysis");
+    await expect(page.getByLabel("GitHub 개인 계정 URL")).toHaveValue("");
+    await expect(page.locator(".github-lv-summary")).toHaveCount(0);
+    expect(await answer(await api.get(route))).toEqual(nothing);
+    expect(await (await api.get("/api/lv-stat/evidence")).json()).toEqual({
+      evidence: null,
+    });
+    await expect(
+      readFile(path.join(jobsDir, `${current.id}.json`)),
+    ).rejects.toHaveProperty("code", "ENOENT");
+    await expect(
+      readFile(path.join(dataDir, "profiles", `${profileKey(id)}.json`)),
+    ).rejects.toHaveProperty("code", "ENOENT");
+    expect(
+      await answer(
+        await api.delete(route, { headers, data: { analysisId: current.id } }),
+      ),
+    ).toEqual(nothing);
+    expect(
+      (await post(api, { url: "https://github.com/different-user" }, baseURL)).status(),
+    ).toBe(202);
+    expect((await (await api.get(route)).json()).job.login).toBe("different-user");
+  });
+
   test("완료 카드 오른쪽 아래에서 개인 근거 일곱 탭을 열고 분석 결과로 돌아온다", async ({
     baseURL,
     page,
@@ -325,6 +406,16 @@ test.describe("analysis API", () => {
     const card = page.locator(".github-lv-summary");
     const link = card.getByRole("link", { name: "역량 근거", exact: true });
     await expect(card.getByRole("listitem")).toHaveCount(7);
+    await expect(card.locator('[data-analysis-axis="L"] tspan')).toHaveText([
+      "프로그래밍",
+      "언어 활용",
+    ]);
+    await expect(card.getByRole("listitem").first()).toContainText(
+      "프로그래밍 언어 활용",
+    );
+    await expect(card.locator('[data-analysis-point="L"] title')).toContainText(
+      "프로그래밍 언어 활용",
+    );
     await expect(link).toHaveAttribute("href", "/analysis/evidence");
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
@@ -345,6 +436,9 @@ test.describe("analysis API", () => {
     await link.click();
     await expect(page).toHaveURL(baseURL + "/analysis/evidence");
     await expect(page.getByRole("tab")).toHaveCount(7);
+    await expect(
+      page.getByRole("tab", { name: "프로그래밍 언어 활용", exact: true }),
+    ).toBeVisible();
     const back = page.getByRole("link", { name: "분석 결과로" });
     await expect(back).toHaveAttribute("href", "/analysis");
     await back.click();
@@ -411,7 +505,7 @@ test.describe("analysis screen", () => {
   const loaded = new Date("2026-11-28T09:00:00+09:00");
   const paused = new Date("2026-11-28T09:10:00+09:00");
   const summary = [
-    "프로그래밍 활용 LV 2.5",
+    "프로그래밍 언어 활용 LV 2.5",
     "운영 배포 LV 1.0",
     "백엔드 개발 LV 2.0",
     "데이터 엔지니어 LV 0.0",
@@ -523,7 +617,7 @@ test.describe("analysis screen", () => {
       block.getByPlaceholder("https://github.com/아이디"),
     ).toHaveCount(0);
     await expect(
-      block.getByRole("button", { name: "분석 시작", exact: true }),
+      block.getByRole("button", { name: "GitHub 등록", exact: true }),
     ).toHaveCount(0);
     await expect(
       page.locator(".analysis-flow .github-lv-analysis"),
@@ -571,7 +665,7 @@ test.describe("analysis screen", () => {
     await page.clock.install({ time: loaded });
     await page.goto("/analysis");
     const block = page.getByRole("region", { name: title });
-    const start = block.getByRole("button", { name: "분석 시작", exact: true });
+    const start = block.getByRole("button", { name: "GitHub 등록", exact: true });
     const status = block.getByRole("status");
     await expect(block).toContainText(guide);
     await expect(page.getByRole("link", { name: "역량 근거" })).toHaveCount(0);
@@ -632,7 +726,7 @@ test.describe("analysis screen", () => {
     await page.clock.install({ time: loaded });
     await page.goto("/analysis");
     const block = page.getByRole("region", { name: title });
-    const start = block.getByRole("button", { name: "분석 시작", exact: true });
+    const start = block.getByRole("button", { name: "GitHub 등록", exact: true });
     await block.getByPlaceholder("https://github.com/아이디").fill(address);
     await expect(start).toBeEnabled();
     await page.clock.pauseAt(paused);
@@ -961,7 +1055,7 @@ test.describe("analysis screen", () => {
       api.answerPost(post);
       api.answerGet(failedRead);
       await block
-        .getByRole("button", { name: "분석 시작", exact: true })
+        .getByRole("button", { name: "GitHub 등록", exact: true })
         .click();
       await expect.poll(() => api.calls.get).toBe(first + 1);
       await expect(block.getByRole("status")).toHaveText(
@@ -1047,7 +1141,7 @@ test.describe("analysis screen", () => {
       );
       const before = api.calls.get;
       await block
-        .getByRole("button", { name: "분석 시작", exact: true })
+        .getByRole("button", { name: "GitHub 등록", exact: true })
         .click();
       await expect.poll(() => api.calls.get).toBe(before + 1);
       await expect(evidence).toHaveCount(0);
@@ -1222,7 +1316,7 @@ test.describe("analysis screen", () => {
     await readAgain(1);
     api.answerPost({ status: 409, json: { error: busy } });
     api.answerGet("lost");
-    await block.getByRole("button", { name: "분석 시작", exact: true }).click();
+    await block.getByRole("button", { name: "GitHub 등록", exact: true }).click();
     await expect.poll(() => api.calls.get).toBe(first + 2);
     await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
     for (let count = 3; count <= 6; count++) await readAgain(count);
@@ -1566,7 +1660,7 @@ test.describe("analysis screen", () => {
     await page.goto("/analysis");
     const block = page.getByRole("region", { name: title });
     const input = block.getByPlaceholder("https://github.com/아이디");
-    const start = block.getByRole("button", { name: "분석 시작", exact: true });
+    const start = block.getByRole("button", { name: "GitHub 등록", exact: true });
     await input.fill(address);
     for (const reply of [
       { status: 403, error: "데모 계정은 GitHub 분석을 할 수 없어요." },
@@ -1618,7 +1712,7 @@ test.describe("analysis screen", () => {
     await page.goto("/analysis");
     const block = page.getByRole("region", { name: title });
     await block.getByPlaceholder("https://github.com/아이디").fill(address);
-    await block.getByRole("button", { name: "분석 시작", exact: true }).click();
+    await block.getByRole("button", { name: "GitHub 등록", exact: true }).click();
     await expect(block.getByRole("alert")).toHaveCount(2);
     await expect(block.getByRole("listitem")).toHaveText(summary);
     for (const width of [768, 390, 320]) {
@@ -1647,7 +1741,7 @@ test.describe("analysis screen", () => {
     await page.goto("/analysis");
     const block = page.getByRole("region", { name: title });
     await block.getByPlaceholder("https://github.com/아이디").fill(address);
-    const start = block.getByRole("button", { name: "분석 시작", exact: true });
+    const start = block.getByRole("button", { name: "GitHub 등록", exact: true });
     await expect(start).toBeEnabled();
     await page.clock.pauseAt(paused);
     await start.click();
@@ -1792,7 +1886,7 @@ test.describe("analysis screen", () => {
     const card = page.locator(".saved-level-radar"),
       radar = page.getByTestId("saved-level-radar");
     const description =
-      "프로그래밍·CS 기초: 내 LV 40.0, 경쟁자 평균 LV 50.0. 백엔드 개발: 내 LV 30.0, 경쟁자 평균 LV 45.0. " +
+      "프로그래밍 언어 활용: 내 LV 40.0, 경쟁자 평균 LV 50.0. 백엔드 개발: 내 LV 30.0, 경쟁자 평균 LV 45.0. " +
       "데이터베이스: 내 LV 60.0, 경쟁자 평균 LV 41.0. 인프라·배포·운영: 내 LV 20.0, 경쟁자 평균 LV 30.0";
     await expect(radar).toHaveAttribute("aria-label", description);
     await expect(radar.locator("desc")).toHaveText(description);
@@ -2071,7 +2165,7 @@ test.describe("analysis screen", () => {
     await page.goto(postingStats);
     const card = page.locator(".saved-level-radar");
     await expect(card).toContainText(
-      "프로그래밍·CS 기초 LV 50.0 (경쟁자 평균 55.0), 백엔드 개발 LV 40.0 (경쟁자 평균 45.0)",
+      "프로그래밍 언어 활용 LV 50.0 (경쟁자 평균 55.0), 백엔드 개발 LV 40.0 (경쟁자 평균 45.0)",
     );
     await expect(card).not.toContainText(internalDetails);
     await expect(card).not.toContainText("(더미)");

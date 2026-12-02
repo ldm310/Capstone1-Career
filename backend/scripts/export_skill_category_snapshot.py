@@ -20,7 +20,7 @@ def fingerprint(text):
 def main():
     source = Path(sys.argv[1])
     data = json.JSONDecoder().raw_decode(source.read_text(encoding='utf-8').split('const D=', 1)[1])[0]
-    names = ['프로그래밍·CS 기초', '백엔드 개발', '데이터베이스', '데이터 엔지니어링·분석',
+    names = ['프로그래밍 언어 활용', '백엔드 개발', '데이터베이스', '데이터 엔지니어링·분석',
              '인프라·배포·운영', '코드 품질·테스트', '프론트엔드·앱 개발', 'AI 기술',
              '보안·개인정보보호', '임베디드·장비 제어·연동']
     codes = data['meta']['category_policy']['technical_categories']

@@ -134,7 +134,7 @@ test("기존 2판의 일곱 실제 LV와 단계, 언어와 소수 한 자리 평
   ]);
   const [l, o, b, de, d, f, a] = e.categories;
   expect(l).toMatchObject({
-    name: "프로그래밍 활용",
+    name: "프로그래밍 언어 활용",
     lv: 3.3,
     bestLanguage: "Python",
   });

@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { QueueBusy, queueAdmission } from "./lv-queue-lock";
+import { programmingLanguageCategoryName } from "@/lib/skill-categories";
 import type {
   LvAnyProfile,
   LvCategoryCode,
@@ -78,6 +79,70 @@ const isClientRequestId = (value: unknown): value is string =>
 const maxQueued = 20;
 
 const jobsDir = () => path.join(lvDataDir(), "jobs");
+const profilesDir = () => path.join(lvDataDir(), "profiles");
+const deletedDir = () => path.join(lvDataDir(), "deleted");
+const profileFile = (ns: string, subject: string) =>
+  path.join(profilesDir(), `${profileKey(ns, subject)}.json`);
+
+type AnalysisRemoval = {
+  analysisId: string;
+  through: number;
+  jobId: string | null;
+  profileId: string | null;
+};
+
+async function readRemoval(
+  ns: string,
+  subject: string,
+): Promise<AnalysisRemoval | null> {
+  const removal = await readJson(
+    path.join(deletedDir(), `${profileKey(ns, subject)}.json`),
+    "strict",
+  );
+  if (removal === null) return null;
+  if (
+    !isRecord(removal) ||
+    typeof removal.analysisId !== "string" ||
+    typeof removal.through !== "number" ||
+    !isCount(removal.through) ||
+    (removal.jobId !== null && !isClientRequestId(removal.jobId)) ||
+    (removal.profileId !== null && typeof removal.profileId !== "string")
+  )
+    throw new Error("Invalid LV analysis deletion record");
+  return {
+    analysisId: removal.analysisId,
+    through: removal.through,
+    jobId: removal.jobId,
+    profileId: removal.profileId,
+  };
+}
+
+export async function isRemovedAnalysisProfile(
+  ns: string,
+  subject: string,
+  jobId: string,
+) {
+  return (await readRemoval(ns, subject))?.profileId === jobId;
+}
+
+// The worker only reads job files with UUID names. Write job and deletion
+// records atomically in their respective directories.
+async function writeRecord(dir: string, name: string, value: unknown) {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const temp = path.join(dir, `.${randomUUID()}.tmp`);
+  const file = await open(temp, "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(JSON.stringify(value));
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await rename(temp, path.join(dir, name));
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
 
 // 같은 웹 프로세스에서는 한 번에 한 연결만 큐 입장 잠금을 잡는다.
 const shared = globalThis as unknown as { careerLvJobChain?: Promise<unknown> };
@@ -85,6 +150,19 @@ function oneAtATime<T>(task: () => Promise<T>): Promise<T> {
   const run = (shared.careerLvJobChain ?? Promise.resolve()).then(task);
   shared.careerLvJobChain = run.catch(() => undefined);
   return run;
+}
+
+function updateAnalysisQueue<T>(task: () => Promise<T>) {
+  return oneAtATime(() => queueAdmission(lvDataDir(), task)).catch(
+    (error: unknown) => {
+      if (error instanceof QueueBusy)
+        throw new LvStatError(
+          "지금 분석 요청이 많아요. 잠시 뒤 다시 시도해 주세요.",
+          503,
+        );
+      throw error;
+    },
+  );
 }
 
 export async function createJob(request: {
@@ -95,81 +173,127 @@ export async function createJob(request: {
   clientRequestId?: string;
 }): Promise<LvJob> {
   const { namespace, subjectId, login, input } = request;
-  return oneAtATime(() =>
-    queueAdmission(lvDataDir(), async () => {
-      const jobs = await readJobs();
-      // 「Claude 임시값」 사람(namespace+subjectId)마다 진행 중(queued·running) 요청은 1건이다.
-      if (
-        jobs.some(
-          (job) =>
-            job.namespace === namespace &&
-            job.subjectId === subjectId &&
-            (job.status === "queued" || job.status === "running"),
-        )
-      )
-        throw new LvStatError(
-          "이미 분석 중이에요. 끝나면 다시 시도해 주세요.",
-          409,
-        );
-      if (jobs.filter((job) => job.status === "queued").length >= maxQueued)
-        throw new LvStatError(
-          "지금 분석 요청이 많아요. 잠시 뒤 다시 시도해 주세요.",
-          503,
-        );
-      const job: LvJob = {
-        id: randomUUID(),
-        namespace,
-        subjectId,
-        login,
-        input,
-        status: "queued",
-        createdAt: new Date().toISOString(),
-      };
-      if (isClientRequestId(request.clientRequestId))
-        job.clientRequestId = request.clientRequestId;
-      // CONTRACT: 같은 폴더의 임시 파일에 쓴 뒤 rename으로 바꾼다. 임시 파일 이름은 점으로 시작해
-      // 요청 파일 이름 규칙에 맞지 않으므로 웹도 작업자도 요청으로 읽지 않는다.
-      const dir = jobsDir();
-      await mkdir(dir, { recursive: true, mode: 0o700 });
-      const temp = path.join(dir, `.${job.id}.tmp`);
-      const file = await open(temp, "wx", 0o600);
-      try {
-        try {
-          await file.writeFile(JSON.stringify(job));
-          await file.sync();
-        } finally {
-          await file.close();
-        }
-        await rename(temp, path.join(dir, `${job.id}.json`));
-      } finally {
-        await rm(temp, { force: true });
-      }
-      return job;
-    }),
-  ).catch((error: unknown) => {
-    if (error instanceof QueueBusy)
+  return updateAnalysisQueue(async () => {
+    const jobs = await readJobs();
+    const member = jobs.filter(
+      (job) => job.namespace === namespace && job.subjectId === subjectId,
+    );
+    // 「Claude 임시값」 사람(namespace+subjectId)마다 진행 중(queued·running) 요청은 1건이다.
+    if (member.some(({ status }) => status === "queued" || status === "running"))
+      throw new LvStatError(
+        "이미 분석 중이에요. 끝나면 다시 시도해 주세요.",
+        409,
+      );
+    const removal = await readRemoval(namespace, subjectId);
+    const current = mostRecentJob(member, removal?.through ?? 0);
+    const registeredLogin =
+      current?.login ?? (await readProfile(namespace, subjectId))?.login;
+    if (registeredLogin && registeredLogin.toLowerCase() !== login.toLowerCase())
+      throw new LvStatError(
+        "다른 계정을 등록하려면 기존 GitHub 링크를 먼저 삭제해 주세요.",
+        409,
+      );
+    if (jobs.filter((job) => job.status === "queued").length >= maxQueued)
       throw new LvStatError(
         "지금 분석 요청이 많아요. 잠시 뒤 다시 시도해 주세요.",
         503,
       );
-    throw error;
+    const previousTime = current ? Date.parse(current.createdAt) : 0;
+    const job: LvJob = {
+      id: randomUUID(),
+      namespace,
+      subjectId,
+      login,
+      input,
+      status: "queued",
+      createdAt: new Date(
+        Math.max(Date.now(), previousTime + 1, (removal?.through ?? 0) + 1),
+      ).toISOString(),
+    };
+    if (isClientRequestId(request.clientRequestId))
+      job.clientRequestId = request.clientRequestId;
+    await writeRecord(jobsDir(), `${job.id}.json`, job);
+    return job;
   });
 }
 
-// 그 사람(namespace+subjectId)의 요청 중 createdAt이 가장 늦은 것.
-export async function latestJob(
-  namespace: string,
-  subjectId: string,
-): Promise<LvJob | null> {
+function mostRecentJob(jobs: LvJob[], through: number): LvJob | null {
   let latest: LvJob | null = null;
-  for (const job of await readJobs())
+  for (const job of jobs)
     if (
-      job.namespace === namespace &&
-      job.subjectId === subjectId &&
-      (!latest || Date.parse(job.createdAt) > Date.parse(latest.createdAt))
+      Date.parse(job.createdAt) >
+      (latest ? Date.parse(latest.createdAt) : through)
     )
       latest = job;
   return latest;
+}
+
+async function memberJobs(namespace: string, subjectId: string) {
+  return (await readJobs()).filter(
+    (job) => job.namespace === namespace && job.subjectId === subjectId,
+  );
+}
+
+// A deletion hides the earlier requests for this member, so deleting the
+// latest link does not make an older registration current again.
+export async function latestJob(namespace: string, subjectId: string) {
+  const jobs = await memberJobs(namespace, subjectId);
+  const removal = await readRemoval(namespace, subjectId);
+  return mostRecentJob(jobs, removal?.through ?? Number.NEGATIVE_INFINITY);
+}
+
+export async function deleteAnalysis(
+  namespace: string,
+  subjectId: string,
+  analysisId: string,
+) {
+  return updateAnalysisQueue(async () => {
+    const jobs = await memberJobs(namespace, subjectId);
+    const previous = await readRemoval(namespace, subjectId);
+    const job = mostRecentJob(
+      jobs,
+      previous?.through ?? Number.NEGATIVE_INFINITY,
+    );
+    const profile = await readProfile(namespace, subjectId);
+    if (
+      jobs.some(({ status }) => status === "queued" || status === "running") ||
+      (profile?.schema === "lv-stat-profile/2" && profile.phase2 === "running")
+    )
+      throw new LvStatError(
+        "분석이 끝난 뒤 GitHub 링크를 삭제할 수 있어요.",
+        409,
+      );
+
+    const selected = job?.id ?? profile?.jobId;
+    let removal = previous;
+    if (selected === analysisId) {
+      removal = {
+        analysisId,
+        through: Math.max(
+          previous?.through ?? 0,
+          job ? Date.parse(job.createdAt) : 0,
+        ),
+        jobId: job?.id ?? null,
+        profileId: profile?.jobId ?? null,
+      };
+      // Commit the deletion before removing files. A repeated DELETE can
+      // finish the cleanup if a filesystem error interrupted it.
+      await writeRecord(
+        deletedDir(),
+        `${profileKey(namespace, subjectId)}.json`,
+        removal,
+      );
+    } else if (selected || removal?.analysisId !== analysisId) {
+      throw new LvStatError(
+        "등록된 GitHub 분석이 바뀌었어요. 화면을 확인해 주세요.",
+        409,
+      );
+    }
+    if (!removal) return;
+    await rm(profileFile(namespace, subjectId), { force: true });
+    if (removal.jobId)
+      await rm(path.join(jobsDir(), `${removal.jobId}.json`), { force: true });
+  });
 }
 
 export type LvReadMode = "tolerant" | "strict";
@@ -181,16 +305,15 @@ export async function readProfile(
   subjectId: string,
   mode: LvReadMode = "tolerant",
 ): Promise<LvAnyProfile | null> {
-  const value = await readJson(
-    path.join(
-      lvDataDir(),
-      "profiles",
-      `${profileKey(namespace, subjectId)}.json`,
-    ),
-    mode,
-  );
+  const value = await readJson(profileFile(namespace, subjectId), mode);
   if (value === null) return null;
-  if (isProfileOf(value, namespace, subjectId)) return value;
+  if (isProfileOf(value, namespace, subjectId)) {
+    if (await isRemovedAnalysisProfile(namespace, subjectId, value.jobId))
+      return null;
+    // Read old worker profiles using the current display label for category L.
+    value.categories.L.name = programmingLanguageCategoryName;
+    return value;
+  }
   if (mode === "strict") throw new Error("Invalid LV profile");
   // 있는 파일을 모양 때문에 버린다. 첫 배포에서 작업자와 약속이 어긋나면 보이게 서버 기록에 한 줄 남긴다(경로·내용은 남기지 않음).
   console.error("LV profile ignored", { error: "ShapeMismatch" });

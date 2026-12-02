@@ -143,7 +143,10 @@ function received(state: State, reply: Reply | null): State {
     computing: state.computing > 0 ? state.computing + 1 : 0,
   };
   if (!reply)
-    return waiting || state.submission || active(state.job?.status) || state.signedIn === null
+    return waiting ||
+      state.submission ||
+      active(state.job?.status) ||
+      state.signedIn === null
       ? { ...state, reads, readError: offline, ...counted, busyNote: "" }
       : { ...state, reads, signedIn: state.signedIn ?? true };
   if (reply.status === 404) return { ...state, reads, off: true, ...ended };
@@ -235,8 +238,7 @@ function progressText(job: LvJob) {
     : stage;
 }
 
-export function GithubLvAnalysis() {
-  const titleId = useId();
+export function useGithubLvAnalysis() {
   const [state, setState] = useState<State>({
     signedIn: null,
     off: false,
@@ -254,23 +256,42 @@ export function GithubLvAnalysis() {
   const [url, setUrl] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState("");
   // 같은 순간의 두 번 누름이 요청 두 개가 되지 않게(state는 다음 그리기에야 바뀐다).
   const lock = useRef(false);
   const running = active(state.job?.status);
   const awaitingJob =
     state.submission !== null && state.submission.misses < maxReceiptMisses;
   const retrySubmission = state.submission !== null && !awaitingJob;
-  const initialRetry = state.signedIn === null && state.readError !== "" && !state.off;
+  const initialRetry =
+    state.signedIn === null && state.readError !== "" && !state.off;
   // done인데 그 요청의 결과를 아직 받지 못함: extraReads번까지 더 읽는다.
   const settling = state.stale > 0 && state.stale <= extraReads;
   // done인 요청의 2판 결과가 아직 기술별 계산 중: phase2Reads번까지 더 읽는다.
   const computing = state.computing > 0 && state.computing <= phase2Reads;
+  const busy = sending || running || awaitingJob || settling || computing;
+  const analysisId = state.job?.id ?? state.profile?.jobId;
+  const canRemove =
+    state.signedIn === true &&
+    !!analysisId &&
+    !busy &&
+    !(
+      state.profile?.schema === "lv-stat-profile/2" &&
+      state.profile.phase2 === "running"
+    );
   // 처음 한 번 바로 읽고, 그 뒤로는 대기·진행 중이거나 결과를 기다릴 때만 5초마다, 2판 결과의 기술별 계산을 기다릴 때만
   // 30초마다 읽는다. 끝·실패면 멈추고, 화면을 떠나면 잡아 둔 읽기와 보낸 요청을 모두 거둔다.
   useEffect(() => {
     if (
       sending ||
-      (state.reads > 0 && !initialRetry && !awaitingJob && !running && !settling && !computing)
+      removing ||
+      (state.reads > 0 &&
+        !initialRetry &&
+        !awaitingJob &&
+        !running &&
+        !settling &&
+        !computing)
     )
       return;
     const controller = new AbortController();
@@ -291,16 +312,29 @@ export function GithubLvAnalysis() {
         },
       );
     };
-    const delay = state.reads === 0
-      ? 0
-      : initialRetry || awaitingJob || running || settling ? pollMs : phase2PollMs;
+    const delay =
+      state.reads === 0
+        ? 0
+        : initialRetry || awaitingJob || running || settling
+          ? pollMs
+          : phase2PollMs;
     const timer = retryRead ? undefined : setTimeout(read, delay);
     if (retryRead) read();
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [state.reads, initialRetry, retryRead, awaitingJob, running, settling, computing, sending]);
+  }, [
+    state.reads,
+    initialRetry,
+    retryRead,
+    awaitingJob,
+    running,
+    settling,
+    computing,
+    sending,
+    removing,
+  ]);
 
   async function send(address: string) {
     if (lock.current) return;
@@ -314,6 +348,7 @@ export function GithubLvAnalysis() {
     setUrl(account.url);
     setSending(true);
     setSendError("");
+    setRemoveError("");
     setState((current) => ({ ...current, busyNote: "" }));
     try {
       const reply = await call({
@@ -379,14 +414,137 @@ export function GithubLvAnalysis() {
     }
   }
 
-  if (state.off || (state.signedIn === null && !initialRetry)) return null;
+  async function remove() {
+    if (lock.current || !canRemove || !analysisId) return false;
+    const login = state.job?.login ?? state.profile?.login;
+    if (
+      !window.confirm(
+        `${login ? login + " 계정의" : "등록한"} GitHub 링크와 현재 GitHub 분석 결과를 삭제할까요?`,
+      )
+    )
+      return false;
+    lock.current = true;
+    setRemoving(true);
+    setRemoveError("");
+    try {
+      const reply = await call({
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ analysisId }),
+      });
+      if (
+        reply.status === 200 &&
+        isReading(reply.body) &&
+        !reply.body.job &&
+        !reply.body.profile
+      ) {
+        setUrl("");
+        setSendError("");
+        setState((current) => ({
+          ...current,
+          job: null,
+          profile: null,
+          submission: null,
+          busyNote: "",
+          readError: "",
+          stale: 0,
+          computing: 0,
+        }));
+        return true;
+      }
+      if (reply.status === 401) setState((current) => received(current, reply));
+      if (reply.status === 409) {
+        const latest = await call().catch(() => null);
+        setState((current) => received(current, latest));
+      }
+      setRemoveError(errorText(reply.body));
+      return false;
+    } catch {
+      setRemoveError(offline);
+      return false;
+    } finally {
+      lock.current = false;
+      setRemoving(false);
+    }
+  }
+
   const { job, profile } = state;
+  const registeredLogin = job?.login ?? profile?.login;
+  const registeredUrl = registeredLogin
+    ? `https://github.com/${registeredLogin}`
+    : "";
   const failed = job?.status === "failed";
+  const runProblem =
+    state.readError || (state.stale > extraReads ? resultLost : "");
   const problem =
-    sendError ||
-    state.busyNote ||
-    state.readError ||
-    (state.stale > extraReads ? resultLost : "");
+    sendError || state.busyNote || runProblem;
+  const result =
+    profile && !sending && !running && !state.stale ? profile : null;
+  const registrationProgress = awaitingJob
+    ? "새 분석 요청을 확인하고 있어요."
+    : job && running
+      ? progressText(job)
+      : "";
+  return {
+    visible: !state.off && (state.signedIn !== null || initialRetry),
+    checking: state.signedIn === null && !state.off && !initialRetry,
+    signedIn: state.signedIn,
+    loginNote: state.loginNote,
+    registered: state.signedIn === true && Boolean(result || (job && !failed)),
+    sending,
+    running,
+    busy,
+    canRemove,
+    removing,
+    removeError,
+    remove,
+    waitingForGithubQuota: running && job?.stage === "GitHub 호출 한도 대기",
+    progress: sending
+      ? "분석 요청 접수 중"
+      : settling
+        ? "결과 불러오는 중"
+        : computing
+          ? "기술별 계산 중"
+          : registrationProgress,
+    registrationProgress,
+    problem,
+    runProblem,
+    failedJob: failed ? job : null,
+    previousResult: failed || !job,
+    result,
+    url: registeredUrl || url,
+    registeredUrl,
+    setUrl,
+    send,
+    setSendError,
+    initialRetry,
+    retryRead,
+    retry: () => setRetryRead(true),
+    retrySubmission,
+  };
+}
+
+export function GithubLvAnalysis({
+  analysis,
+}: {
+  analysis: ReturnType<typeof useGithubLvAnalysis>;
+}) {
+  const titleId = useId();
+  if (!analysis.visible) return null;
+  const {
+    initialRetry,
+    retryRead,
+    signedIn,
+    loginNote,
+    url,
+    sending,
+    running,
+    retrySubmission,
+    problem,
+    registrationProgress,
+    failedJob,
+    result,
+  } = analysis;
   return (
     <section className="github-lv-analysis" aria-labelledby={titleId}>
       <h2 id={titleId}>GitHub 계정 분석</h2>
@@ -399,12 +557,12 @@ export function GithubLvAnalysis() {
         ★한 공고의 경쟁자 평균에 이름 없이 들어갑니다(3명 이상일 때)
       </p>
       {initialRetry ? (
-        <button type="button" disabled={retryRead} onClick={() => setRetryRead(true)}>
+        <button type="button" disabled={retryRead} onClick={analysis.retry}>
           상태 다시 확인
         </button>
-      ) : state.signedIn === false ? (
+      ) : signedIn === false ? (
         <p className="github-lv-login">
-          {state.loginNote}{" "}
+          {loginNote}{" "}
           <Link href={signInUrl("/analysis")}>로그인, 회원가입</Link>
         </p>
       ) : (
@@ -413,28 +571,33 @@ export function GithubLvAnalysis() {
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            void send(url);
+            void analysis.send(url);
           }}
         >
           <input
             type="url"
             autoComplete="url"
             aria-label="GitHub 개인 계정 URL"
-            value={running ? (state.job?.input ?? url) : url}
-            onChange={(event) => setUrl(event.target.value)}
+            value={url}
+            readOnly={Boolean(analysis.registeredUrl)}
+            onChange={(event) => analysis.setUrl(event.target.value)}
             onPaste={(event) => {
+              if (analysis.registeredUrl) return;
               // URL 입력은 붙여넣은 줄바꿈 등을 조용히 지울 수 있다.
               if (/\p{Cc}/u.test(event.clipboardData.getData("text/plain"))) {
                 event.preventDefault();
-                setUrl("");
-                setSendError(githubAccountHelp);
+                analysis.setUrl("");
+                analysis.setSendError(githubAccountHelp);
               }
             }}
             placeholder="https://github.com/아이디"
-            disabled={sending || running}
+            disabled={sending || running || analysis.removing}
           />
-          <button type="submit" disabled={!url.trim() || sending || running}>
-            {retrySubmission ? "다시 시도" : "분석 시작"}
+          <button
+            type="submit"
+            disabled={!url.trim() || analysis.busy || analysis.removing || Boolean(failedJob)}
+          >
+            {result ? "다시 분석" : retrySubmission ? "다시 시도" : "GitHub 등록"}
           </button>
         </form>
       )}
@@ -443,51 +606,97 @@ export function GithubLvAnalysis() {
           {problem}
         </p>
       )}
-      <p className="github-lv-progress" role="status">
-        {awaitingJob
-          ? "새 분석 요청을 확인하고 있어요."
-          : job && running
-            ? progressText(job)
-            : ""}
-      </p>
-      {failed && (
+      <div className="github-registration-status">
+        {running && <span>등록 완료, 백그라운드 분석 중</span>}
+        <p className="github-lv-progress" role="status">
+          {registrationProgress}
+        </p>
+      </div>
+      {failedJob && (
         <div className="github-lv-failure">
           <p className="github-lv-error" role="alert">
-            {job.error ?? "실패"}
+            {failedJob.error ?? "실패"}
           </p>
           <button
             type="button"
-            disabled={sending}
-            onClick={() => void send(`https://github.com/${job.login}`)}
+            disabled={sending || analysis.removing}
+            onClick={() =>
+              void analysis.send(`https://github.com/${failedJob.login}`)
+            }
           >
             다시 시도
           </button>
         </div>
       )}
-      {profile && !sending && !running && !state.stale && (
-        <div className="github-lv-summary">
-          <h3>{failed || !job ? "저장된 분석 결과" : "GitHub 분석 완료"}</h3>
-          {/* 아무 공개 계정이나 넣을 수 있으므로 어느 계정을 언제 분석했는지 보인다. */}
-          <p className="github-lv-account">
-            <strong>{profile.login}</strong> ·{" "}
-            {analyzedTime(profile.analyzedAt)} 분석
-          </p>
-          <p className="github-lv-repos">
-            레포 {profile.repos.found}개 찾음 · 분석 {profile.repos.analyzed}개
-            · 실패 {profile.repos.failed}개
-          </p>
-          <BasicLvSummary
-            categories={order.map((code) => ({
-              code,
-              ...profile.categories[code],
-            }))}
-          />
-          <nav className="github-lv-links" aria-label="GitHub 분석 결과 메뉴">
-            <Link href="/jobs">공고별 LV 보기</Link>
-            <Link href={analysisEvidenceHref}>역량 근거</Link>
-          </nav>
-        </div>
+      {result && (
+        <GithubLvResult profile={result} previous={analysis.previousResult} />
       )}
+      <GithubLvRemoveControl analysis={analysis} />
     </section>
+  );
+}
+
+export function GithubLvRemoveControl({
+  analysis,
+  onRemoved,
+}: {
+  analysis: ReturnType<typeof useGithubLvAnalysis>;
+  onRemoved?: () => void;
+}) {
+  if (!analysis.canRemove && !analysis.removeError) return null;
+  return (
+    <div className="github-lv-removal">
+      {analysis.removeError && (
+        <p className="analysis-error" role="alert">
+          {analysis.removeError}
+        </p>
+      )}
+      {analysis.canRemove && (
+        <button
+          type="button"
+          className="github-lv-remove-button"
+          disabled={analysis.removing}
+          onClick={async () => {
+            if (await analysis.remove()) onRemoved?.();
+          }}
+        >
+          {analysis.removing ? "삭제 중" : "GitHub 링크 삭제"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function GithubLvResult({
+  profile,
+  previous,
+  showJobsLink = true,
+}: {
+  profile: PublicProfile;
+  previous: boolean;
+  showJobsLink?: boolean;
+}) {
+  return (
+    <div className="github-lv-summary">
+      <h3>{previous ? "저장된 분석 결과" : "GitHub 분석 완료"}</h3>
+      <p className="github-lv-account">
+        <strong>{profile.login}</strong> · {analyzedTime(profile.analyzedAt)}{" "}
+        분석
+      </p>
+      <p className="github-lv-repos">
+        레포 {profile.repos.found}개 찾음 · 분석 {profile.repos.analyzed}개 ·
+        실패 {profile.repos.failed}개
+      </p>
+      <BasicLvSummary
+        categories={order.map((code) => ({
+          code,
+          ...profile.categories[code],
+        }))}
+      />
+      <nav className="github-lv-links" aria-label="GitHub 분석 결과 메뉴">
+        {showJobsLink && <Link href="/jobs">공고별 LV 보기</Link>}
+        <Link href={analysisEvidenceHref}>역량 근거</Link>
+      </nav>
+    </div>
   );
 }

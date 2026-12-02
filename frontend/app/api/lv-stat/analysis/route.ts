@@ -5,6 +5,7 @@ import {
 } from "@/lib/lv-stat/github-account";
 import { canReadOwnDiagnostics, publicProfile } from "@/lib/server/lv-public";
 import { demoAccount } from "@/lib/server/demo-account";
+import { invalidateCompetitorProfiles } from "@/lib/server/lv-competitors";
 import {
   refuse,
   reply,
@@ -14,6 +15,7 @@ import {
 } from "@/lib/server/lv-route";
 import {
   createJob,
+  deleteAnalysis,
   latestJob,
   LvStatError,
   lvStatEnabled,
@@ -104,6 +106,40 @@ export async function POST(req: Request) {
       "LV analysis request failed",
       error,
       "분석 요청을 처리하지 못했어요.",
+    );
+  }
+}
+
+export async function DELETE(req: Request) {
+  if (!lvStatEnabled()) return refuse(404, switchedOff);
+  try {
+    try {
+      originCheck(req);
+    } catch {
+      return refuse(403, "요청 출처를 확인할 수 없습니다.");
+    }
+    const current = await user();
+    if (!current || isGuest(current.id)) return refuse(401, signIn);
+    if (current.email === demoAccount.email)
+      return refuse(403, "데모 계정의 분석은 삭제할 수 없어요.");
+    const body = await jsonBody(req).catch(() => null);
+    const analysisId = body?.analysisId;
+    if (
+      typeof analysisId !== "string" ||
+      !analysisId.trim() ||
+      analysisId.length > 128
+    )
+      return refuse(400, "삭제할 GitHub 등록 정보를 확인해 주세요.");
+    await deleteAnalysis(profileNamespace(), current.id, analysisId);
+    invalidateCompetitorProfiles();
+    return reply(200, { job: null, profile: null });
+  } catch (error) {
+    if (error instanceof LvStatError)
+      return refuse(error.status, error.message);
+    return unexpected(
+      "LV analysis deletion failed",
+      error,
+      "GitHub 링크를 삭제하지 못했어요. 다시 시도해 주세요.",
     );
   }
 }

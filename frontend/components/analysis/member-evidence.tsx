@@ -259,7 +259,7 @@ function CategoryPanel({
       </div>
       {language && category.lv !== null && language.lv !== category.lv && (
         <p className="evidence-overall">
-          프로그래밍 활용 전체 LV {category.lv.toFixed(1)}
+          {category.name} 전체 LV {category.lv.toFixed(1)}
         </p>
       )}
       <p className="evidence-summary">

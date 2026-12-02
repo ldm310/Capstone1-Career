@@ -17,7 +17,8 @@
 
 - 웹의 `CAREER_DATA_DIR`(스테이징 `~/career-data-staging`) 아래 `lv-stat/`를 쓴다. 작업자는 `--data-dir <CAREER_DATA_DIR>/lv-stat`로 받는다.
   - `jobs/<jobId>.json`: 분석 요청 한 건. 웹이 만들고(`queued`), 그 뒤로는 작업자만 고친다.
-  - `profiles/<profileKey>.json`: 사람마다 마지막 분석 결과. 작업자만 쓴다.
+  - `profiles/<profileKey>.json`: 사람마다 마지막 분석 결과. 작업자가 쓰고 웹은 분석 삭제 시 제거한다.
+  - `deleted/<profileKey>.json`: 웹이 기록하는 마지막 삭제. 삭제한 요청의 생성 시각까지 이전 요청을 회원 조회와 관리자 재분석에서 제외한다.
   - `work/`: 작업자의 임시 폴더(받은 레포). 분석이 끝나면 지운다.
 - `profileKey` = `sha256(namespace + ":" + subjectId)`의 16진수 앞 32자.
 - 모든 쓰기는 같은 폴더의 임시 파일에 쓴 뒤 `rename`으로 바꾼다(반쯤 쓴 파일을 읽지 않게). 임시 파일 이름은 `.`으로 시작하고 양쪽 모두 읽지 않는다.
@@ -66,7 +67,7 @@
   "detectable": {},
   "aiTool": {"prStage": 0, "trace": false},
   "categories": {
-    "L": {"name": "프로그래밍 활용", "lv": 3.3, "unknown": 0, "languages": {"Java": 3.3, "Python": 2.0}, "best": "Java",
+    "L": {"name": "프로그래밍 언어 활용", "lv": 3.3, "unknown": 0, "languages": {"Java": 3.3, "Python": 2.0}, "best": "Java",
           "variables": {"prog.commits:Java": {"value": 120, "stage": 3, "unknown": false},
                         "prog.lines:Java": {"value": 8000, "stage": 4, "unknown": false},
                         "prog.period:Java": {"value": 90, "stage": 3, "unknown": false},
@@ -303,7 +304,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 - `<단계> (<done>/<total>)` — 진행 글(github-lv-analysis.tsx `progressText`) · 요청이 queued·running일 때. `progress`가 없으면 `<단계>`만. `<단계>`는 작업자가 쓴 `stage`(위 단계 이름 목록)
 - `<계정> · <분석 시각> 분석` — 요약 첫 줄(github-lv-analysis.tsx) · 결과가 있을 때(그 요청의 결과를 기다리는 중이 아니면). `<분석 시각>`은 한국 시각(`2026. 11. 28. 09:05` 꼴)
 - `레포 {n}개 찾음 · 분석 {n}개 · 실패 {n}개` — 요약 레포 줄(github-lv-analysis.tsx) · 결과가 있을 때
-- `<카테고리 이름> LV {n.n}` — 요약 목록(github-lv-analysis.tsx) · 결과가 있을 때 카테고리 7개마다(`lv`, 소수 첫째 자리). `<카테고리 이름>`은 프로필 `name`(s2/calc.py `NAMES`: `프로그래밍 활용`·`운영 배포`·`백엔드 개발`·`데이터 엔지니어`·`데이터베이스`·`프론트엔드 앱`·`AI 기술`)
+- `<카테고리 이름> LV {n.n}` — 요약 목록(github-lv-analysis.tsx) · 결과가 있을 때 카테고리 7개마다(`lv`, 소수 첫째 자리). `<카테고리 이름>`은 프로필 `name`(s2/calc.py `NAMES`: `프로그래밍 언어 활용`·`운영 배포`·`백엔드 개발`·`데이터 엔지니어`·`데이터베이스`·`프론트엔드 앱`·`AI 기술`)
 - `판정 불가` — 요약 목록(github-lv-analysis.tsx) · 그 카테고리의 `lv`가 null일 때 `LV {n.n}` 자리에
 - `연결을 확인해 주세요.` — `offline`(github-lv-analysis.tsx) · 분석 요청(POST)이 끊겼을 때, 결과나 2단계(기술별 계산)를 기다리는 중 GET이 끊겼을 때, 답에 오류 글(`error`)이 없을 때, GET 200의 모양이 맞지 않을 때(JSON이 아님 등)
 - `분석 결과를 불러오지 못했어요.` — `resultLost`(github-lv-analysis.tsx) · 요청이 done인데 3번(「Claude 임시값」 `extraReads`) 더 읽어도 그 요청의 결과가 오지 않고 마지막 답이 실패가 아닐 때. GET 500의 글과 같다
@@ -395,7 +396,7 @@ python3 -I -u lv-stat/service/worker.py --data-dir <dir> --map-postings [--retry
 - `못 정한 줄 {n} · 실패한 줄 {n}` — 숫자 줄 4 · `undecided`·`failed`
 - `이유별 줄: <이유> {n} · …` — 숫자 줄 5 · `byCause`에서 0이 아닌 이유. 아래 이유 이름을 그 차례로 쓰고, 모르는 키는 그 뒤에 report의 키 차례로 키 그대로 쓴다. 모두 0이거나 없으면 `이유별 줄: 없음`
 - `출처: 팀 자료 {n} · 규칙 {n} · LLM {n}` — 숫자 줄 6 · `bySource`(`team`·`rule`·`llm`, mapped 줄만 셈)
-- `카테고리별 줄: 프로그래밍 활용 {n} · 운영 배포 {n} · 백엔드 개발 {n} · 데이터 엔지니어 {n} · 데이터베이스 {n} · 프론트엔드 앱 {n} · AI 기술 {n}` — 숫자 줄 7 · `byCategory`(`L`·`O`·`B`·`E`·`D`·`F`·`A`). 0도 쓴다. 이름은 s2/calc.py `NAMES`다
+- `카테고리별 줄: 프로그래밍 언어 활용 {n} · 운영 배포 {n} · 백엔드 개발 {n} · 데이터 엔지니어 {n} · 데이터베이스 {n} · 프론트엔드 앱 {n} · AI 기술 {n}` — 숫자 줄 7 · `byCategory`(`L`·`O`·`B`·`E`·`D`·`F`·`A`). 0도 쓴다. 이름은 s2/calc.py `NAMES`다
 - `자주 나온 이름: <이름> {n} · …` — 숫자 줄 8 · `topNames` 차례. 없으면 `자주 나온 이름: 없음`
 - `마지막 실행: 목록 {n}개(다 받음) · 상세 실패 {n}개 · 남은 공고 {n}개 · 다 끝남` — 숫자 줄 9 · `listed`·`postingsFailed`·`postingsPending`. `listComplete`가 거짓이면 `(다 받음)` 자리에 `(일부만 받음)`. 끝 글은 `run.complete`만 본다: 거짓이면 `다 끝남` 자리에 `다 끝나지 않음`(끝까지 돌았어도 상세 실패가 있으면 거짓이다)
 - `LLM {n}번(Sonnet {n} · Haiku {n}) · ${n.nnnn} / $<상한>` — 숫자 줄 10 · `llm.calls`, `llm.byModel` 중 이름이 `claude-sonnet-`·`claude-haiku-`로 시작하는 모델의 `calls` 합, `llm.usd`(소수 넷째 자리), `<상한>`은 `capUsd` 그대로. `capReached`가 참이면 끝에 ` · 상한에 닿아 멈춤`

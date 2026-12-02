@@ -19,7 +19,7 @@ async function prepare(page: Page) {
   );
   await mockPublicJobs(page);
 }
-test("one account URL starts an account job, reconnects, and opens evidence only for its completed result", async ({
+test("GitHub starts at registration and PDF starts on the separate progress screen", async ({
   page,
 }) => {
   await prepare(page);
@@ -39,6 +39,7 @@ test("one account URL starts an account job, reconnects, and opens evidence only
     accept = resolve;
   });
   const posts: unknown[] = [];
+  const deletions: unknown[] = [];
   await page.route("**/api/lv-stat/analysis", async (route) => {
     if (route.request().method() === "POST") {
       posts.push(route.request().postDataJSON());
@@ -49,20 +50,25 @@ test("one account URL starts an account job, reconnects, and opens evidence only
         json: { job: { ...job, status: "queued" } },
       });
     }
+    if (route.request().method() === "DELETE") {
+      deletions.push(route.request().postDataJSON());
+      return route.fulfill({ json: { job: null, profile: null } });
+    }
     return route.fulfill({
       json: {
         job:
           status === "idle"
-            ? { ...job, id: old.jobId, status: "done" }
+            ? null
             : { ...job, status, stage: "색인" },
-        profile: status === "done" ? profile : old,
+        profile: status === "idle" ? null : status === "done" ? profile : old,
       },
     });
   });
   await page.goto("/analysis");
   await expect(page.locator('input[type="url"]')).toHaveCount(1);
   const input = page.getByLabel("GitHub 개인 계정 URL");
-  const start = page.getByRole("button", { name: "분석 시작", exact: true });
+  const start = page.getByRole("button", { name: "GitHub 등록", exact: true });
+  await expect(start).toBeVisible({ timeout: 5000 });
   await input.fill("https://github.com/synthetic-user/synthetic-repo");
   await start.click();
   await expect(
@@ -79,23 +85,41 @@ test("one account URL starts an account job, reconnects, and opens evidence only
     accept();
   }
   await expect(page.locator(".github-lv-progress")).toHaveText("대기");
+  await expect(
+    page.getByRole("button", { name: "GitHub 링크 삭제" }),
+  ).toHaveCount(0);
   await page.reload();
   await expect(page.getByText("색인", { exact: true })).toBeVisible();
   await expect(start).toBeDisabled();
   await expect(page.getByRole("link", { name: "역량 근거" })).toHaveCount(0);
-  // 계정 작업 중에도 PDF는 한 번만 등록된다.
+  // 등록은 백그라운드에서 계속되고, 최종 제출에서만 PDF를 보낸다.
   let pdfs = 0;
   await page.route("**/api/documents", (route) => {
     pdfs++;
     return route.fulfill({ json: { workspace: {} } });
   });
   await page.getByLabel("PDF 이력서 추가").setInputFiles(pdf);
-  await page.getByRole("button", { name: "PDF 등록하기" }).click();
+  expect(pdfs).toBe(0);
+  await page.getByRole("button", { name: "분석 시작", exact: true }).click();
+  await expect(page).toHaveURL(/\/analysis\?view=progress$/);
   await expect(
-    page.getByRole("heading", { name: "PDF 등록 완료" }),
+    page.getByRole("heading", { name: "분석 진행 중" }),
   ).toBeVisible();
-  expect(pdfs).toBe(1);
+  await expect(page.getByLabel("PDF 이력서 추가")).toHaveCount(0);
+  await expect(page.getByLabel("GitHub 개인 계정 URL")).toHaveCount(0);
+  await expect.poll(() => pdfs).toBe(1);
+  await expect(page.getByText("GitHub 분석 완료", { exact: true })).toHaveCount(
+    0,
+  );
   status = "done";
+  await expect(
+    page.getByRole("heading", { name: "분석 결과", exact: true }),
+  ).toBeVisible({
+    timeout: 12000,
+  });
+  await expect(
+    page.getByRole("heading", { name: "PDF 분석 완료" }),
+  ).toBeVisible();
   const card = page.locator(".github-lv-summary");
   await expect(card.getByText(profile.login, { exact: true })).toBeVisible({
     timeout: 12000,
@@ -106,9 +130,18 @@ test("one account URL starts an account job, reconnects, and opens evidence only
     "/analysis/evidence",
   );
   await expect(
-    card.getByRole("link", { name: "공고별 LV 보기" }),
+    page.getByRole("link", { name: "채용 공고 바로가기" }),
   ).toHaveAttribute("href", "/jobs");
   expect(posts).toHaveLength(1);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "GitHub 링크 삭제" }).click();
+  await expect(card).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "PDF 분석 완료" }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/analysis\?view=progress$/);
+  expect(deletions).toEqual([{ analysisId: job.id }]);
+  expect(pdfs).toBe(1);
 });
 
 test("pasting a control character never turns it into a different valid account URL", async ({
@@ -141,6 +174,147 @@ test("pasting a control character never turns it into a different valid account 
   ).toBeDisabled();
 });
 
+test("a registered GitHub account can resume the progress screen without a PDF", async ({
+  page,
+}) => {
+  await prepare(page);
+  const profile = v2Profile();
+  const job = {
+    id: profile.jobId,
+    login: profile.login,
+    input: `https://github.com/${profile.login}`,
+    status: "running",
+    stage: "GitHub 호출 한도 대기",
+  };
+  let registered = false;
+  let done = false;
+  let pdfRequests = 0;
+  await page.route("**/api/documents", (route) => {
+    pdfRequests++;
+    return route.fulfill({ status: 500 });
+  });
+  await page.route("**/api/lv-stat/analysis", (route) => {
+    if (route.request().method() === "POST") {
+      registered = true;
+      return route.fulfill({ status: 202, json: { job } });
+    }
+    return route.fulfill({
+      json: {
+        job: !registered ? null : done ? { ...job, status: "done" } : job,
+        profile: done ? profile : null,
+      },
+    });
+  });
+  await page.goto("/analysis");
+  const begin = page.getByRole("button", { name: "분석 시작", exact: true });
+  await expect(begin).toBeDisabled();
+  await page.getByLabel("GitHub 개인 계정 URL").fill(job.input);
+  await page.getByRole("button", { name: "GitHub 등록", exact: true }).click();
+  await expect(begin).toBeEnabled();
+  await expect(page).toHaveURL(/\/analysis$/);
+  await begin.click();
+  await expect(
+    page.getByRole("heading", { name: "분석 진행 중", exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  const screen = page.getByRole("region", { name: "분석 진행 중" });
+  await expect(screen.getByRole("status")).toContainText("호출 한도 대기");
+  await expect(screen.getByRole("status")).toContainText(
+    "호출 한도가 풀리면 자동으로 분석을 이어가요.",
+  );
+  await expect(
+    screen.getByRole("button", { name: "GitHub 다시 분석" }),
+  ).toHaveCount(0);
+  done = true;
+  await expect(
+    page.getByRole("heading", { name: "분석 결과", exact: true }),
+  ).toBeVisible({
+    timeout: 12000,
+  });
+  await expect(
+    page.locator(".github-lv-summary [data-analysis-axis]"),
+  ).toHaveCount(7);
+  expect(pdfRequests).toBe(0);
+});
+
+test("terminal GitHub failure shows its own screen and retry keeps the completed PDF", async ({
+  page,
+}) => {
+  await prepare(page);
+  const profile = v2Profile();
+  const address = `https://github.com/${profile.login}`;
+  const firstId = "00000000-0000-4000-8000-000000000009";
+  const error = "GitHub에서 공개 프로젝트 목록을 끝까지 확인하지 못했습니다.";
+  let outcome = "running";
+  const submissions: unknown[] = [];
+  let pdfUploads = 0;
+  const job = () => ({
+    id: submissions.length > 1 ? profile.jobId : firstId,
+    login: profile.login,
+    input: address,
+    status: outcome,
+    stage: "레포 찾기",
+    error: outcome === "failed" ? error : undefined,
+  });
+  await page.route("**/api/documents", (route) => {
+    pdfUploads++;
+    return route.fulfill({ json: { workspace: {} } });
+  });
+  await page.route("**/api/lv-stat/analysis", (route) => {
+    if (route.request().method() === "POST") {
+      submissions.push(route.request().postDataJSON());
+      outcome = "running";
+      return route.fulfill({ status: 202, json: { job: job() } });
+    }
+    return route.fulfill({
+      json: {
+        job: submissions.length ? job() : null,
+        profile: outcome === "done" ? profile : null,
+      },
+    });
+  });
+  await page.goto("/analysis");
+  await page.getByLabel("GitHub 개인 계정 URL").fill(address);
+  await page.getByRole("button", { name: "GitHub 등록", exact: true }).click();
+  await page.getByLabel("PDF 이력서 추가").setInputFiles(pdf);
+  await page.getByRole("button", { name: "분석 시작", exact: true }).click();
+  await expect.poll(() => pdfUploads).toBe(1);
+  outcome = "failed";
+  const failure = page.getByRole("region", { name: "GitHub 분석 실패" });
+  await expect(failure).toBeVisible({ timeout: 12000 });
+  await expect(failure.getByText(error, { exact: true })).toBeVisible();
+  await expect(
+    failure.getByRole("heading", { name: "PDF 분석 완료" }),
+  ).toBeVisible();
+  await expect(
+    failure.getByRole("link", { name: "채용 공고 바로가기" }),
+  ).toHaveAttribute("href", "/jobs");
+  await expect(
+    failure.getByRole("button", { name: "자료 입력으로" }),
+  ).toBeVisible();
+  await expect(failure.locator(".analysis-spinner")).toHaveCount(0);
+  await expect(
+    failure.getByText("호출 한도가 풀리면", { exact: false }),
+  ).toHaveCount(0);
+  await failure.getByRole("button", { name: "GitHub 다시 분석" }).click();
+  await expect(
+    page.getByRole("heading", { name: "분석 진행 중" }),
+  ).toBeVisible();
+  await expect
+    .poll(() => submissions)
+    .toEqual([{ url: address }, { url: address }]);
+  outcome = "done";
+  await expect(
+    page.getByRole("heading", { name: "분석 결과", exact: true }),
+  ).toBeVisible({
+    timeout: 12000,
+  });
+  await expect(
+    page.locator(".github-lv-summary [data-analysis-axis]"),
+  ).toHaveCount(7);
+  expect(pdfUploads).toBe(1);
+});
+
 test("PDF files can be registered independently and unsupported or oversized files are rejected", async ({
   page,
 }) => {
@@ -164,13 +338,13 @@ test("PDF files can be registered independently and unsupported or oversized fil
   await expect(page.locator(".analysis-error")).toContainText("10MB 이하");
   await files.setInputFiles(pdf);
   await expect(page.locator(".analysis-source-list li")).toHaveCount(1);
-  await page.getByRole("button", { name: "PDF 등록하기", exact: true }).click();
+  await page.getByRole("button", { name: "분석 시작", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "PDF 등록 완료", exact: true }),
+    page.getByRole("heading", { name: "PDF 분석 완료", exact: true }),
   ).toBeVisible();
   await expect(
     page
-      .locator(".analysis-complete")
+      .getByRole("region", { name: "분석 결과" })
       .getByRole("link", { name: "채용 공고 바로가기" }),
   ).toHaveAttribute("href", "/jobs");
 });
@@ -191,18 +365,18 @@ test("PDF registration retries only failed files", async ({ page }) => {
     );
   });
   await page.goto("/analysis");
-  await page
-    .getByLabel("PDF 이력서 추가")
-    .setInputFiles([pdf, { ...pdf, name: "resume-2.pdf" }]);
-  await page.getByRole("button", { name: "PDF 등록하기" }).click();
+  const input = page.getByLabel("PDF 이력서 추가");
+  await expect(input).toBeEnabled();
+  await input.setInputFiles([pdf, { ...pdf, name: "resume-2.pdf" }]);
+  await page.getByRole("button", { name: "분석 시작" }).click();
   await expect(page.getByText("문서 등록 실패", { exact: true })).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "PDF 등록 완료" }),
+    page.getByRole("heading", { name: "PDF 분석 완료" }),
   ).toHaveCount(0);
   failing = false;
-  await page.getByRole("button", { name: "실패한 PDF 다시 등록하기" }).click();
+  await page.getByRole("button", { name: "실패한 PDF 다시 분석" }).click();
   await expect(
-    page.getByRole("heading", { name: "PDF 등록 완료" }),
+    page.getByRole("heading", { name: "PDF 분석 완료" }),
   ).toBeVisible();
   expect(requests).toEqual(["first", "second", "second"]);
 });

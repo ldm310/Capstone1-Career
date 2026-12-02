@@ -85,7 +85,7 @@ const evidence: LvMemberEvidence = {
   repositoriesAnalyzed: 2,
   categories: [
     {
-      ...category("L", "프로그래밍 활용", 3.3, []),
+      ...category("L", "프로그래밍 언어 활용", 3.3, []),
       bestLanguage: "Python",
       languages: [
         {
@@ -141,9 +141,9 @@ test("일곱 탭의 개인 LV, 최고 언어와 선택 항목의 측정값을 �
   await expect(
     page.locator(".feature-breadcrumb").getByRole("link", { name: "분석" }),
   ).toHaveAttribute("href", "/analysis");
-  await expect(active(page, "프로그래밍 활용")).toHaveCount(1);
+  await expect(active(page, "프로그래밍 언어 활용")).toHaveCount(1);
   await expect(page.getByRole("tab").locator("span")).toHaveText([
-    "프로그래밍 활용",
+    "프로그래밍 언어 활용",
     "운영 배포",
     "백엔드 개발",
     "데이터 엔지니어",
@@ -179,7 +179,7 @@ test("일곱 탭의 개인 LV, 최고 언어와 선택 항목의 측정값을 �
   await page.getByRole("combobox", { name: "언어" }).selectOption("C++");
   await expect(page.getByRole("heading", { name: "C++ LV 1.0" })).toBeVisible();
   await expect(metric(page, "커밋 수")).toContainText("4회");
-  await active(page, "프로그래밍 활용").focus();
+  await active(page, "프로그래밍 언어 활용").focus();
   await page.keyboard.press("ArrowRight");
   await expect(active(page, "운영 배포")).toBeFocused();
   await expect(
@@ -210,7 +210,7 @@ test("일곱 탭의 개인 LV, 최고 언어와 선택 항목의 측정값을 �
       await expect(metric(page, first)).not.toContainText("0개");
   }
   await active(page, "AI 기술").press("Home");
-  await expect(active(page, "프로그래밍 활용")).toBeFocused();
+  await expect(active(page, "프로그래밍 언어 활용")).toBeFocused();
   await expect(page.getByText(/분석한 저장소 2개/)).toBeVisible();
 });
 
@@ -241,11 +241,11 @@ test("로딩과 오류 재시도, 분석 없음과 이전 분석의 미보관 �
   await read(page, {
     ...evidence,
     analyzedAt: "",
-    categories: [category("L", "프로그래밍 활용", 2, [])],
+    categories: [category("L", "프로그래밍 언어 활용", 2, [])],
   });
   await page.reload();
   await expect(
-    page.getByRole("heading", { name: "프로그래밍 활용 LV 2.0" }),
+    page.getByRole("heading", { name: "프로그래밍 언어 활용 LV 2.0" }),
   ).toBeVisible();
   await expect(page.getByText(/세부 항목.*보관/)).toBeVisible();
   await expect(page.getByText("분석일 정보 없음")).toBeVisible();

@@ -102,6 +102,20 @@ def owned(job, namespace_key, member):
     return digest(job["namespace"]) == namespace_key and profile_key(job["namespace"], job["subjectId"]) == member
 
 
+def member_jobs(dirs, jobs, namespace_key, member):
+    group = [job for job in jobs if owned(job, namespace_key, member)]
+    deleted = directory(dirs.root, "deleted")
+    removal = read(deleted / f"{member}.json") if deleted else None
+    if removal is None:
+        return group
+    through = removal.get("through") if isinstance(removal, dict) else None
+    if type(through) is not int or through < 0:
+        raise ValueError("invalid LV analysis deletion record")
+    epoch = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+    millisecond = dt.timedelta(milliseconds=1)
+    return [job for job in group if (job_order(job)[0] - epoch) // millisecond > through]
+
+
 @contextmanager
 def admission(root):
     path = Path(root) / LOCK
@@ -131,8 +145,8 @@ def admit(dirs, namespace_key, receipt, source, rule_revision):
     try:
         with admission(dirs.root):
             jobs = inventory(dirs)
-            group = [j for j in jobs if owned(j, namespace_key, receipt["memberId"])]
-            if not group:
+            group = member_jobs(dirs, jobs, namespace_key, receipt["memberId"])
+            if not any(job["id"] == source["id"] for job in group):
                 return dict(state="conflict", code="job_changed")
             latest = max(group, key=job_order)
             if latest["login"].lower() != source["login"].lower():

@@ -358,6 +358,21 @@ async function currentObservation() {
   await put(path.join(relativeReview, "catalog.json"), fx.catalog);
   return { fx, owner, ob };
 }
+
+test("변수 카탈로그는 이전 분류의 L 표시 이름을 통일한다", async () => {
+  const { fx } = await currentObservation();
+  const { schema, ...publicCatalog } = fx.catalog;
+  expect(schema).toBe("lv-review-catalog/1");
+  expect((await call("variables")).body).toEqual({
+    ...publicCatalog,
+    categories: publicCatalog.categories.map((category: { code: string }) =>
+      category.code === "L"
+        ? { ...category, label: "프로그래밍 언어 활용" }
+        : category,
+    ),
+  });
+});
+
 test("목록·상세·변수의 고정 계약과 안전한 pinned 링크를 반환한다", async () => {
   const { fx, owner, ob } = await currentObservation();
   expect((await call("items", itemsQuery)).body).toEqual({
@@ -367,9 +382,6 @@ test("목록·상세·변수의 고정 계약과 안전한 pinned 링크를 반�
   const itemId = ob.items[0].itemId;
   const detailed = await call("items", itemsQuery + "&itemId=" + itemId);
   expect(detailed.body).toEqual({ ...fx.http.itemDetail, ...owner });
-  const { schema, ...publicCatalog } = fx.catalog;
-  expect(schema).toBe("lv-review-catalog/1");
-  expect((await call("variables")).body).toEqual(publicCatalog);
   const privateValue = "private_synthetic_text";
   Object.assign(ob.items[0], {
     label: privateValue,

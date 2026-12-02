@@ -120,7 +120,7 @@ def new_job(created="2026-11-28T00:00:00.000Z", status="queued", **extra):
 
 def fake_profile(request):
     """analyze가 돌려주는 profile과 같은 모양(합성 값)."""
-    names = {"L": "프로그래밍 활용", "O": "운영 배포", "B": "백엔드 개발", "E": "데이터 엔지니어", "D": "데이터베이스",
+    names = {"L": "프로그래밍 언어 활용", "O": "운영 배포", "B": "백엔드 개발", "E": "데이터 엔지니어", "D": "데이터베이스",
              "F": "프론트엔드 앱", "A": "AI 기술"}
     cats = {code: {"name": name, "lv": 0.0, "unknown": 0} for code, name in names.items()}
     cats["L"].update(lv=1.3, languages={"Python": 1.3}, best="Python")

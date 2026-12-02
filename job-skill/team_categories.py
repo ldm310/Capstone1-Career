@@ -64,6 +64,7 @@ OTHER = [  # 기술 카테고리가 아닌 표시 — 공고에는 붙이지 않
 TECH_CODES = [c for c, _, _ in TECH]
 CODES = TECH_CODES + [c for c, _, _ in OTHER]
 NAME = {c: n for c, n, _ in TECH + OTHER}
+NAME["L"] = "프로그래밍 언어 활용"
 
 
 def norm(text: str) -> str:
