@@ -22,7 +22,7 @@ import { BasicLvSummary } from "./basic-lv-summary";
 // 읽기의 글이 보이면 지운다.
 
 const route = "/api/lv-stat/analysis";
-// 요청이 대기·진행 중일 때만 이 간격으로 다시 읽는다.
+// 접수 여부, 진행 중인 작업, 완료 직후의 프로필은 이 간격으로 다시 읽는다.
 const pollMs = 5000;
 // 「Claude 임시값」 요청이 done인데 받은 결과가 그 요청의 것(profile.jobId가 같음)이 아니면 같은 간격으로 이만큼 더 읽는다.
 // 작업자는 결과를 먼저 쓰므로 곧 온다. 그사이 실패한 읽기(401·404 말고)도 이만큼 중 하나로 센다. 다 써도 결과가 오지 않으면
@@ -46,6 +46,8 @@ interface State {
   loginNote: string;
   job: LvJob | null;
   profile: PublicProfile | null;
+  // POST 접수 여부를 조회 중이면 제출 전의 작업 ID를 보관한다.
+  awaitingJob: { previousId: string | null } | null;
   // 실패한 읽기의 글: 200·401·404가 아닌 답이면 그 오류 글, 모양이 맞지 않는 200(JSON이 아님 등)과 결과·2단계를 기다리는
   // 중의 연결 끊김이면 offline. 다음 맞는 200이 지운다.
   readError: string;
@@ -79,9 +81,20 @@ function errorText(body: unknown) {
   return typeof error === "string" && error ? error : offline;
 }
 
-// GET 200 본문이 읽을 수 있는 모양인지만 본다: job·profile 두 칸이 있고 각각 null이거나 (배열이 아닌) 객체다. JSON이 아닌
-// 답(call이 본문을 null로 줌)도 여기서 걸린다. 프로필 schema는 보지 않는다(서버가 모양이 다른 프로필을 이미 거르고 서버 기록에
-// LV profile ignored를 남긴다). 프로필은 1판·2판이 모두 온다.
+function canTrackJob(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const { id, status } = value as Partial<LvJob>;
+  return (
+    typeof id === "string" &&
+    id.length > 0 &&
+    (status === "queued" ||
+      status === "running" ||
+      status === "done" ||
+      status === "failed")
+  );
+}
+
+// 작업을 추적하려면 ID와 상태가 모두 필요하다. 프로필의 전체 형식은 서버가 검사한다.
 function isReading(
   body: unknown,
 ): body is { job: LvJob | null; profile: PublicProfile | null } {
@@ -92,7 +105,7 @@ function isReading(
     body !== null &&
     "job" in body &&
     "profile" in body &&
-    slot(body.job) &&
+    (body.job === null || canTrackJob(body.job)) &&
     slot(body.profile)
   );
 }
@@ -100,24 +113,13 @@ function isReading(
 const active = (status: LvJobStatus | undefined) =>
   status === "queued" || status === "running";
 
-// GET 한 번의 답을 화면 상태에 넣는다. reply가 null이면 연결이 끊긴 것이다.
-// - 401(로그인 안내)·404(칸을 그리지 않음)는 POST 401처럼 요청과 결과를 비우고 기다림(stale·computing)을 바로 끝낸다.
-// - 그 밖의 200이 아닌 답과 모양이 맞지 않는 200(JSON이 아님 등)은 그 글(모양이 다르면 offline)을 readError로 보인다.
-// - 기다리는 중(stale > 0: 그 요청의 결과를, computing > 0: 2판 결과의 기술별 계산을)이면 위의 실패와 연결 끊김(offline)을
-//   그 기다림의 더 읽는 횟수 하나로 세고 요청과 결과는 그대로 둔다(같은 실패가 계속 와도 extraReads·phase2Reads번 뒤에 멈춘다).
-// - 기다리는 중이 아닐 때 연결이 끊기면 글 없이 넘어간다: 진행 중이면 다음 차례에 다시 읽고, 첫 읽기였으면 입력 칸을 연다
-//   (로그인이 안 됐으면 POST가 401로 알려 준다).
-// - 맞는 200은 요청과 결과를 넣고 글을 지운다. 요청이 done인데 결과가 그 요청의 것이 아니면 stale을 하나 올리고, 아니면 0이다.
-//   요청이 done이고 결과가 그 요청의 2판인데 기술별 계산(phase2)이 running이면 computing을 하나 올리고, 아니면 0이다.
-// - 409의 글(busyNote)은 요청이 done·failed로 읽히거나, 읽기가 실패해 그 글을 보이거나, 401·404면 지운다. 요청이
-//   queued·running이거나 없다고 읽히거나, 기다리는 중이 아닐 때 연결이 끊기면(보일 글이 없음) 그대로 둔다.
-function received(
-  state: State,
-  reply: Reply | null,
-  followLatest = false,
-): State {
+// 401·404면 추적을 끝낸다. 접수 응답이 모호하면 이전 ID를 건너뛰고 새 요청을 찾는다.
+// 작업을 찾은 뒤에는 그 요청의 상태와 결과만 받는다. 완료 요청과 프로필이 엇갈리면
+// extraReads번 다시 읽고, 구판 프로필의 phase2가 running이면 phase2Reads번 더 읽는다.
+function received(state: State, reply: Reply | null): State {
   const reads = state.reads + 1;
   const ended = {
+    awaitingJob: null,
     job: null,
     profile: null,
     stale: 0,
@@ -131,7 +133,7 @@ function received(
     computing: state.computing > 0 ? state.computing + 1 : 0,
   };
   if (!reply)
-    return waiting
+    return waiting || state.awaitingJob
       ? { ...state, reads, readError: offline, ...counted, busyNote: "" }
       : { ...state, reads, signedIn: state.signedIn ?? true };
   if (reply.status === 404) return { ...state, reads, off: true, ...ended };
@@ -153,10 +155,11 @@ function received(
       busyNote: "",
     };
   const { job, profile } = reply.body;
+  if (state.awaitingJob && (!job || job.id === state.awaitingJob.previousId))
+    return { ...state, reads, readError: "" };
   // GET은 회원의 최신 작업을 돌려준다. 다른 탭에서 작업을 제출했거나 응답이
   // 늦게 온 경우에도 현재 추적하는 요청이 다른 결과로 완료되지 않게 한다.
   if (
-    !followLatest &&
     state.job &&
     (active(state.job.status) || waiting) &&
     job?.id !== state.job.id
@@ -179,6 +182,7 @@ function received(
     readError: "",
     job,
     profile,
+    awaitingJob: null,
     stale: stale ? state.stale + 1 : 0,
     computing: computing ? state.computing + 1 : 0,
     busyNote: job && !active(job.status) ? "" : state.busyNote,
@@ -212,6 +216,7 @@ export function GithubLvAnalysis() {
     loginNote: "",
     job: null,
     profile: null,
+    awaitingJob: null,
     readError: "",
     busyNote: "",
     reads: 0,
@@ -224,6 +229,7 @@ export function GithubLvAnalysis() {
   // 같은 순간의 두 번 누름이 요청 두 개가 되지 않게(state는 다음 그리기에야 바뀐다).
   const lock = useRef(false);
   const running = active(state.job?.status);
+  const awaitingJob = state.awaitingJob !== null;
   // done인데 그 요청의 결과를 아직 받지 못함: extraReads번까지 더 읽는다.
   const settling = state.stale > 0 && state.stale <= extraReads;
   // done인 요청의 2판 결과가 아직 기술별 계산 중: phase2Reads번까지 더 읽는다.
@@ -231,7 +237,10 @@ export function GithubLvAnalysis() {
   // 처음 한 번 바로 읽고, 그 뒤로는 대기·진행 중이거나 결과를 기다릴 때만 5초마다, 2판 결과의 기술별 계산을 기다릴 때만
   // 30초마다 읽는다. 끝·실패면 멈추고, 화면을 떠나면 잡아 둔 읽기와 보낸 요청을 모두 거둔다.
   useEffect(() => {
-    if (sending || (state.reads > 0 && !running && !settling && !computing))
+    if (
+      sending ||
+      (state.reads > 0 && !awaitingJob && !running && !settling && !computing)
+    )
       return;
     const controller = new AbortController();
     const timer = setTimeout(
@@ -247,13 +256,17 @@ export function GithubLvAnalysis() {
           },
         );
       },
-      state.reads === 0 ? 0 : running || settling ? pollMs : phase2PollMs,
+      state.reads === 0
+        ? 0
+        : awaitingJob || running || settling
+          ? pollMs
+          : phase2PollMs,
     );
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [state.reads, running, settling, computing, sending]);
+  }, [state.reads, awaitingJob, running, settling, computing, sending]);
 
   async function send(address: string) {
     if (lock.current) return;
@@ -271,37 +284,46 @@ export function GithubLvAnalysis() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: account.url }),
-      });
-      const job = (reply.body as { job?: LvJob } | null)?.job;
-      if (reply.status === 202 && job)
+      }).catch(() => null);
+      const job = (reply?.body as { job?: LvJob } | null)?.job;
+      if (reply?.status === 202 && job && canTrackJob(job))
         setState((current) => ({
           ...current,
           job,
           profile: null,
+          awaitingJob: null,
           stale: 0,
           computing: 0,
           readError: "",
         }));
-      else if (reply.status === 401)
+      else if (reply?.status === 401)
         setState((current) => ({
           ...current,
           signedIn: false,
           loginNote: errorText(reply.body),
+          awaitingJob: null,
           job: null,
           profile: null,
           stale: 0,
           computing: 0,
         }));
-      else if (reply.status === 409) {
-        // 이미 분석 중: 그 글을 보이고 진행 중인 요청을 곧바로 한 번 읽어 따라간다. 그 뒤로는 읽기 effect가 5초마다 읽는다.
-        // 글은 sendError가 아니라 State에 두어, 그 요청이 끝나거나 실패한 읽기의 글이 보이면 received가 지운다.
-        const busyNote = errorText(reply.body);
-        setState((current) => ({ ...current, busyNote }));
+      else if (!reply || reply.status === 409 || reply.status === 202) {
+        // 서버가 이미 접수했을 수 있다. POST는 다시 보내지 않고 새 작업을 찾는다.
+        setState((current) => ({
+          ...current,
+          awaitingJob: current.awaitingJob ?? {
+            previousId: current.job?.id ?? current.profile?.jobId ?? null,
+          },
+          job: null,
+          profile: null,
+          stale: 0,
+          computing: 0,
+          busyNote: reply?.status === 409 ? errorText(reply.body) : "",
+          readError: "",
+        }));
         const read = await call().catch(() => null);
-        setState((current) => received(current, read, true));
+        setState((current) => received(current, read));
       } else setSendError(errorText(reply.body));
-    } catch {
-      setSendError(offline);
     } finally {
       lock.current = false;
       setSending(false);
@@ -369,7 +391,11 @@ export function GithubLvAnalysis() {
         </p>
       )}
       <p className="github-lv-progress" role="status">
-        {job && running ? progressText(job) : ""}
+        {awaitingJob
+          ? "새 분석 요청을 확인하고 있어요."
+          : job && running
+            ? progressText(job)
+            : ""}
       </p>
       {failed && (
         <div className="github-lv-failure">

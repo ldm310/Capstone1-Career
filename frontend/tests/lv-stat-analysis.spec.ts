@@ -470,12 +470,14 @@ test.describe("analysis screen", () => {
   async function analysisApi(page: Page) {
     const calls = { get: 0, posts: [] as unknown[] };
     let get: Answer = { status: 200, json: { job: null, profile: null } };
-    let post: Reply = { status: 202, json: { job: job({}) } };
+    let post: Answer = { status: 202, json: { job: job({}) } };
     await page.route("**/api/lv-stat/analysis", (route) => {
       const sent = route.request();
       if (sent.method() === "POST") {
         calls.posts.push(sent.postDataJSON());
-        return route.fulfill(post);
+        return post === "lost"
+          ? route.abort("connectionreset")
+          : route.fulfill(post);
       }
       calls.get++;
       return get === "lost"
@@ -485,7 +487,7 @@ test.describe("analysis screen", () => {
     return {
       calls,
       answerGet: (reply: Answer) => void (get = reply),
-      answerPost: (reply: Reply) => void (post = reply),
+      answerPost: (reply: Answer) => void (post = reply),
     };
   }
 
@@ -883,6 +885,86 @@ test.describe("analysis screen", () => {
     return { api, block, first, readAgain };
   }
 
+  for (const { label, post, failedRead } of [
+    {
+      label: "409 followed by a lost GET",
+      post: { status: 409, json: { error: busy } },
+      failedRead: "lost",
+    },
+    {
+      label: "409 followed by a 500",
+      post: { status: 409, json: { error: busy } },
+      failedRead: { status: 500, json: { error: "합성 조회 오류" } },
+    },
+    {
+      label: "lost acknowledgement and a GET without a valid job status",
+      post: "lost",
+      failedRead: {
+        status: 200,
+        json: {
+          job: { id: screenJobId },
+          profile: syntheticProfile("screen-member"),
+        },
+      },
+    },
+    {
+      label: "lost POST acknowledgement followed by a 500",
+      post: "lost",
+      failedRead: { status: 500, json: { error: "합성 조회 오류" } },
+    },
+  ] as const) {
+    test(`reconciles a new submission after ${label} without showing the previous finished result`, async ({
+      page,
+    }) => {
+      await account(page, true);
+      const api = await analysisApi(page);
+      const previousId = "00000000-0000-4000-8000-000000000013";
+      const previous = reading(
+        { id: previousId, status: "done" },
+        syntheticProfile("screen-member", previousId),
+      );
+      api.answerGet(previous);
+      await page.clock.install({ time: loaded });
+      await page.goto("/analysis");
+      const block = page.getByRole("region", { name: title });
+      const evidence = block.getByRole("link", { name: "역량 근거" });
+      await expect(evidence).toBeVisible();
+      await block.getByPlaceholder("https://github.com/아이디").fill(address);
+      await page.clock.pauseAt(paused);
+      const first = api.calls.get;
+      api.answerPost(post);
+      api.answerGet(failedRead);
+      await block
+        .getByRole("button", { name: "분석 시작", exact: true })
+        .click();
+      await expect.poll(() => api.calls.get).toBe(first + 1);
+      await expect(block.getByRole("status")).toHaveText(
+        "새 분석 요청을 확인하고 있어요.",
+      );
+      await expect(evidence).toHaveCount(0);
+      api.answerGet(previous);
+      await page.clock.runFor(5000);
+      await expect.poll(() => api.calls.get).toBe(first + 2);
+      await expect(evidence).toHaveCount(0);
+      api.answerGet(
+        reading({ status: "running", stage: "색인" }, previous.json.profile),
+      );
+      await page.clock.runFor(5000);
+      await expect(block.getByRole("status")).toHaveText("색인");
+      await expect(evidence).toHaveCount(0);
+      api.answerGet(
+        reading(
+          { status: "done" },
+          syntheticProfile("screen-member", screenJobId),
+        ),
+      );
+      await page.clock.runFor(5000);
+      await expect(evidence).toBeVisible();
+      await expect(block.getByRole("listitem")).toHaveText(summary);
+      expect(api.calls.posts).toEqual([{ url: address }]);
+    });
+  }
+
   test("a 409 shows the API's error and reads the running job at once, then every 5 seconds", async ({
     page,
   }) => {
@@ -900,7 +982,7 @@ test.describe("analysis screen", () => {
     expect(api.calls.get).toBe(first + 2);
   });
 
-  test("a 409 whose follow-up read is lost keeps showing the API's error", async ({
+  test("a 409 whose follow-up read is lost reports the connection error while locating the active request", async ({
     page,
   }) => {
     const { api, block, start, first } = await started(page);
@@ -910,8 +992,10 @@ test.describe("analysis screen", () => {
     // 보내기가 다 끝난 뒤(곧바로 한 읽기가 끊긴 뒤)에 본다.
     await expect(start).toBeEnabled();
     expect(api.calls.get).toBe(first + 1);
-    await expect(block.getByRole("alert")).toHaveText(busy);
-    await expect(block.getByRole("status")).toHaveText("");
+    await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    await expect(block.getByRole("status")).toHaveText(
+      "새 분석 요청을 확인하고 있어요.",
+    );
   });
 
   test("after a 409 the block follows the job to its end: the summary shows, the 409 text goes and reading stops", async ({
@@ -1006,7 +1090,7 @@ test.describe("analysis screen", () => {
     await expect(block.getByRole("listitem")).toHaveCount(0);
   });
 
-  test("a 409 while a done job waits for its result: a lost follow-up read is one of the 3 extra reads and shows the connection text, not the 409 text", async ({
+  test("a conflict starts looking for the new job even after a previous job was waiting for its result", async ({
     page,
   }) => {
     const { api, block, first, readAgain } = await startedThenDone(
@@ -1019,10 +1103,20 @@ test.describe("analysis screen", () => {
     await block.getByRole("button", { name: "분석 시작", exact: true }).click();
     await expect.poll(() => api.calls.get).toBe(first + 2);
     await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
-    await runFor60s(page);
-    expect(api.calls.get).toBe(first + 4);
-    await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    for (let count = 3; count <= 6; count++) await readAgain(count);
+    await expect(block.getByRole("status")).toHaveText(
+      "새 분석 요청을 확인하고 있어요.",
+    );
     await expect(block.getByRole("listitem")).toHaveCount(0);
+    api.answerGet(
+      reading({
+        id: "00000000-0000-4000-8000-000000000017",
+        status: "running",
+        stage: "계산",
+      }),
+    );
+    await readAgain(7);
+    await expect(block.getByRole("status")).toHaveText("계산");
   });
 
   // 분석 칸의 경쟁자 안내와 2판 결과 표시. 안내 줄은 칸을 그릴 때 늘 있다(로그인 안내와 입력 칸 모두).
@@ -1362,7 +1456,9 @@ test.describe("analysis screen", () => {
       await expect(start).toBeEnabled();
       await expect(block.getByRole("alert")).toHaveText(reply.error);
       await expect(input).toHaveValue(address);
-      await expect(block.getByRole("status")).toHaveText("");
+      await expect(block.getByRole("status")).toHaveText(
+        reply.status === 409 ? "새 분석 요청을 확인하고 있어요." : "",
+      );
     }
     api.answerPost({ status: 401, json: { error: "로그인이 필요합니다." } });
     await start.click();
