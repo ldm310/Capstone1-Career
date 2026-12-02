@@ -90,12 +90,21 @@ export async function POST(req: Request) {
     const body = await jsonBody(req).catch(() => null);
     const account = parseGithubAccount(body?.url);
     if (!account) return refuse(400, githubAccountHelp);
+    const replaceQueuedId = body?.replaceQueuedId;
+    if (
+      replaceQueuedId !== undefined &&
+      (typeof replaceQueuedId !== "string" ||
+        !replaceQueuedId.trim() ||
+        replaceQueuedId.length > 128)
+    )
+      return refuse(400, "변경할 GitHub 등록 정보를 확인해 주세요.");
     const job = await createJob({
       namespace: profileNamespace(),
       subjectId: current.id,
       login: account.login,
       input: account.url,
       clientRequestId: req.headers.get(submissionIdHeader) ?? undefined,
+      replaceQueuedId,
     });
     return reply(202, { job });
   } catch (error) {

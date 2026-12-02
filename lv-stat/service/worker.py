@@ -55,6 +55,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import analyze as A  # noqa: E402
 import defs  # noqa: E402
+import review_queue  # noqa: E402
 import review_store  # noqa: E402
 from review_queue import profile_key  # noqa: E402
 import phase2  # noqa: E402  (analyze 다음: analyze가 s2 폴더를 sys.path에 넣는다. phase2는 s2lib를 부르지 않는다)
@@ -150,6 +151,30 @@ def next_job(dirs, skip=()):
     skip의 파일 이름은 뺀다(main이 처리하다 예외가 난 요청)."""
     queued = [(name, job) for name, job in list_jobs(dirs) if job.get('status') == 'queued' and name not in skip]
     return min(queued, key=lambda item: (_created(item[1]), item[0])) if queued else None
+
+
+def _claim_next(dirs, skip):
+    # Use the same lock as the web editor and read the request while holding it.
+    with review_queue.admission(dirs.root):
+        while (found := next_job(dirs, skip)) is not None:
+            name, job = found
+            try:
+                if valid_job(job) and name == job['id'] + '.json' and LOGIN.fullmatch(job['login']):
+                    namespace, subject = job['namespace'], job['subjectId']
+                    if (review_queue.timestamp(job.get('createdAt')) is not None
+                            and not review_queue.member_jobs(dirs, [job], review_queue.digest(namespace),
+                                                             profile_key(namespace, subject))):
+                        skip.add(name)
+                        continue
+                    job['fullAccount'] = True
+                job.update(status='running', stage='레포 찾기', progress=None)
+                job['startedAt'] = job.get('startedAt') or now_iso()
+                write_json(os.path.join(dirs.jobs, name), job)
+                return name, job
+            except Exception as error:
+                log.error('요청 %s 시작 실패: %s', name, _reason(error))
+                skip.add(name)
+    return None
 
 
 def _fail(path, job, message):
@@ -672,7 +697,11 @@ def _run(args):
         while True:
             mapper = _mapper_reap(mapper)
             review_store.drain_requests(dirs)
-            found = next_job(dirs, skip)
+            try:
+                found = _claim_next(dirs, skip)
+            except review_queue.Busy:
+                time.sleep(min(args.poll, 0.1))
+                continue
             if found:
                 stuck = False
                 try:

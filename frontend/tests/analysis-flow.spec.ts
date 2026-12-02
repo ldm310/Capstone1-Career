@@ -98,10 +98,7 @@ test("GitHub starts at registration and PDF starts on the separate progress scre
     }
     return route.fulfill({
       json: {
-        job:
-          status === "idle"
-            ? null
-            : { ...job, status, stage: "색인" },
+        job: status === "idle" ? null : { ...job, status, stage: "색인" },
         profile: status === "idle" ? null : status === "done" ? profile : old,
       },
     });
@@ -126,12 +123,12 @@ test("GitHub starts at registration and PDF starts on the separate progress scre
   } finally {
     accept();
   }
-  await expect(page.locator(".github-lv-progress")).toHaveText("대기");
+  await expect(page.getByText("등록 완료, 백그라운드 분석 중")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "GitHub 링크 삭제" }),
   ).toHaveCount(0);
   await page.reload();
-  await expect(page.getByText("색인", { exact: true })).toBeVisible();
+  await expect(page.getByText("색인", { exact: true })).toHaveCount(0);
   await expect(start).toBeDisabled();
   await expect(page.getByRole("link", { name: "역량 근거" })).toHaveCount(0);
   // 등록은 백그라운드에서 계속되고, 최종 제출에서만 PDF를 보낸다.
@@ -188,6 +185,40 @@ test("GitHub starts at registration and PDF starts on the separate progress scre
   await expect(page).toHaveURL(/\/analysis\?view=progress$/);
   expect(deletions).toEqual([{ analysisId: job.id }]);
   expect(pdfs).toBe(1);
+});
+
+test("an unstarted GitHub registration can be edited without showing queue details", async ({
+  page,
+}) => {
+  await prepare(page);
+  let job = {
+    id: "00000000-0000-4000-8000-000000000001",
+    login: "previous-user",
+    status: "queued",
+  };
+  await page.route("**/api/lv-stat/analysis", async (route) => {
+    if (route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toEqual({
+        url: "https://github.com/corrected-user",
+        replaceQueuedId: job.id,
+      });
+      job = { ...job, login: "corrected-user" };
+      return route.fulfill({ status: 202, json: { job } });
+    }
+    return route.fulfill({ json: { job, profile: null } });
+  });
+  await page.goto("/analysis");
+  const input = page.getByLabel("GitHub 개인 계정 URL");
+  await expect(input).toHaveValue("https://github.com/previous-user");
+  await input.fill("https://github.com/corrected-user");
+  await page.getByRole("button", { name: "GitHub 변경", exact: true }).click();
+  await page.reload();
+  await expect(input).toHaveValue("https://github.com/corrected-user");
+  const registration = page.locator(".github-lv-analysis");
+  await expect(registration).not.toContainText("등록 완료, 백그라운드 분석 중");
+  await expect(registration.getByText("대기", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "분석 시작", exact: true }).click();
+  await expect(page.locator(".analysis-run-status")).toContainText("대기");
 });
 
 test("pasting a control character never turns it into a different valid account URL", async ({
@@ -265,9 +296,12 @@ test("a registered GitHub account can resume the progress screen without a PDF",
   await page.reload();
   const screen = page.getByRole("region", { name: "분석 진행 중" });
   await expect(screen.getByRole("status")).toContainText("호출 한도 대기");
-  const githubStatus = screen.getByRole("status").locator("p").filter({
-    has: page.getByText("GitHub", { exact: true }),
-  });
+  const githubStatus = screen
+    .getByRole("status")
+    .locator("p")
+    .filter({
+      has: page.getByText("GitHub", { exact: true }),
+    });
   await expect(githubStatus).toHaveCSS("flex-direction", "column");
   await expect(githubStatus).toHaveCSS("align-items", "center");
   await expect(screen.getByRole("status")).toContainText(

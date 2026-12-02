@@ -97,6 +97,11 @@ class WorkflowWiringTest(unittest.TestCase):
         job = self.cd[self.cd.index('\n  staging-lv-worker:'):self.cd.index('\n  rds-migrate:')]
         self.assertIn('timeout-minutes: 15', job)
 
+    def test_web_waits_for_worker_deploy_when_it_runs(self):
+        job = self.cd[self.cd.index('\n  web:'):self.cd.index('\n  staging-lv-worker:')]
+        self.assertIn('needs: [changes, staging-backend-build, staging-backend, staging-lv-worker]', job)
+        self.assertIn("(needs.staging-lv-worker.result == 'success' || needs.staging-lv-worker.result == 'skipped')", job)
+
     def test_worker_deploy_gets_the_secrets_and_the_llm_variable_by_name_and_no_other_job_does(self):
         job = self.cd[self.cd.index('\n  staging-lv-worker:'):self.cd.index('\n  rds-migrate:')]
         self.assertIn('LV_GITHUB_TOKEN: ${{ secrets.STAGING_LV_GITHUB_TOKEN }}', job)

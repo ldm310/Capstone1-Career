@@ -116,6 +116,19 @@ def member_jobs(dirs, jobs, namespace_key, member):
     return [job for job in group if (job_order(job)[0] - epoch) // millisecond > through]
 
 
+def queued_count(dirs, jobs):
+    count = 0
+    for job in jobs:
+        if job["status"] != "queued":
+            continue
+        namespace = job["namespace"]
+        try:
+            count += len(member_jobs(dirs, [job], digest(namespace), profile_key(namespace, job["subjectId"])))
+        except (ValueError, OSError):
+            count += 1
+    return count
+
+
 @contextmanager
 def admission(root):
     path = Path(root) / LOCK
@@ -167,7 +180,7 @@ def admit(dirs, namespace_key, receipt, source, rule_revision):
                             or snap.get("accountKey") != digest(source["login"].lower())):
                         return dict(state="saved", code=None)
                 return dict(state="queued", code=None, targetJobId=job["id"])
-            if sum(j["status"] == "queued" for j in jobs) >= MAX_QUEUED:
+            if queued_count(dirs, jobs) >= MAX_QUEUED:
                 return dict(state="saved", code="queue_full")
             job = {k: source[k] for k in ("namespace", "subjectId", "login", "input")}
             # Node의 Date.parse가 읽는 밀리초보다 낮은 단위로 순서를 구별하지 않는다.

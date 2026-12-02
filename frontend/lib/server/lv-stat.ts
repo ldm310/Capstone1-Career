@@ -171,29 +171,73 @@ export async function createJob(request: {
   login: string;
   input: string;
   clientRequestId?: string;
+  replaceQueuedId?: string;
 }): Promise<LvJob> {
   const { namespace, subjectId, login, input } = request;
   return updateAnalysisQueue(async () => {
     const jobs = await readJobs();
+    const removal = await readRemoval(namespace, subjectId);
     const member = jobs.filter(
-      (job) => job.namespace === namespace && job.subjectId === subjectId,
+      (job) =>
+        job.namespace === namespace &&
+        job.subjectId === subjectId &&
+        Date.parse(job.createdAt) > (removal?.through ?? 0),
     );
+    const current = mostRecentJob(member, 0);
+    if (request.replaceQueuedId !== undefined) {
+      if (
+        !current ||
+        current.id !== request.replaceQueuedId ||
+        current.status !== "queued" ||
+        current.startedAt ||
+        member.some(
+          ({ id, status }) =>
+            id !== current.id && (status === "queued" || status === "running"),
+        ) ||
+        (await readProfile(namespace, subjectId))
+      )
+        throw new LvStatError(
+          "등록 상태가 바뀌었어요. 현재 분석이 끝난 뒤 다시 시도해 주세요.",
+          409,
+        );
+      const job: LvJob = { ...current, login, input };
+      delete job.clientRequestId;
+      if (isClientRequestId(request.clientRequestId))
+        job.clientRequestId = request.clientRequestId;
+      await writeRecord(jobsDir(), `${job.id}.json`, job);
+      return job;
+    }
     // 「Claude 임시값」 사람(namespace+subjectId)마다 진행 중(queued·running) 요청은 1건이다.
-    if (member.some(({ status }) => status === "queued" || status === "running"))
+    if (
+      member.some(({ status }) => status === "queued" || status === "running")
+    )
       throw new LvStatError(
         "이미 분석 중이에요. 끝나면 다시 시도해 주세요.",
         409,
       );
-    const removal = await readRemoval(namespace, subjectId);
-    const current = mostRecentJob(member, removal?.through ?? 0);
     const registeredLogin =
       current?.login ?? (await readProfile(namespace, subjectId))?.login;
-    if (registeredLogin && registeredLogin.toLowerCase() !== login.toLowerCase())
+    if (
+      registeredLogin &&
+      registeredLogin.toLowerCase() !== login.toLowerCase()
+    )
       throw new LvStatError(
         "다른 계정을 등록하려면 기존 GitHub 링크를 먼저 삭제해 주세요.",
         409,
       );
-    if (jobs.filter((job) => job.status === "queued").length >= maxQueued)
+    const queued = jobs.filter((job) => job.status === "queued");
+    const visibleQueued = await Promise.all(
+      queued.map(async (job) => {
+        try {
+          const deleted = await readRemoval(job.namespace, job.subjectId);
+          return Date.parse(job.createdAt) > (deleted?.through ?? 0);
+        } catch {
+          // A corrupt record for another member must not prevent registration.
+          return true;
+        }
+      }),
+    );
+    if (visibleQueued.filter(Boolean).length >= maxQueued)
       throw new LvStatError(
         "지금 분석 요청이 많아요. 잠시 뒤 다시 시도해 주세요.",
         503,
@@ -248,15 +292,21 @@ export async function deleteAnalysis(
   analysisId: string,
 ) {
   return updateAnalysisQueue(async () => {
-    const jobs = await memberJobs(namespace, subjectId);
     const previous = await readRemoval(namespace, subjectId);
-    const job = mostRecentJob(
-      jobs,
-      previous?.through ?? Number.NEGATIVE_INFINITY,
+    const jobs = (await memberJobs(namespace, subjectId)).filter(
+      (request) =>
+        Date.parse(request.createdAt) >
+        (previous?.through ?? Number.NEGATIVE_INFINITY),
     );
+    const job = mostRecentJob(jobs, Number.NEGATIVE_INFINITY);
     const profile = await readProfile(namespace, subjectId);
     if (
-      jobs.some(({ status }) => status === "queued" || status === "running") ||
+      jobs.some(
+        (request) =>
+          request.status === "running" ||
+          (request.status === "queued" &&
+            (request.id !== analysisId || request.startedAt || profile)),
+      ) ||
       (profile?.schema === "lv-stat-profile/2" && profile.phase2 === "running")
     )
       throw new LvStatError(

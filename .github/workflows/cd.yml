@@ -96,9 +96,10 @@ jobs:
         run: bash deploy/backend/deploy_staging.sh "$GITHUB_SHA" "$RUNNER_TEMP/backend-staging/backend-staging.tgz"
 
   web:
-    needs: [changes, staging-backend-build, staging-backend]
+    needs: [changes, staging-backend-build, staging-backend, staging-lv-worker]
     if: >-
       always() && needs.changes.result == 'success' && needs.changes.outputs.web == 'true' &&
+      (needs.staging-lv-worker.result == 'success' || needs.staging-lv-worker.result == 'skipped') &&
       ((needs.staging-backend-build.result == 'success' && needs.staging-backend.result == 'success') ||
        (needs.staging-backend-build.result == 'skipped' && needs.staging-backend.result == 'skipped'))
     runs-on: [self-hosted, career-ec2]   # EC2 에 설치한 러너(ubuntu 계정, 서비스)
