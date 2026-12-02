@@ -508,6 +508,23 @@ def is_my_api(repo, ctx, ep):
 
 
 # ---------------- 게이트
+GATE_DB_TRACE = re.compile(r'(?i)spring-boot-starter-data|mybatis|jdbc|mongoose|typeorm|sequelize|prisma|knex|"pg"|mysql|sqlite|mongodb|sqlalchemy|psycopg|pymysql|motor|DATABASES|tortoise|peewee|firebase|supabase')
+
+
+def gate_review_template(gate, ctx):
+    """이 실제 트리의 기존 S5 후보 조건. 대표 판 선택과 후보 생성이 같은 판정을 사용한다."""
+    if gate['pass']:
+        return None
+    if gate['my_backend_lines'] >= 50:
+        if gate['fail_reason'] == 'API 없음':
+            return 'gate_other_stack'
+        if gate['fail_reason'] == 'DB까지 안 이어짐' and any(GATE_DB_TRACE.search(text) for text in ctx['build_texts'].values() if text):
+            return 'gate_db'
+    if gate['state'] == 'unknown_no_rule' and gate['other_stack_my_lines'] >= 50:
+        return 'gate_other_stack'
+    return None
+
+
 def gate_repo(repo):
     ctx = context(repo)
     res = dict(pass_=False, frameworks={}, other_fw=ctx['other_fw'], my_backend_lines=0, evidence=[], fail_reason=None,
@@ -594,6 +611,7 @@ def gate_repo(repo):
     res['pass'] = res.pop('pass_')
     for v in res['frameworks'].values():
         v['pass'] = v.pop('pass_')
+    res['review_template'] = gate_review_template(res, ctx)
     return res
 
 
@@ -602,7 +620,7 @@ def project_gate(repo):
     if len(views) == 1:
         return gate_repo(views[0])
     results = [gate_repo(v) for v in views]
-    best, selected = max(zip(results, views), key=lambda pair: (pair[0]['pass'], pair[0]['my_backend_lines']))
+    best, selected = max(zip(results, views), key=lambda pair: (pair[0]['pass'], bool(pair[0].get('review_template')), pair[0]['my_backend_lines']))
     result = dict(best, frameworks={}, evidence=list(best['evidence']), snapshotRef=selected.snapshot_ref)
     # 게이트는 한 실제 트리의 라우트-DB 연결과 본인 코드 50줄을 함께 요구한다.
     for g in results:

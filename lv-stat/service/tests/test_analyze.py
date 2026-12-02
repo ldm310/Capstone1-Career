@@ -932,6 +932,38 @@ class AnalyzeTest(unittest.TestCase):
         self.assertEqual([(t.get("snapshotRef"), [f["path"] for f in t["material"]["files"]]) for t in candidates],
                          [(repo.refs[1]["ref"], ["helpers.js"])])
 
+    def test_gate_review_uses_eligible_unsupported_stack_tip(self):
+        from s2fixture import out_json, run_s2
+        src = self.make_src("flask", [(OTHER_EMAIL, "docs", {"README.md": "fixture"})], branches=("develop",))
+        code = "from flask import Flask\napp = Flask(__name__)\n" + "".join("v%d = %d\n" % (i, i) for i in range(60))
+        self.commit_branch_files(src, "develop", {"app.py": code})
+        repo, home = self.index_branch_fixture(src)
+        run_s2(str(home), "cat_backend_a.py")
+        result = out_json(str(home), "vars-backend_a.json")
+        targets = [t for t in result["s5_targets"] if t["var"] == "backend.gate"]
+        self.assertEqual([(t["template"], t.get("snapshotRef")) for t in targets],
+                         [("gate_other_stack", repo.refs[1]["ref"])])
+        self.assertEqual(targets[0]["rule_result"]["my_code_lines"], 62)
+        self.assertEqual([f["path"] for f in targets[0]["material"]["files"]], ["app.py"])
+
+    def test_gate_review_prefers_real_database_trace_over_longer_ineligible_tip(self):
+        from s2fixture import express_api, out_json, run_s2
+        src = self.make_src("review", [(OTHER_EMAIL, "docs", {"README.md": "fixture"})], branches=("develop",))
+        main = express_api(routes=116, schedule=False, queue=False)[0][2]
+        main["package.json"] = '{"dependencies":{"express":"4"}}'
+        main["server.js"] = main["server.js"].replace("await Item.find()", "[]")
+        self.commit_branch_files(src, "main", main)
+        develop = express_api(routes=60, schedule=False, queue=False)[0][2]
+        develop["server.js"] = develop["server.js"].replace("Item.find()", "Item.distinct('name')")
+        self.commit_branch_files(src, "develop", develop)
+        repo, home = self.index_branch_fixture(src)
+        run_s2(str(home), "cat_backend_a.py")
+        result = out_json(str(home), "vars-backend_a.json")
+        targets = [t for t in result["s5_targets"] if t["var"] == "backend.gate"]
+        self.assertEqual([(t["template"], t.get("snapshotRef")) for t in targets], [("gate_db", repo.refs[1]["ref"])])
+        self.assertEqual(targets[0]["rule_result"]["my_backend_lines"], 67)
+        self.assertTrue(targets[0]["review"]["anchors"])
+
     def test_renamed_branch_file_counts_only_unique_original_lines(self):
         from s2fixture import out_json, run_s2
         common = "".join("common%d = %d\n" % (i, i) for i in range(4))

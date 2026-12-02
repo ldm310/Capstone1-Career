@@ -1624,7 +1624,6 @@ def extract(person):
     pid = person.pid
     gate = G.gate(person)
     raw, info, gate_targets = {}, {}, []
-    db_trace_rx = re.compile(r'(?i)spring-boot-starter-data|mybatis|jdbc|mongoose|typeorm|sequelize|prisma|knex|"pg"|mysql|sqlite|mongodb|sqlalchemy|psycopg|pymysql|motor|DATABASES|tortoise|peewee|firebase|supabase')
     for r in person.repos:
         gv = gate[r.key]
         info[r.key] = gv
@@ -1640,30 +1639,25 @@ def extract(person):
             r = next(v for v in r.snapshots() if v.snapshot_ref == gv['snapshotRef'])
             gv = G.gate_repo(r)
         # 게이트 S5: DB까지 안 이어짐 + DB 흔적 / 규칙 없는 스택 흔적(「제안」 [B-54])
-        if gv.get('fail_reason') == 'DB까지 안 이어짐' and gv['my_backend_lines'] >= 50:
+        if gv.get('review_template') == 'gate_db':
             ctx = G.context(r)
-            bt = ' '.join((t or '') for t in ctx['build_texts'].values())
-            cfgs = [f['path'] for f in r.files if L.CONFIG_NAME.search(f['path'])]
-            trace = bool(db_trace_rx.search(bt))
-            if trace:
-                gate_targets.append((r, dict(template='gate_db', files=_gate_target_material(r, ctx, gv), rule_result=dict(fail_reason=gv['fail_reason'], my_backend_lines=gv['my_backend_lines'],
-                                                                                                                              frameworks={k: dict(routes=v['routes']) for k, v in gv['frameworks'].items()}))))
-                # 게이트가 S5에서 통과로 바뀔 때를 위해 항목을 미리 잰다(tentative)
-                fw = max(gv['frameworks'], key=lambda k: gv['frameworks'][k]['my_backend_lines'])
-                try:
-                    raw[r.key] = repo_items(r, fw, ctx)
-                    raw[r.key]['_tentative'] = True
-                except Exception as e:
-                    print(pid, r.key, '항목 실패(tentative)', repr(e)[:200], file=sys.stderr)
-        elif gv.get('fail_reason') == 'API 없음' and gv['my_backend_lines'] >= 50:
+            gate_targets.append((r, dict(template='gate_db', files=_gate_target_material(r, ctx, gv), rule_result=dict(fail_reason=gv['fail_reason'], my_backend_lines=gv['my_backend_lines'],
+                                                                                                                          frameworks={k: dict(routes=v['routes']) for k, v in gv['frameworks'].items()}))))
+            # 게이트가 S5에서 통과로 바뀔 때를 위해 항목을 미리 잰다(tentative)
+            fw = max(gv['frameworks'], key=lambda k: gv['frameworks'][k]['my_backend_lines'])
+            try:
+                raw[r.key] = repo_items(r, fw, ctx)
+                raw[r.key]['_tentative'] = True
+            except Exception as e:
+                print(pid, r.key, '항목 실패(tentative)', repr(e)[:200], file=sys.stderr)
+        elif gv.get('review_template') == 'gate_other_stack' and gv['frameworks']:
             # 라우트를 못 찾음(파서 한계일 수 있음, 부록 A-2.1) → 그 프레임워크 파일 중 내 줄이 많은 것을 보낸다
             ctx = G.context(r)
             fw = max(gv['frameworks'], key=lambda k: gv['frameworks'][k]['my_backend_lines'])
             fl = sorted(ctx['backend_files'][fw], key=lambda p: -len(G.own_set(r, p) or ()))
             gate_targets.append((r, dict(template='gate_other_stack', files=[(p, 1, 150) for p in fl[:4]],
                                          rule_result=dict(fail_reason='API 없음(규칙 라우트 0개)', framework=fw, my_backend_lines=gv['my_backend_lines']))))
-        elif gv.get('state') == 'unknown_no_rule' and (gv.get('other_stack_my_lines') or 0) >= 50:
-            ctx = G.context(r)
+        elif gv.get('review_template') == 'gate_other_stack':
             fl = [f for f in r.files if G.kind_of(f) == 'code' and (f.get('my_lines') or 0) > 0]
             fl.sort(key=lambda f: -(f.get('my_lines') or 0))
             files = [(f['path'], 1, 150) for f in fl[:4]]
