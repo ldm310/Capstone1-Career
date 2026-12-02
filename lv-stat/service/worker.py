@@ -153,6 +153,10 @@ def next_job(dirs, skip=()):
     return min(queued, key=lambda item: (_created(item[1]), item[0])) if queued else None
 
 
+class ClaimFailed(Exception):
+    """The worker could not start one request."""
+
+
 def _claim_next(dirs, skip):
     # Use the same lock as the web editor and read the request while holding it.
     with review_queue.admission(dirs.root):
@@ -174,6 +178,7 @@ def _claim_next(dirs, skip):
             except Exception as error:
                 log.error('요청 %s 시작 실패: %s', name, _reason(error))
                 skip.add(name)
+                raise ClaimFailed() from None
     return None
 
 
@@ -701,6 +706,11 @@ def _run(args):
                 found = _claim_next(dirs, skip)
             except review_queue.Busy:
                 time.sleep(min(args.poll, 0.1))
+                continue
+            except ClaimFailed:
+                if args.once:
+                    return 1
+                time.sleep(args.poll)
                 continue
             if found:
                 stuck = False
