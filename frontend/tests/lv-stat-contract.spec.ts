@@ -797,6 +797,34 @@ test.describe("store", () => {
     });
   });
 
+  test("a committed deletion frees the queue even if a job file remains", async () => {
+    const request = jobRequest("subject-a");
+    const canceled = await store.createJob(request);
+    for (let i = 0; i < 19; i++)
+      await store.createJob(jobRequest(`subject-cap-${i}`));
+    await store.deleteAnalysis(
+      request.namespace,
+      request.subjectId,
+      canceled.id,
+    );
+    await writeFile(
+      path.join(jobsDir(), `${canceled.id}.json`),
+      JSON.stringify(canceled),
+    );
+    expect(
+      await store.latestJob(request.namespace, request.subjectId),
+    ).toBeNull();
+    const registered = await store.createJob({
+      ...request,
+      login: "corrected-user",
+      input: "https://github.com/corrected-user",
+    });
+    expect(registered.id).not.toBe(canceled.id);
+    expect(await store.latestJob(request.namespace, request.subjectId)).toEqual(
+      registered,
+    );
+  });
+
   test("global queue cap 20", async () => {
     // 「Claude 임시값」 전체 대기 20건. 19건이 대기 중이면 한 자리가 남는다.
     const queued: LvJob[] = [];
