@@ -131,7 +131,7 @@ class SearchRecoveryTest(unittest.TestCase):
         with self.assertRaises(analyze.UserError):
             self.found()
 
-    def test_failed_inconsistent_or_unsplittable_bounds_stop(self):
+    def test_failed_inconsistent_or_reversed_bounds_stop(self):
         first = self.item(SEARCH, 0)
         incomplete = page(1, [first], incomplete=True)
         self.api.routes[SEARCH] = incomplete
@@ -146,10 +146,42 @@ class SearchRecoveryTest(unittest.TestCase):
         self.api.routes[probe(SEARCH, "desc")] = page(1, [first])
         with self.assertRaises(analyze.UserError):
             self.found()
-        self.api.routes[probe(SEARCH, "asc")] = page(1, [first])
+        self.api.routes[probe(SEARCH, "asc")] = page(1, [self.item(SEARCH, 1)])
         with self.assertRaises(analyze.UserError):
             self.found()
-        self.assertNotIn(window(SEARCH, 0, 0), self.api.seen)
+        self.assertNotIn(window(SEARCH, 1, 0), self.api.seen)
+
+    def single_second_search(self, path, count):
+        first = self.item(path, 0)
+        self.api.routes[path] = page(0, incomplete=True)
+        for order in ("asc", "desc"):
+            self.api.routes[probe(path, order)] = page(count, [first])
+        return window(path, 0, 0), first
+
+    def test_incomplete_search_with_equal_bounds_recovers_in_the_exact_second(self):
+        for path in (SEARCH, PR_SEARCH):
+            with self.subTest(path=path), mock.patch.dict(self.api.routes):
+                exact, first = self.single_second_search(path, 1)
+                self.api.routes[exact] = page(1, [first])
+                self.assertEqual(self.found(), ["group/r0"])
+                self.assertEqual(self.api.seen.count(exact), 1)
+
+    def test_equal_bounds_reject_incomplete_over_limit_or_changed_exact_count(self):
+        self.enter_patch(mock.patch.object(repo_discovery, "SEARCH_LIMIT", 1))
+        first = self.item(SEARCH, 0)
+        second = dict(first, sha="a" * 40)
+        for reason, count, response, attempts in (
+            ("incomplete", 1, page(0, incomplete=True), 4),
+            ("over limit", 2, page(2, [first, second]), 1),
+            ("changed count", 1, page(0), 1),
+        ):
+            with self.subTest(reason=reason):
+                exact, _ = self.single_second_search(SEARCH, count)
+                self.api.routes[exact] = response
+                self.api.seen.clear()
+                with self.assertRaises(analyze.UserError):
+                    self.found()
+                self.assertEqual(self.api.seen.count(exact), attempts)
 
     def test_indivisible_dated_window_stops_after_four_requests(self):
         rows = [self.item(SEARCH, i) for i in range(2)]

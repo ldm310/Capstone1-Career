@@ -150,6 +150,10 @@ def _search(login, resource, visit):
             if count == 0:
                 return 0
             low, high = _timestamp(oldest, commits), _timestamp(newest, commits)
+            if low == high:
+                if scan(low, high) != count:
+                    raise G.GitHubError(INCOMPLETE)
+                return count
         if low >= high:
             raise G.GitHubError(INCOMPLETE)
         middle = (low + (high - low) / 2).replace(microsecond=0)
