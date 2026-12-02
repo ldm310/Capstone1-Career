@@ -14,20 +14,17 @@ analyze(job, work_root, deadline, progress)가 CONTRACT.md의 profile 2판(1단�
 - 받기: git clone --no-checkout. 1MB 넘는 파일 내용은 받지 않고, 큰 레포는 내용 없이 받은 뒤 .git/lv-partial을 만든다(s2_index가
   내 경로만 받는다). 토큰 없이 받는다(s2lib.GENV). 토큰은 GitHub API(이 프로세스의 ghapi, 색인 단계)에만 쓴다.
   받은 레포의 코드는 실행하지 않는다(git 명령만).
-- 색인 결과는 레포 파일마다 읽는다(s2_index는 레포마다 실패를 error로 남기고 0으로 끝난다): 호출 한도면 요청 실패(UserError),
-  그 밖의 실패는 repos.failed와 notes. 시간을 넘기면 색인한 레포만으로 계속한다.
-- LLM 보충은 끈다(s2_final). 추출기·마무리가 실패하면 notes에 남기고 계속한다. 추출기가 쓰다 만 vars 파일은 마무리 전에 지운다.
-- 모든 단계는 마감(deadline) 안에 끝난다(시간 계획은 CLONE_SHARE·INDEX_SHARE·FINISH_S 설명).
-- 디스크 여유(DISK_FLOOR): 받기 전마다 남은 공간에서 그 레포의 예상 크기를 뺀 값이 DISK_FLOOR보다 작으면 그 레포부터는 받지 않고,
-  받기·색인 중에 남은 공간이 DISK_FLOOR 밑으로 내려가면 그 단계를 멈춘다(받은·색인한 레포로 계속, notes에 메모 한 줄).
-- 작업 폴더 <work_root>/<요청 id>는 끝나면(실패해도) 지운다. phase2가 참이고 성공하면 지우지 않고 phase2.json(PHASE2_STATE)을
-  남긴다(2단계가 그 폴더의 마무리 파일·색인을 읽는다).
+- 전체 계정 분석(deadline=None)은 실제 확인한 저장소·본인 커밋을 모두 색인한다. 완료한 검색, clone, 색인을 재사용한다.
+  디스크 여유 2GiB, HTTP·git 동작 시간 및 멈춘 프로세스 감시를 유지한다. GitHub 한도 대기 후 같은 페이지부터 계속한다.
+  수집·규칙·계산의 오류는 요청 실패로 전달한다. 유한 마감을 직접 주는 기존 analyze 호출은 단계별 시간 배분을 사용한다.
+- phase2=True이면 자료를 후속 계산에 넘긴다. 기본 작업자는 기술별 계산까지 끝난 프로필과 관측을 게시한다.
 """
 import ast
 import json
 import logging
 import math
 import os
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -88,6 +85,9 @@ API_STEPS = ('s2_index.py',)                   # GitHub API를 부르는 단계.
 DISK_STEPS = ('s2_index.py',)                  # 디스크를 쓰는 단계(큰 레포의 내 경로 받기). _spawn이 남은 공간을 본다
 GITHUB_ENV = ('LV_GITHUB_API', 'LV_GITHUB_OFFLINE', 'LV_GITHUB_TOKEN')   # ghapi가 읽는 환경 변수
 POLL_S = 1.0                                   # 자식 프로세스를 기다리며 진행을 보는 간격(초)
+OPERATION_S = 1800  # 진행 신호가 없는 자식의 대기 상한. Linux는 CPU, 공통으로 출력·GitHub 대기를 관찰한다.
+DRAFT = 'draft-profile.json'
+MANIFEST = 'discovery.json'
 TAIL = 2000                                    # 로그에 남기는 자식 출력의 끝 글자 수
 UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', re.I)
 # 계산 자식: 카테고리 LV(calc)와 2판의 변수 값·AI 도구 값(B9 subset). argv[1] = s2 폴더, argv[2] = pid
@@ -143,6 +143,16 @@ def _disk_free(path):
     return shutil.disk_usage(path).free
 
 
+def _activity(pid, out, err):
+    # Linux 배포에서는 CPU를 쓰는 조용한 계산·자식 git도 정상 진행으로 본다.
+    try:
+        fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+        cpu = tuple(fields[11:15])  # utime, stime, cutime, cstime
+    except (OSError, IndexError, UnicodeError):
+        cpu = ()
+    return cpu, os.fstat(out.fileno()).st_size, os.fstat(err.fileno()).st_size
+
+
 def _spawn(argv, env, timeout, poll=None, watch=None):
     """argv를 새 세션(프로세스 묶음)의 자식으로 돌린다. timeout초를 넘기면 묶음 전체를 끝낸다(os.killpg: git 같은 손주까지).
     watch(폴더)를 주면 POLL_S초마다 그 디스크의 남은 공간을 보고, DISK_FLOOR 밑이면 시간을 넘겼을 때처럼 묶음 전체를 끝낸다.
@@ -151,7 +161,9 @@ def _spawn(argv, env, timeout, poll=None, watch=None):
     -> (종료 코드(시간을 넘겼으면 None, 디스크 감시가 끝냈으면 DISK_LOW), stdout 글자, stderr 글자)"""
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, start_new_session=True)
-        end = time.monotonic() + timeout
+        interval = OPERATION_S if timeout is None else timeout
+        end = time.monotonic() + interval
+        activity = None
         rc, low = None, False
         try:
             while True:
@@ -159,13 +171,17 @@ def _spawn(argv, env, timeout, poll=None, watch=None):
                     rc = p.wait(timeout=max(0.0, min(POLL_S, end - time.monotonic())))
                     break
                 except subprocess.TimeoutExpired:
-                    if time.monotonic() >= end:
-                        break
                     if watch and _disk_free(watch) < DISK_FLOOR:
                         low = True
                         break
-                    if poll:
-                        poll()
+                    waiting = poll() if poll else False
+                    if timeout is None:
+                        observed = _activity(p.pid, out, err)
+                        if waiting or observed != activity:
+                            end = time.monotonic() + interval
+                        activity = observed
+                    if time.monotonic() >= end:
+                        break
         finally:
             if rc is None:                   # 시간을 넘김·디스크 감시(또는 기다리다 예외). 아직 거두지 않아 묶음 번호(= pid)가 그대로다
                 try:
@@ -197,7 +213,7 @@ def run_step(script, home, timeout, poll=None, pid=PID, args=()):
     home = os.path.abspath(home)
     name = os.path.basename(script)
     rc, out, err = _spawn([sys.executable, '-I', '-B', os.path.join(S2DIR, script), pid, *args],
-                          _child_env(home, name in API_STEPS), timeout, poll, watch=home if name in DISK_STEPS else None)
+                          _child_env(home, name in API_STEPS), timeout, poll, watch=home if timeout is None or name in DISK_STEPS else None)
     if rc is None:
         return False, TIMED_OUT
     if rc == DISK_LOW:
@@ -237,11 +253,13 @@ def clone(full_name, dest, big, timeout, run=None):
     return True
 
 
-def _branches(d):
+def _branches(d, strict=False):
     """받은 레포에 develop·dev 브랜치가 있는지(clone이 받은 refs/remotes/origin/*로 본다. API는 부르지 않는다)."""
-    want = ('develop', 'dev')
+    want = ('main', 'develop', 'dev')
     rc, out, _ = _spawn(['git', '-C', d, 'for-each-ref', '--format=%(refname)', *('refs/remotes/origin/' + b for b in want)],
                         _s2lib().GENV, 60)
+    if rc != 0 and strict:
+        raise UserError('받은 레포의 브랜치를 확인하지 못했습니다. 다시 시도해 주세요.')
     refs = set(out.split()) if rc == 0 else set()
     return {'has_' + b: 'refs/remotes/origin/' + b in refs for b in want}
 
@@ -251,40 +269,69 @@ def _clone_all(repos, home, clone_end, progress, clone_fn, notes):
     디스크 여유가 모자라면(받기 전: home 디스크의 남은 공간 − 예상 크기 < DISK_FLOOR, 받는 중: clone_fn이 DiskLow) 그 레포부터는
     받지 않고 notes에 한 줄을 남긴다(받기 실패로 세지 않음). 예상 크기는 큰 레포면 BIG_REPO_EST, 아니면 GitHub size(KB) × 1024다.
     -> (people.json의 레포 칸 목록, 받기가 실패한 수). 하나도 못 받으면 UserError."""
-    os.makedirs(os.path.join(home, 'repos'))
+    full = clone_end is None
+    os.makedirs(os.path.join(home, 'repos'), exist_ok=full)
+    markers = os.path.join(home, 'clones')
+    if full:
+        os.makedirs(markers, exist_ok=True)
     entries, failed, total = [], 0, len(repos)
     progress('레포 받기', 0, total)
     for i, r in enumerate(repos):
-        left = clone_end - time.time()
-        if left < CLONE_MIN_S:
+        left = None if full else clone_end - time.time()
+        key = '%02d-%s' % (i + 1, re.sub(r'[^A-Za-z0-9._-]', '_', r['full_name'].replace('/', '__'))[:80])
+        dest = os.path.join(home, 'repos', key)
+        if full and os.path.islink(os.path.join(dest, '.git')):
+            raise UserError('받은 레포의 작업 폴더를 확인하지 못했습니다. 다시 요청해 주세요.')
+        marker = os.path.join(markers, key + '.json')
+        saved = _load_json(marker) if full else None
+        if (isinstance(saved, dict) and saved.get('key') == key and saved.get('full_name') == r['full_name']
+                and saved.get('dir') == dest and saved.get('repoId') == r.get('repoId')
+                and saved.get('default_branch') == r['default_branch'] and os.path.isfile(os.path.join(dest, '.git', 'HEAD'))):
+            entries.append(saved)
+            progress('레포 받기', i + 1, total)
+            continue
+        if full:
+            # SIGTERM 직전에 쓰던 clone·색인을 같은 저장소의 완료 기록으로 읽지 않는다.
+            shutil.rmtree(dest, ignore_errors=True)
+            idx = os.path.join(home, 'index', PID, key + '.json')
+            if os.path.isfile(idx):
+                os.remove(idx)
+        if left is not None and left < CLONE_MIN_S:
             notes.append(f'시간 상한에 닿아 레포 {total - i}개는 받지 못함')
             break
         big = r['size'] > BIG_KB
         free, est = _disk_free(home), BIG_REPO_EST if big else r['size'] * 1024
         if free - est < DISK_FLOOR:
+            if full:
+                raise UserError('디스크 여유가 모자라 레포를 다 받지 못했습니다. 다시 시도해 주세요.')
             notes.append(NOTE_DISK_CLONE.format(n=total - i))
             # 작업자 로그(journal)에는 수만 남긴다(경로·레포 이름 없음). DISK_FLOOR를 다시 정할 때 본다
             log.warning('디스크 여유가 모자라 레포 받기를 멈춤: 레포 %d개 중 %d개 받음, %d개는 받기 실패, %d개는 받지 않음'
                         '(남은 공간 %d MiB, 다음 레포를 받으면 %d MiB < 남길 공간 %d MiB)',
                         total, len(entries), failed, total - i, free // MIB, (free - est) // MIB, DISK_FLOOR // MIB)
             break
-        # 키는 파일·폴더 이름으로 쓴다: 차례 번호(겹치지 않음) + 영문·숫자·._-만 남긴 이름
-        key = '%02d-%s' % (i + 1, re.sub(r'[^A-Za-z0-9._-]', '_', r['full_name'].replace('/', '__'))[:80])
-        dest = os.path.join(home, 'repos', key)
         try:
             cloned = clone_fn(r['full_name'], dest, big, left)
         except DiskLow:                      # 받는 중에 모자람: 이 레포와 뒤의 레포는 받지 않음(받기 실패로 세지 않음)
+            if full:
+                raise UserError('디스크 여유가 모자라 레포를 다 받지 못했습니다. 다시 시도해 주세요.')
             notes.append(NOTE_DISK_CLONE.format(n=total - i))
             break
         except CloneTimedOut:                # 받는 중에 받기 몫이 다 됨: 이 레포와 뒤의 레포는 받지 않음(받기 실패로 세지 않음)
+            if full:
+                raise UserError(MSG_NO_CLONE)
             notes.append(f'시간 상한에 닿아 레포 {total - i}개는 받지 못함')
             break
         if cloned:
             # PR 목록은 본인 소유·포크 아님·400MB 이하 레포만 받는다(2단계 범위. s2_index는 레포의 PR을 끝까지 받는다)
             entries.append(dict(key=key, full_name=r['full_name'], dir=dest, default_branch=r['default_branch'],
-                                **_branches(dest), prs=r['owned'] and not big, evidence=False))
+                                **_branches(dest, strict=full), prs=r['owned'] and not r.get('fork') and not big, evidence=False))
             if 'repoId' in r:
                 entries[-1]['repoId'] = r['repoId']
+            if full:
+                lines.write_json(marker, entries[-1])
+        elif full:
+            raise UserError(MSG_NO_CLONE)
         else:
             failed += 1
         progress('레포 받기', i + 1, total)
@@ -391,12 +438,14 @@ def _rules(home, rules_end, progress, notes):
     progress('규칙 적용', 0, total)
     covered, cut = set(), 0
     for i, name in enumerate(EXTRACTORS, 1):
-        left = rules_end - time.time()
-        if left <= 0:
+        left = None if rules_end is None else rules_end - time.time()
+        if left is not None and left <= 0:
             cut += 1                         # 시작하지 못함
         else:
             ok, msg = run_step(name + '.py', home, left)
             if not ok:
+                if rules_end is None:
+                    raise UserError('규칙 적용을 마치지 못했습니다. 다시 시도해 주세요.')
                 covered.add(name)
                 if msg == TIMED_OUT:
                     cut += 1
@@ -481,7 +530,8 @@ def _finish(home, deadline, notes):
     """LLM 없는 마무리(s2_final, deadline − FINISH_S까지)와 계산(calc·subset, 자식 프로세스, deadline까지)
     -> (categories, variables, ai_tool). 단계마다 FINISH_S초까지다. 마무리하지 못한 카테고리는 notes에 남긴다.
     계산 결과의 모양(CALC_KEYS, 카테고리·변수·AI 도구 값)이 다르면 ValueError."""
-    ok, msg = run_step('s2_final.py', home, min(FINISH_S, deadline - FINISH_S - time.time()))
+    timeout = None if deadline is None else min(FINISH_S, deadline - FINISH_S - time.time())
+    ok, msg = run_step('s2_final.py', home, timeout)
     if not ok:
         notes.append('규칙 마무리 실패')
         log.warning('s2_final 실패: %s', msg)
@@ -496,8 +546,12 @@ def _finish(home, deadline, notes):
             notes.append(f'규칙 마무리 실패: {m.group(1)}')
         elif rec.get('finalize_error'):
             notes.append(f'규칙 마무리 실패: {m.group(1)}')
+    if deadline is None and (notes or any(not isinstance(_load_json(os.path.join(out, 'final-' + key + '.json')), dict)
+                                             for key in VARS_OF)):
+        raise UserError('규칙 마무리를 완료하지 못했습니다. 다시 시도해 주세요.')
     rc, stdout, err = _spawn([sys.executable, '-I', '-B', '-c', CALC, S2DIR, PID], _child_env(home, False),
-                             min(FINISH_S, deadline - time.time()))
+                             None if deadline is None else min(FINISH_S, deadline - time.time()),
+                             watch=home if deadline is None else None)
     if rc != 0:
         raise RuntimeError(f'계산 실패({"시간 초과" if rc is None else rc}): {err.strip()[-300:]}')
     res = json.loads(stdout)
@@ -543,33 +597,120 @@ def profile_v2(job, login, repos, categories, variables, ai_tool, D, phase2):
                 phase2=phase2, usedTechs=[], detectable={}, aiTool=dict(ai_tool), categories=cats)
 
 
-def _write_phase2(home, job, profile=None):
+def _write_phase2(home, job, profile=None, *, full=False):
     """2단계 상태 파일(<home>/PHASE2_STATE)을 lines.write_json으로 쓴다: 같은 폴더의 mkstemp 임시 파일(0600)에 다 쓰고 fsync한 뒤
     os.replace로 바꾸고, 실패하면 임시 파일을 지운다(반쯤 쓴 파일을 2단계가 읽지 않게)."""
     state = dict(schema=PHASE2_SCHEMA, jobId=str(job['id']), namespace=job['namespace'], subjectId=job['subjectId'],
                  queuedAt=now_iso(), usedS=0, step='start', queue=[], next=0)
+    if full:
+        state['fullAccount'] = True
     if profile is not None and 'ruleRevision' in profile:
         state.update(ruleRevision=profile['ruleRevision'], analyzedAt=profile['analyzedAt'])
     lines.write_json(os.path.join(home, PHASE2_STATE), state)
 
 
+def check_work_home(work_root, job_id):
+    """재개하는 서비스 파일과 상위 폴더의 링크를 따라가지 않는다."""
+    root = Path(work_root)
+    home = root / job_id
+    if not UUID.fullmatch(job_id) or root.is_symlink() or home.is_symlink():
+        raise UserError('작업 폴더를 확인하지 못했습니다. 다시 요청해 주세요.')
+    for folder in (home, home / 'repos', home / 'clones', home / 'index', home / 'out',
+                   home / 'index' / PID, home / 'out' / PID):
+        if folder.is_dir() and any(child.is_symlink() for child in folder.iterdir()):
+            raise UserError('작업 폴더에 잘못된 링크가 있습니다. 다시 요청해 주세요.')
+
+
+def _discover_full(job, home, progress):
+    path = os.path.join(home, MANIFEST)
+    identity = {k: job[k] for k in ('id', 'namespace', 'subjectId', 'login')}
+    saved = _load_json(path)
+    if os.path.exists(path):
+        if not isinstance(saved, dict) or saved.get('request') != identity or not isinstance(saved.get('repos'), list):
+            raise UserError('저장한 검색 결과를 확인하지 못했습니다. 다시 요청해 주세요.')
+        return saved['login'], saved['repos']
+
+    def wait(reset):
+        progress('GitHub 호출 한도 대기', None, None)
+        G.sleep_until_reset(reset)
+        progress('레포 찾기', None, None)
+
+    with G.wait_for_rate_limit(wait):
+        login, repos = discover(job['login'], [])
+    lines.write_json(path, dict(request=identity, login=login, repos=repos))
+    return login, repos
+
+
+def _index_full(home, login, entries, progress):
+    """성공한 레포 색인만 이어 쓴다. 규칙에 넘기는 person.json에는 본인 기여가 있는 키만 넣는다."""
+    idx = os.path.join(home, 'index', PID)
+    os.makedirs(idx, exist_ok=True)
+    keys = []
+    total = len(entries)
+    progress('색인', 0, total)
+    def valid(rec, entry):
+        return (isinstance(rec, dict) and not rec.get('error')
+                and all(rec.get(k) == entry[k] for k in ('full_name', 'key', 'dir'))
+                and all(isinstance(rec.get(k), list) for k in ('refs', 'commits', 'files')))
+
+    for i, entry in enumerate(entries):
+        path = os.path.join(idx, entry['key'] + '.json')
+        rec = _load_json(path)
+        if not valid(rec, entry):
+            if _disk_free(home) < DISK_FLOOR:
+                raise UserError('디스크 여유가 모자라 색인을 마치지 못했습니다. 다시 시도해 주세요.')
+            ok, msg = run_step('s2_index.py', home, None, args=('--repo', entry['key'], login),
+                               poll=_rate_poll(home, progress, i, total))
+            rec = _load_json(path)
+            if msg == DISK_LOW:
+                raise UserError('디스크 여유가 모자라 색인을 마치지 못했습니다. 다시 시도해 주세요.')
+            if not ok or not valid(rec, entry):
+                raise UserError(MSG_NO_INDEX)
+        if any(c.get('own') for c in rec['commits']):
+            keys.append(entry['key'])
+        del rec
+        progress('색인', i + 1, total)
+    if not keys:
+        raise UserError(MSG_NO_REPOS)
+    lines.write_json(os.path.join(idx, 'person.json'), dict(pid=PID, login=login, role=None, level=None, repo_keys=keys))
+    return len(keys), 0
+
+
+def _rate_poll(home, progress, done, total):
+    path = os.path.join(home, 'github-wait.json')
+    if os.path.isfile(path):
+        os.remove(path)
+    waiting = False
+    def poll():
+        nonlocal waiting
+        reset = _load_json(path)
+        active = _is_number(reset) and reset >= time.time() - 1
+        if active != waiting:
+            progress('GitHub 호출 한도 대기' if active else '색인', done, total)
+            waiting = active
+        return active
+    return poll
+
+
 # ---------------- 계정 하나
 def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, defs_path=None):
-    """요청 하나(job: id·namespace·subjectId·login)를 분석해 CONTRACT.md의 profile 2판(1단계)을 돌려준다. deadline은 절대
-    시각(epoch 초). progress(단계 이름, done, total)로 진행을 알린다. 사용자에게 보일 실패는 UserError(GitHub 호출 한도는
-    ghapi.RateLimited일 수도 있다). 정의 파일(defs_path, None이면 defs/techs.json)을 읽지 못하면 GitHub를 부르거나 작업 폴더를
-    만들기 전에 defs.DefsError다.
-    phase2가 참이고 성공하면 작업 폴더 <work_root>/<job id>를 지우지 않고 phase2.json을 쓴 뒤 프로필의 phase2를 'running'으로 둔다
-    (2단계가 그 폴더를 이어 쓴다). 그 밖(phase2 거짓, 실패)은 끝나면(실패해도) 그 폴더를 지우고, 성공이면 phase2는 'skipped'다."""
+    """기본 계정 작업(deadline=None)은 중단 뒤 재개할 수 있다. 명시적 epoch 마감은 기존 단계별 분석에 쓴다."""
     job_id = str(job.get('id') or '')
     if not UUID.fullmatch(job_id):
         raise ValueError('요청 id가 uuid가 아님')      # 작업 폴더 이름으로 쓴다
     D = _defs(defs_path)
     t0 = time.time()
-    work = deadline - 2 * FINISH_S - t0      # 규칙 적용까지 쓸 시간(마무리·계산 몫을 뗌. 머리의 시간 계획)
+    if job.get('fullAccount'):
+        # worker가 명시적 시간 옵션까지 감시한다. 단계에는 전체 계정의 완전성 검사를 적용한다.
+        deadline = None
+    full = deadline is None
+    if full:
+        check_work_home(work_root, job_id)
+    work = None if full else deadline - 2 * FINISH_S - t0      # 규칙 적용까지 쓸 시간(마무리·계산 몫을 뗌. 머리의 시간 계획)
     home = os.path.join(os.path.abspath(work_root), job_id)
-    shutil.rmtree(home, ignore_errors=True)
-    os.makedirs(home, mode=0o700)
+    if not full:
+        shutil.rmtree(home, ignore_errors=True)
+    os.makedirs(home, mode=0o700, exist_ok=full)
     keep = False
     try:
         snapshot = job.get('reviewSnapshot')
@@ -577,13 +718,18 @@ def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, de
             lines.write_json(os.path.join(home, review_pipeline.SNAPSHOT), snapshot)
         notes = []
         progress('레포 찾기', None, None)
-        login, repos = discover(job['login'], notes)
+        login, repos = _discover_full(job, home, progress) if full else discover(job['login'], notes)
         if not repos:
             raise UserError(MSG_NO_REPOS)
-        entries, clone_failed = _clone_all(repos, home, t0 + work * CLONE_SHARE, progress, clone_fn, notes)
+        entries, clone_failed = _clone_all(repos, home, None if full else t0 + work * CLONE_SHARE, progress, clone_fn, notes)
         _write_json(os.path.join(home, 'people.json'), [dict(pid=PID, login=login, role=None, level=None, repos=entries)])
-        analyzed, index_failed = _index(home, login, entries, t0 + work * INDEX_SHARE, progress, notes)
-        covered = _rules(home, deadline - 2 * FINISH_S, progress, notes)
+        if full:
+            analyzed, index_failed = _index_full(home, login, entries, progress)
+            # 중단 시 규칙 산출물은 재계산한다. 완료한 색인은 그대로 이어 쓴다.
+            shutil.rmtree(os.path.join(home, 'out', PID), ignore_errors=True)
+        else:
+            analyzed, index_failed = _index(home, login, entries, t0 + work * INDEX_SHARE, progress, notes)
+        covered = _rules(home, None if full else deadline - 2 * FINISH_S, progress, notes)
         _drop_broken_vars(home, covered, notes)
         progress('계산', None, None)
         categories, variables, ai_tool = _finish(home, deadline, notes)
@@ -595,15 +741,20 @@ def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, de
             if evidence is not None:
                 profile['memberEvidence'] = evidence
         except Exception as e:
+            if full:
+                raise UserError('회원 근거를 생성하지 못했습니다. 다시 시도해 주세요.') from e
             log.warning('회원 근거 생성 실패 (%s)', type(e).__name__)
         if snapshot is not None:
             profile['ruleRevision'] = snapshot['ruleRevision']
             failed = {key for key, extractor in VARS_OF.items() if extractor in covered}
             profile['_reviewObservation'] = review_pipeline.collect(home, profile, snapshot, failed)
         if phase2:
-            _write_phase2(home, job, profile)
+            _write_phase2(home, job, profile, full=full)
             keep = True                      # 2단계가 이어 쓴다(지우는 것은 2단계)
         return profile
+    except (KeyboardInterrupt, SystemExit):
+        keep = full
+        raise
     finally:
         if not keep:
             shutil.rmtree(home, ignore_errors=True)

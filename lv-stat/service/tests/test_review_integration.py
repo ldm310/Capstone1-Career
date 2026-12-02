@@ -392,16 +392,15 @@ class IntegrationTest(unittest.TestCase):
             self.assertEqual(service.profile(job), replaced)
             self.assertEqual(service.observation(job), before)
 
-    def test_recovery_closes_current_observation_with_interrupted_phase2(self):
+    def test_recovery_resumes_current_observation_with_interrupted_phase2(self):
         with tempfile.TemporaryDirectory() as tmp:
             service = LocalWorker(tmp)
             job = service.job()
             self.assertEqual(service.process(job, finish=False)["status"], "done")
             worker.recover(service.dirs)
-            self.assertEqual(service.profile(job)["phase2"], "skipped")
-            ob = service.observation(job)
-            self.assertEqual(ob["phase2"], "skipped")
-            self.assertTrue(any(i["reason"] == "phase2_cut" for i in ob["items"]))
+            self.assertEqual(service.profile(job)["phase2"], "running")
+            self.assertEqual(service.finish(job), "done")
+            self.assertEqual(service.observation(job)["phase2"], "done")
 
     def test_backend_gate_reextraction_error_keeps_its_diagnostic(self):
         record = {"variables": {"backend.was": {"reviewReasons": {"synthetic": "extraction_failed"}}}}
@@ -443,7 +442,8 @@ def fixture_cli(args):
         job = next(j for _, j in worker.list_jobs(service.dirs) if j["status"] == "queued" and j["subjectId"] == subject)
     else:
         raise ValueError("unknown fixture operation")
-    interrupt = "interrupt" in rest[1:]
+    missing = "interrupt-missing-state" in rest[1:]
+    interrupt = missing or "interrupt" in rest[1:]
     result = service.process(job, finish=not interrupt, change="changed" in rest[1:])
     if result["status"] != "done":
         raise AssertionError("synthetic worker failed")
@@ -466,6 +466,8 @@ def fixture_cli(args):
                 raise AssertionError("final profile write was not reached")
         if service.profile(job)["phase2"] != "running" or not service.observation(job)["applications"]:
             raise AssertionError("expected interruption between observation and final profile")
+        if missing:
+            (service.root / "work" / job["id"] / analyze.PHASE2_STATE).unlink()
     service.drain()
     print(json.dumps(dict(jobId=job["id"], memberId=worker.profile_key(NAMESPACE, subject))))
 

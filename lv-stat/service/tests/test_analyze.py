@@ -763,6 +763,113 @@ class AnalyzeTest(unittest.TestCase):
             self.fail("시간을 넘기면 손주 프로세스까지 끝내야 한다(os.killpg)")
 
     # ---------------- 분석
+    def test_full_account_resumes_validated_clones_after_twenty_minutes(self):
+        job, clock = new_job(), Clock()
+        repos = [dict(full_name="tester/" + key, default_branch="main", owned=True, size=1)
+                 for key in ("first", "second", "untouched")]
+        local = LocalClone({"tester/first": self.make_src("first", PY_COMMITS),
+                            "tester/second": self.make_src("second", GO_COMMITS),
+                            "tester/untouched": self.make_src("untouched", [(OTHER_EMAIL, "other", {"other.rb": "puts 1"})])},
+                           self.genv)
+        for repo in repos:
+            for path in (index_commits(repo["full_name"]), pulls(repo["full_name"])):
+                self.api.routes[path] = (200, [], {})
+        attempts = []
+
+        def clone(full, dest, big, timeout):
+            attempts.append(full)
+            if len(attempts) == 2:
+                raise SystemExit(143)
+            clock.skew += 1201
+            return local(full, dest, big, timeout)
+        with mock.patch.object(analyze, "discover", return_value=("tester", repos)) as lookup, mock.patch.object(analyze, "time", clock):
+            with self.assertRaises(SystemExit):
+                analyze.analyze(job, self.work, None, Progress(), clone_fn=clone)
+            self.assertTrue(os.path.isdir(self.home(job)))
+            profile = analyze.analyze(job, self.work, None, Progress(), clone_fn=clone)
+        self.assertEqual(lookup.call_count, 1)
+        self.assertEqual(attempts, ["tester/first", "tester/second", "tester/second", "tester/untouched"])
+        self.assertEqual(profile["repos"], dict(found=3, analyzed=2, failed=0, notes=[]))
+        self.assertEqual(set(profile["categories"]["L"]["languages"]), {"Python", "Go"})
+
+    def test_active_child_can_outlive_idle_timeout_but_stuck_child_stops(self):
+        args = [sys.executable, "-I", "-B", "-u", "-c"]
+        with mock.patch.object(analyze, "OPERATION_S", 0.6), mock.patch.object(analyze, "POLL_S", 0.05):
+            rc, _, _ = analyze._spawn(args + ["import time;\nfor _ in range(8): print(1); time.sleep(.15)"], {}, None)
+            self.assertEqual(rc, 0)
+            rc, _, _ = analyze._spawn(args + ["import time; time.sleep(5)"], {}, None)
+            self.assertIsNone(rc)
+
+    def test_full_worker_publishes_only_completed_draft_and_resumes_index(self):
+        import worker
+        job = new_job()
+        dirs = worker.Dirs(self.work)
+        path = os.path.join(dirs.profiles, worker.profile_key(job['namespace'], job['subjectId']) + '.json')
+        old = {"jobId": "older"}
+        worker.write_json(path, old)
+        name = job["id"] + ".json"
+        worker.write_json(os.path.join(dirs.jobs, name), job)
+        repos = [dict(full_name="tester/" + key, default_branch="main", owned=True, size=1, repoId=i)
+                 for i, key in enumerate(("first", "second"), 1)]
+        clone = LocalClone({"tester/first": self.make_src("first", PY_COMMITS),
+                            "tester/second": self.make_src("second", GO_COMMITS)}, self.genv)
+        for repo in repos:
+            for url in (index_commits(repo['full_name']), pulls(repo['full_name'])):
+                self.api.routes[url] = (200, [], {})
+        calls = []
+        first_page = index_commits("tester/first")
+        def limited_once():
+            self.api.routes[first_page] = (200, [], {})
+            return 429, {}, {"X-RateLimit-Reset": str(int(time.time()) + 2)}
+        self.api.routes[first_page] = limited_once
+
+        def analyze_job(request, root, deadline, progress):
+            def record(stage, done, total):
+                calls.append(stage)
+                progress(stage, done, total)
+            return analyze.analyze(request, root, deadline, record, clone_fn=clone, phase2=True)
+
+        original = analyze.run_step
+        def interrupt(script, *args, **kwargs):
+            if script == 's2_index.py' and kwargs['args'][1].startswith('02-'):
+                raise SystemExit(143)
+            return original(script, *args, **kwargs)
+        with mock.patch.object(analyze, "discover", return_value=("tester", repos)) as lookup:
+            with mock.patch.object(analyze, "run_step", side_effect=interrupt), self.assertRaises(SystemExit):
+                worker.process(dirs, name, job, analyze_fn=analyze_job)
+            worker.recover(dirs)
+            self.assertEqual(read_json(path), old)
+            again = worker.next_job(dirs)
+            with mock.patch.object(worker.phase2, "run", side_effect=SystemExit(143)), self.assertRaises(SystemExit):
+                worker.process(dirs, *again, analyze_fn=analyze_job)
+            worker.recover(dirs)
+            self.assertEqual(read_json(path), old)
+            result = worker.process(dirs, *worker.next_job(dirs), analyze_fn=analyze_job)
+        self.assertEqual(result["status"], "done", result.get("error"))
+        self.assertEqual((read_json(path)["jobId"], read_json(path)["phase2"]), (job["id"], "done"))
+        self.assertEqual(lookup.call_count, 1)
+        self.assertEqual(self.api.seen.count(first_page), 2)  # 한도 뒤 같은 페이지를 재시도하고, 재시작 때는 저장한 색인을 쓴다.
+        self.assertIn("GitHub 호출 한도 대기", calls)
+
+    def test_full_account_rejects_missing_clone_or_rules(self):
+        src = self.make_src("project", PY_COMMITS)
+        repos = [dict(full_name="tester/" + key, default_branch="main", owned=True, size=1) for key in ("one", "two")]
+        clone = LocalClone({"tester/one": src}, self.genv)
+        for path in (index_commits("tester/one"), pulls("tester/one")):
+            self.api.routes[path] = (200, [], {})
+        with mock.patch.object(analyze, "discover", return_value=("tester", repos)):
+            with self.assertRaises(analyze.UserError):
+                analyze.analyze(new_job(), self.work, None, Progress(), clone_fn=clone)
+            with mock.patch.object(analyze, "_disk_free", return_value=analyze.DISK_FLOOR):
+                with self.assertRaisesRegex(analyze.UserError, "디스크"):
+                    analyze.analyze(new_job(), self.work, None, Progress(), clone_fn=clone)
+        original = analyze.run_step
+        def fail(script, *args, **kwargs):
+            return (False, "synthetic failure") if script == "cat_db.py" else original(script, *args, **kwargs)
+        with mock.patch.object(analyze, "discover", return_value=("tester", repos[:1])), mock.patch.object(analyze, "run_step", fail):
+            with self.assertRaises(analyze.UserError):
+                analyze.analyze(new_job(), self.work, None, Progress(), clone_fn=clone)
+
     def test_analyze_end_to_end_synthetic(self):
         repos = self.account(["tester/demo"])
         repos[0]["id"] = 17
@@ -1091,7 +1198,7 @@ class AnalyzeTest(unittest.TestCase):
         repos = {r["full_name"]: r for r in person["repos"]}
         self.assertEqual({n: r["prs"] for n, r in repos.items()}, {"tester/small": True, "tester/big": False, "someone/lib": False})
         for r in person["repos"]:
-            self.assertEqual(set(r), {"key", "full_name", "dir", "default_branch", "has_develop", "has_dev", "prs", "evidence"})
+            self.assertEqual(set(r), {"key", "full_name", "dir", "default_branch", "has_main", "has_develop", "has_dev", "prs", "evidence"})
             self.assertRegex(r["key"], r"^[A-Za-z0-9._-]+$")  # 파일 이름으로 쓰는 키
             self.assertEqual(r["dir"], os.path.join(self.home(job), "repos", r["key"]))
             self.assertIs(r["evidence"], False)

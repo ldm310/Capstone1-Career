@@ -7,13 +7,10 @@ python3 -I -u worker.py --data-dir <CAREER_DATA_DIR>/lv-stat --map-postings [--r
 - 성공하면 프로필(profiles/<profileKey>.json)을 먼저 쓰고, 그다음에 요청을 done으로 바꾼다. 웹은 요청이 done이면 묻기를
   멈추고 프로필을 읽으므로, done인 요청이 옛 프로필이나 없는 파일을 가리키면 안 된다.
 - 사용자에게 보이는 실패: UserError·GitHub 호출 한도(ghapi.RateLimited)는 그 메시지, 그 밖은 MSG_ERROR(자세한 것은 로그에만).
-- 시작할 때 recover: 진행 중(running)이던 요청은 MSG_RESTART로 닫고, phase2가 running인 프로필은 skipped로 바꾸고, work를
-  비운다(작업자가 멈춘 사이 남은 것).
-  같은 데이터 폴더에 작업자가 둘 돌면 recover가 남의 진행 중 요청을 닫으므로, 데이터 폴더의 .worker.lock을 잡은 작업자만 돈다.
-- 차례(CONTRACT '작업자 실행'): 1단계는 지금의 분석(analyze, phase2=True)이고 끝나면 요청이 done이다. 2단계(phase2.run, 기술별
-  10분)는 그 작업 폴더를 이어 쓴다. 대기 요청의 1단계가 늘 먼저 돌고, 대기 요청이 없을 때 기다리는 2단계 중 가장 이른 것 한
-  조각을 돌린다(대기 요청이 생기면 B 묶음 사이에서 paused). 한 프로세스에서 차례로 도므로 1단계와 2단계는 함께 돌지 않는다.
-  새 1단계 앞에 기다리는 2단계가 PENDING_MAX개 이상이면 가장 이른 것부터 자른다. --once는 그 요청의 2단계를 끝까지 돌린다.
+- 기본 계정 분석은 시간 상한 없이 기술별 계산까지 같은 요청으로 진행한다. 재시작하면 완료한 검색·레포·색인·기술별 묶음을 이어 쓴다.
+  결과와 검토 관측은 작업 폴더에서 완성한 뒤 게시한다. 실제 수집·계산 실패는 failed로 기록한다.
+- 이전 버전의 공개 프로필에 연결된 2단계가 남아 있으면 대기 요청 사이에 이어 돈다. 유효한 작업 자료가 없는 구판 요청은 실패로 닫는다.
+  같은 데이터 폴더에는 .worker.lock을 얻은 작업자만 진입한다.
 - --self-check(배포 스크립트가 판을 바꾸기 전에 지금 데이터 폴더로 부른다): recover하지 않고 jobs·profiles·work를 고치지 않는다.
   Python ≥3.10, git, 데이터 폴더 쓰기(임시 파일을 만들고 지움), Linguist 자료, 정의 파일(defs/techs.json이 defs.load를 지남.
   잘못된 정의가 배포되지 않게), 서비스 폴더의 모든 .py 문법(메모리에서 compile).
@@ -21,9 +18,7 @@ python3 -I -u worker.py --data-dir <CAREER_DATA_DIR>/lv-stat --map-postings [--r
   출력은 공개 CI 로그에 남는다). git 판과 2.45보다 옛 판 경고는 작업자 시작 로그(journal)에 남긴다.
 - 요청 하나를 처리하다 예외가 나가면(요청 파일 쓰기 실패 등) 로그에 파일 이름과 예외 종류만 남기고, 그 요청은 이 프로세스가
   도는 동안 다시 집지 않고 --poll 뒤 계속한다(죽으면 systemd가 다시 켜고 같은 요청을 또 집어 대기열 전체가 막힘).
-- SIGTERM(systemctl stop)은 SystemExit(143)으로 끝낸다. 그래서 정리가 돈다: analyze의 자식 프로세스 묶음을 끝내고 요청 작업
-  폴더(work/<id>)를 지운다. 하던 요청은 running으로 남고, 다음에 켤 때 recover가 닫는다. 2단계 조각 중이면 그 s2 자식 묶음을
-  끝내고(analyze.run_step) 작업 폴더는 남긴다(다음에 켤 때 recover가 지우고 프로필을 skipped로 닫는다).
+- SIGTERM은 현재 자식 프로세스 묶음을 끝내고 검증 가능한 작업 자료와 running 요청을 남긴다.
 - 토큰(LV_GITHUB_TOKEN)은 로그에 'token yes/no'만 남긴다. 값은 analyze가 GitHub API에만 쓴다.
 - 공고 줄 매핑(mapping.run, CONTRACT '작업자 실행'·'매핑 실행')은 두 가지로 돈다.
   ① 시작 매핑: 반복 모드의 작업자가 시작할 때(배포·다시 시작) recover 다음에 같은 python3로 `--map-postings` 자식 프로세스를
@@ -38,8 +33,10 @@ python3 -I -u worker.py --data-dir <CAREER_DATA_DIR>/lv-stat --map-postings [--r
 """
 import argparse
 import datetime
+from contextlib import contextmanager
 import fcntl
 import logging
+import math
 import os
 import platform
 import re
@@ -67,9 +64,8 @@ from lines import _read_json as read_json, now_iso, write_json  # noqa: E402
 
 RateLimited = A.G.RateLimited
 
-MAX_MINUTES = 20      # 「Claude 임시값」 요청 하나의 분석 시간 상한(분). analyze의 deadline이 된다
+MAX_MINUTES = None    # 계정 전체 분석에는 누적 마감이 없다
 POLL_S = 5            # 「Claude 임시값」 대기 중인 요청이 없을 때 jobs/를 다시 보는 간격(초)
-PENDING_MAX = 2       # 「Claude 임시값」 기다리는 2단계 수. 넘으면 가장 이른 것부터 자른다(작업 폴더가 운영 웹과 같은 디스크)
 MIN_PYTHON = (3, 10)
 GIT_WANT = (2, 45)    # GIT_NO_LAZY_FETCH(s2lib.GENV)를 아는 첫 git 판. 그 전 판이면 경고만 한다
 LINGUIST = ('languages.yml', 'vendor.yml', 'documentation.yml')   # s2/data/linguist 아래. 없거나 비면 자체 점검 실패
@@ -101,6 +97,8 @@ class Dirs:
         self.profiles = os.path.join(self.root, 'profiles')
         self.work = os.path.join(self.root, 'work')
         for d in (self.jobs, self.profiles, self.work):
+            if os.path.islink(d):
+                raise UserError('작업 폴더를 확인하지 못했습니다. 다시 요청해 주세요.')
             os.makedirs(d, exist_ok=True)
 
 
@@ -170,36 +168,55 @@ def _reason(e):
 
 
 def recover(dirs):
-    """작업자가 (다시) 시작할 때: running이던 요청을 MSG_RESTART로 닫고, phase2가 running인 프로필을 skipped로 바꾸고(work를
-    비우므로 기다리던·돌던 2단계는 이어 돌 수 없다) work를 비운다. queued는 그대로 둔다.
-    닫지 못한 요청·프로필(파일 쓰기 실패)은 로그만 남기고 넘어간다(시작할 때마다 멈추면 대기열 전체가 막힘)."""
+    """중단된 전체 계정 요청과 유효한 구판 2단계를 복구하고, 완료·실패한 작업 폴더를 정리한다."""
+    keep = set()
     for name, job in list_jobs(dirs):
-        if job.get('status') == 'running':
-            log.warning('진행 중이던 요청을 닫음(작업자 다시 시작): %s', name)
-            try:
-                path = os.path.join(dirs.jobs, name)
-                if valid_job(job) and name == job['id'] + '.json' and review_store.published_before_crash(dirs, job):
-                    _done(path, job)
-                else:
-                    _fail(path, job, MSG_RESTART)
-            except Exception as e:
-                log.error('진행 중이던 요청 %s을 닫지 못함: %s', name, _reason(e))
+        matches = valid_job(job) and name == job['id'] + '.json'
+        resumable = matches and job.get('fullAccount') is True
+        if resumable and job.get('status') == 'queued':
+            keep.add(job['id'])
+        if job.get('status') != 'running':
+            continue
+        path = os.path.join(dirs.jobs, name)
+        try:
+            if matches and review_store.published_before_crash(dirs, job):
+                _done(path, job)
+            elif resumable:
+                keep.add(job['id'])
+                job.update(status='queued', stage='분석 재개 대기')
+                write_json(path, job)
+            else:
+                _fail(path, job, MSG_RESTART)
+        except Exception as e:
+            log.error('진행 중이던 요청 %s 상태 복구 실패: %s', name, _reason(e))
     for name in sorted(os.listdir(dirs.profiles)):
         path = os.path.join(dirs.profiles, name)
         if not PROFILE_FILE.fullmatch(name) or os.path.islink(path) or not os.path.isfile(path):
             continue
         profile = read_json(path)
         if isinstance(profile, dict) and profile.get('phase2') == 'running':
-            log.warning('기다리던 2단계를 skipped로 닫음(작업자 다시 시작): %s', name)
             try:
                 job_id = profile.get('jobId')
-                if (isinstance(job_id, str) and JOB_ID.fullmatch(job_id)
-                        and phase2.recover_review(os.path.join(dirs.work, job_id), path, write_json) is not None):
-                    continue
+                if isinstance(job_id, str) and JOB_ID.fullmatch(job_id):
+                    home = os.path.join(dirs.work, job_id)
+                    try:
+                        A.check_work_home(dirs.work, job_id)
+                    except UserError:
+                        write_json(path, dict(profile, phase2='skipped'))
+                        continue
+                    state = A._load_json(os.path.join(home, A.PHASE2_STATE))
+                    if (phase2._is_state(state) and state.get('jobId') == job_id
+                            and _profile_path(dirs, state) == path and phase2._profile_of(path, job_id, state)):
+                        keep.add(job_id)
+                        continue
+                    if phase2.recover_review(home, path, write_json) == 'skipped':
+                        continue
                 write_json(path, dict(profile, phase2='skipped'))
             except Exception as e:
                 log.error('2단계 상태 %s을 닫지 못함: %s', name, _reason(e))
     for entry in os.listdir(dirs.work):
+        if entry in keep:
+            continue
         path = os.path.join(dirs.work, entry)
         if os.path.isdir(path) and not os.path.islink(path):
             shutil.rmtree(path, ignore_errors=True)
@@ -208,8 +225,69 @@ def recover(dirs):
 
 
 # ---------------- 요청 하나
-def process(dirs, name, job, max_minutes, analyze_fn=None):
-    """jobs/<name>의 요청(job) 하나의 1단계를 분석해 끝 상태(done | failed)로 쓴다. analyze_fn은 시험용 자리(4인자로 부름).
+@contextmanager
+def _worker_deadline(deadline):
+    """명시적 작업자 마감에서 자식 프로세스도 정리한다. 기본 실행에는 타이머가 없다."""
+    if deadline is None:
+        yield
+        return
+
+    def expire(signum, frame):
+        left = deadline - time.time()
+        if left <= 0:
+            raise UserError('설정한 시간 안에 계정 분석을 마치지 못했습니다. 다시 요청해 주세요.')
+        signal.setitimer(signal.ITIMER_REAL, min(60, left))
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    try:
+        expire(None, None)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def _calculate(dirs, home, request, deadline, progress, analyze_fn):
+    full = request.get('fullAccount') is True
+    if full:
+        A.check_work_home(dirs.work, request['id'])
+    snap = read_json(os.path.join(home, A.review_pipeline.SNAPSHOT)) if full else None
+    request['reviewSnapshot'] = snap if snap is not None else review_store.snapshot(dirs, request)
+    draft_path = os.path.join(home, A.DRAFT)
+    state_path = os.path.join(home, A.PHASE2_STATE)
+    state = read_json(state_path) if full else None
+
+    def private(st):
+        return phase2._is_state(st) and st.get('fullAccount') and st['jobId'] == request['id']
+
+    profile = phase2._profile_of(draft_path, request['id'], state) if private(state) else None
+    if profile is None:
+        if analyze_fn is None:
+            profile = A.analyze(request, dirs.work, deadline, progress, phase2=True)
+        else:
+            profile = analyze_fn(request, dirs.work, deadline, progress)
+        state = read_json(state_path) if full else None
+        if not private(state):
+            if full and os.path.isfile(os.path.join(home, A.MANIFEST)):
+                raise UserError('기술별 계산 준비를 마치지 못했습니다. 다시 시도해 주세요.')
+            return profile, False  # 구판 상태를 남긴 호출
+        profile.pop('_reviewObservation', None)  # collect가 작업 폴더에 보관한 관측으로 기술별 계산을 한다.
+        write_json(draft_path, profile)
+    progress('기술별 계산', None, None)
+    if profile['phase2'] == 'running':
+        phase2.run(home, draft_path, os.path.join(dirs.root, 'lines'), lambda: False, write_json,
+                   progress=lambda done, total: progress('기술별 계산', done, total))
+    profile = phase2._profile_of(draft_path, request['id'], state)
+    if profile is None or profile.get('phase2') != 'done':
+        raise UserError('기술별 계산을 마치지 못했습니다. 다시 시도해 주세요.')
+    profile['_reviewObservation'] = read_json(os.path.join(home, A.review_pipeline.FINAL_OBSERVATION))
+    if profile['_reviewObservation'] is None:
+        raise UserError('분석 근거를 확인하지 못했습니다. 다시 시도해 주세요.')
+    return profile, True
+
+
+def process(dirs, name, job, max_minutes=None, analyze_fn=None):
+    """요청 하나를 분석하고 관측과 프로필을 게시한 뒤 끝 상태(done | failed)를 쓴다. analyze_fn은 시험용 자리(4인자로 부름).
     없으면 analyze.analyze를 phase2=True로 불러, 성공하면 작업 폴더(work/<id>, phase2.json)가 2단계를 기다린다.
     -> 마지막으로 쓴 요청. name이 '<uuid v4>.json'이 아니면 아무것도 쓰지 않고 ValueError(jobs/ 밖에 쓰지 않게)."""
     if not (isinstance(name, str) and JOB_FILE.fullmatch(name)):
@@ -226,7 +304,11 @@ def process(dirs, name, job, max_minutes, analyze_fn=None):
         return job
     for k in ('error', 'finishedAt', 'profileKey'):
         job.pop(k, None)
-    job.update(status='running', stage='레포 찾기', progress=None, startedAt=now_iso())
+    full = analyze_fn is None or max_minutes is None or job.get('fullAccount') is True
+    if full:
+        job['fullAccount'] = True
+    job.update(status='running', stage='레포 찾기', progress=None)
+    job['startedAt'] = job.get('startedAt') or now_iso()
     write_json(path, job)
 
     def progress(stage, done, total):
@@ -237,13 +319,13 @@ def process(dirs, name, job, max_minutes, analyze_fn=None):
     request = {k: job[k] for k in ('id', 'namespace', 'subjectId', 'login', 'input', 'createdAt') if k in job}
     t0 = time.time()
     log.info('분석 시작 %s: login %s', job['id'], job['login'])
+    home = os.path.join(dirs.work, job['id'])
+    deadline = None if max_minutes is None else t0 + max_minutes * 60
+    if full:
+        request['fullAccount'] = True
     try:
-        request['reviewSnapshot'] = review_store.snapshot(dirs, job)
-        deadline = t0 + max_minutes * 60
-        if analyze_fn is None:
-            profile = A.analyze(request, dirs.work, deadline, progress, phase2=True)
-        else:
-            profile = analyze_fn(request, dirs.work, deadline, progress)
+        with _worker_deadline(deadline if full else None):
+            profile, finished_draft = _calculate(dirs, home, request, deadline, progress, analyze_fn)
         if not isinstance(profile, dict):
             raise TypeError(f'분석 결과가 dict가 아님: {type(profile).__name__}')
         if review_store.newer_profile(dirs, job):
@@ -261,12 +343,18 @@ def process(dirs, name, job, max_minutes, analyze_fn=None):
     except (UserError, RateLimited) as e:
         log.warning('분석 실패 %s(%.0f초): %s', job['id'], time.time() - t0, e)
         _fail(path, job, str(e) or MSG_ERROR)
+        if full:
+            shutil.rmtree(home, ignore_errors=True)
         return job
     except Exception:
         log.exception('분석 오류 %s(%.0f초)', job['id'], time.time() - t0)
         _fail(path, job, MSG_ERROR)
+        if full:
+            shutil.rmtree(home, ignore_errors=True)
         return job
     _done(path, job)
+    if finished_draft:
+        shutil.rmtree(home, ignore_errors=True)
     repos = profile.get('repos') if isinstance(profile.get('repos'), dict) else {}
     log.info('분석 끝 %s(%.0f초): 레포 찾음 %s, 분석 %s, 실패 %s', job['id'], time.time() - t0, repos.get('found'),
              repos.get('analyzed'), repos.get('failed'))
@@ -296,14 +384,6 @@ def _cut(dirs, home, state):
         except Exception as e:
             log.error('2단계 %s의 프로필을 skipped로 닫지 못함: %s', state['jobId'], type(e).__name__)
     return None
-
-
-def _cut_overflow(dirs):
-    """새 1단계 앞: 기다리는 2단계가 PENDING_MAX개 이상이면 PENDING_MAX − 1개가 남을 때까지 가장 이른 것부터 자른다."""
-    waiting = phase2.pending(dirs.work)
-    for home, state in waiting[:max(0, len(waiting) - PENDING_MAX + 1)]:
-        log.warning('기다리는 2단계가 %d개라 가장 이른 것을 자름: %s', len(waiting), state['jobId'])
-        _cut(dirs, home, state)
 
 
 def _phase2_slice(dirs, home, state, should_yield):
@@ -491,7 +571,7 @@ def _log_git():
 
 def _positive(text):
     v = float(text)
-    if not v > 0:
+    if not math.isfinite(v * 60) or not v > 0:
         raise argparse.ArgumentTypeError('0보다 커야 합니다')
     return v
 
@@ -551,7 +631,7 @@ def _run(args):
         # analyze는 s2 자식 프로세스마다 LV_S2_HOME을 요청 폴더로 따로 준다.
         os.environ['LV_S2_HOME'] = dirs.work
         token = 'yes' if os.environ.get('LV_GITHUB_TOKEN', '').strip() else 'no'
-        log.info('작업자 시작: 데이터 %s, token %s, 상한 %g분, 간격 %g초%s', dirs.root, token, args.max_minutes, args.poll,
+        log.info('작업자 시작: 데이터 %s, token %s, 상한 %s, 간격 %g초%s', dirs.root, token, '없음' if args.max_minutes is None else f'{args.max_minutes:g}분', args.poll,
                  ', 하나만' if args.once else '')
         _log_git()
         recover(dirs)
@@ -561,12 +641,15 @@ def _run(args):
         def queued():   # 2단계가 멈출 때. skip을 같이 봐야 건너뛰는 요청 때문에 2단계가 끝없이 멈추지 않는다
             return next_job(dirs, skip) is not None
 
+        def pending():
+            return [(home, st) for home, st in phase2.pending(dirs.work)
+                    if JOB_ID.fullmatch(st['jobId']) and os.path.basename(home) == st['jobId']]
+
         while True:
             mapper = _mapper_reap(mapper)
             review_store.drain_requests(dirs)
             found = next_job(dirs, skip)
             if found:
-                _cut_overflow(dirs)
                 stuck = False
                 try:
                     process(dirs, found[0], found[1], args.max_minutes)
@@ -575,7 +658,7 @@ def _run(args):
                     skip.add(found[0])
                     log.error('요청 %s을 처리하지 못해 이 작업자가 도는 동안 건너뜀: %s', found[0], _reason(e))
                 if args.once:            # 그 요청의 2단계를 끝까지(멈추지 않음)
-                    for home, state in phase2.pending(dirs.work):
+                    for home, state in pending():
                         if state['jobId'] + '.json' == found[0]:
                             _phase2_slice(dirs, home, state, lambda: False)
                     review_store.drain_requests(dirs)
@@ -585,7 +668,7 @@ def _run(args):
                 continue
             if args.once:
                 return 0
-            waiting = phase2.pending(dirs.work)
+            waiting = pending()
             if waiting:
                 _phase2_slice(dirs, *waiting[0], queued)
             else:

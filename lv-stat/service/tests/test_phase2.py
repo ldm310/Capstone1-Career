@@ -233,6 +233,19 @@ class Phase2Test(unittest.TestCase):
         self.assertNotIn("Spring Boot", B["byTech"])
         self.assertEqual(self.virtual_pids(), ["P02"])
 
+    def test_full_account_computes_all_batches_after_ten_minutes(self):
+        case = self.prepare(PEOPLE, LINES)
+        state_path = os.path.join(case.home, analyze.PHASE2_STATE)
+        worker.write_json(state_path, dict(read_json(state_path), fullAccount=True, usedS=700))
+        draft = os.path.join(case.home, "draft-profile.json")
+        worker.write_json(draft, case.p1)
+        case.profile = draft
+        with mock.patch.object(phase2, "VPID_MAX", 1):
+            state, profile = self.go(case)
+        self.assertEqual((state, profile["phase2"]), ("done", "done"))
+        self.assertIsNotNone(profile["categories"]["B"]["byTech"]["FastAPI"]["lv"])
+        self.assertIsNotNone(profile["categories"]["B"]["byTech"]["Express"]["lv"])
+
     def test_budget_cut_leaves_null_entries(self):
         with self.assertLogs("phase2", "WARNING"):                                     # 시간 상한도 작업자 로그에 남긴다
             state, p = self.run_phase2(PEOPLE, LINES, clock=self.after_subset(601))

@@ -9,6 +9,7 @@ from review_evidence import CATEGORIES, bind, bind_subset, observe
 
 SNAPSHOT = "review-snapshot.json"
 OBSERVATION = "review-observation.json"
+FINAL_OBSERVATION = "review-observation-final.json"
 
 
 def load(path):
@@ -205,6 +206,10 @@ def publish_phase2(home, profile_path, profile, state, issues, tags, completed):
                 if affected:
                     app["effect"] = "needsEvidence"
     observation["items"] = list(by_id.values())
+    if profile_path is None:
+        # 계정 전체 작업은 프로필과 최종 관측을 모두 완성한 뒤 작업자가 게시한다.
+        write_json(Path(home) / FINAL_OBSERVATION, observation)
+        return
     from review_store import publish_observation
     publish_observation(SimpleNamespace(root=Path(profile_path).parent.parent),
                         dict(id=profile["jobId"], namespace=profile["namespace"], subjectId=profile["subjectId"]),

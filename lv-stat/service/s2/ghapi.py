@@ -227,3 +227,12 @@ def get_all(path, max_pages=10, *, strict=False):
 def q(s):
     """검색어·쿼리 값을 URL 인코딩한다."""
     return urllib.parse.quote(str(s), safe="")
+
+
+def sleep_until_reset(reset_epoch):
+    """서버의 재시도 시각까지 짧게 나눠 잔다. OS에는 유한한 초만 넘긴다."""
+    while True:
+        remaining = reset_epoch - int(time.time()) + 1
+        _sleep(min(60, max(1, remaining)))
+        if time.time() >= reset_epoch:
+            return
