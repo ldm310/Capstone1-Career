@@ -1,4 +1,5 @@
 """공개 개인 계정의 소유 레포, 작성 커밋 및 작성 PR이 가리키는 레포를 찾는다."""
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from itertools import chain
 import re
@@ -42,12 +43,22 @@ def _public(repo):
     return not repo['private'] and repo.get('visibility', 'public') == 'public'
 
 
-def _search_page(body):
-    if (not isinstance(body, dict) or body.get('incomplete_results') is not False
-            or type(body.get('total_count')) is not int or body['total_count'] < 0
-            or not isinstance(body.get('items'), list)):
-        raise G.GitHubError(INCOMPLETE)
-    return body['total_count'], body['items']
+class _IncompletePage(G.GitHubError):
+    """정상 형식의 검색 응답이 재시도 뒤에도 불완전해 구간 분할이 필요하다."""
+
+
+def _request_search_page(path):
+    for attempt in range(G.RETRY_LIMIT + 1):
+        body, headers = G.request(path)
+        if (not isinstance(body, dict) or type(body.get('incomplete_results')) is not bool
+                or type(body.get('total_count')) is not int or body['total_count'] < 0
+                or not isinstance(body.get('items'), list)):
+            raise G.GitHubError(INCOMPLETE)
+        if not body['incomplete_results']:
+            return (body['total_count'], body['items']), headers
+        if attempt < G.RETRY_LIMIT:
+            G._sleep(2 ** attempt)
+    raise _IncompletePage(INCOMPLETE)
 
 
 def _timestamp(item, commits):
@@ -65,6 +76,45 @@ def _utc_stamp(value):
     return value.isoformat(timespec='seconds').replace('+00:00', 'Z')
 
 
+def _item_key(item, commits):
+    if not isinstance(item, dict):
+        raise G.GitHubError(INCOMPLETE)
+    if commits:
+        repo = item.get('repository')
+        if not isinstance(repo, dict) or not isinstance(item.get('sha'), str) or not item['sha']:
+            raise G.GitHubError(INCOMPLETE)
+        return (_full_name(repo).lower(), item['sha'])
+    if type(item.get('id')) is not int:
+        raise G.GitHubError(INCOMPLETE)
+    return item['id']
+
+
+def _read_window(path, low, high, commits):
+    """완전한 구간만 방문용으로 돌려준다. 분할할 때는 확인된 총계와 최신 표본만 남긴다."""
+    count = newest = None
+    with closing(G.pages(path, fetch=_request_search_page)) as pages:
+        try:
+            count, first = next(pages)
+            if low is None and first:
+                newest = first[0]
+            if count <= SEARCH_LIMIT:
+                found = {}
+                for page_count, rows in chain([(count, first)], pages):
+                    if page_count != count or len(found) + len(rows) > count:
+                        raise G.GitHubError(INCOMPLETE)
+                    for item in rows:
+                        key = _item_key(item, commits)
+                        if key in found or (low is not None and not low <= _timestamp(item, commits) <= high):
+                            raise G.GitHubError(INCOMPLETE)
+                        found[key] = item
+                if len(found) != count:
+                    raise G.GitHubError(INCOMPLETE)
+                return count, None, found.values()
+        except _IncompletePage:
+            pass
+    return count, newest, None
+
+
 def _search(login, resource, visit):
     """각각 1,000건 이하인 시간 구간에서 모든 쪽의 고유 항목 수를 검색 총계와 대조한다."""
     commits = resource == 'commits'
@@ -74,53 +124,43 @@ def _search(login, resource, visit):
     def path(term, order='desc', size=100):
         return f'search/{resource}?q={G.q(term)}&sort={sort}&order={order}&per_page={size}'
 
+    def boundary(order):
+        (count, items), _ = _request_search_page(path(query, order, 1))
+        if len(items) != min(count, 1):
+            raise G.GitHubError(INCOMPLETE)
+        return count, items[0] if items else None
+
     def scan(low=None, high=None):
         term = query
         if low is not None:
             term += f' {sort}:{_utc_stamp(low)}..{_utc_stamp(high)}'
-        pages = G.pages(path(term))
-        count, items = _search_page(next(pages))
-        if count > SEARCH_LIMIT:
-            if low is None:
-                # 계정 생성 전·현재보다 미래의 커밋도 있으므로 실제 양 끝을 조회한다.
-                oldest_count, oldest = _search_page(G.request(path(term, 'asc', 1))[0])
-                if oldest_count != count or not oldest or not items:
-                    raise G.GitHubError(INCOMPLETE)
-                low, high = _timestamp(oldest[0], commits), _timestamp(items[0], commits)
-            pages.close()
-            del items  # 중첩된 구간마다 큰 커밋·PR 응답 본문을 쌓지 않는다.
-            if low >= high:
-                raise G.GitHubError(INCOMPLETE)
-            middle = (low + (high - low) / 2).replace(microsecond=0)
-            left = scan(low, middle)
-            right = scan(middle + timedelta(seconds=1), high)
-            if left + right != count:
-                raise G.GitHubError(INCOMPLETE)
+        count, newest, rows = _read_window(path(term), low, high, commits)
+        if rows is not None:
+            for item in rows:
+                visit(item)
             return count
 
-        seen = set()
-        for page_count, rows in chain([(count, items)], map(_search_page, pages)):
-            if page_count != count:
+        if low is None:
+            # 전체 검색의 첫 페이지가 끝내 불완전하면 최신 시각·총계도 새로 확인한다.
+            if count is None:
+                count, newest = boundary('desc')
+            oldest_count, oldest = boundary('asc')
+            if oldest_count != count:
                 raise G.GitHubError(INCOMPLETE)
-            for item in rows:
-                if not isinstance(item, dict):
+            if count == 0:
+                return 0
+            low, high = _timestamp(oldest, commits), _timestamp(newest, commits)
+            if low == high:
+                if scan(low, high) != count:
                     raise G.GitHubError(INCOMPLETE)
-                if commits:
-                    repo = item.get('repository')
-                    if not isinstance(repo, dict) or not isinstance(item.get('sha'), str) or not item['sha']:
-                        raise G.GitHubError(INCOMPLETE)
-                    key = (_full_name(repo).lower(), item['sha'])
-                else:
-                    key = item.get('id')
-                    if type(key) is not int:
-                        raise G.GitHubError(INCOMPLETE)
-                if key in seen:
-                    raise G.GitHubError(INCOMPLETE)
-                seen.add(key)
-                visit(item)
-        if len(seen) != count:
+                return count
+        if low >= high:
             raise G.GitHubError(INCOMPLETE)
-        return count
+        middle = (low + (high - low) / 2).replace(microsecond=0)
+        total = scan(low, middle) + scan(middle + timedelta(seconds=1), high)
+        if count is not None and total != count:
+            raise G.GitHubError(INCOMPLETE)
+        return total
 
     scan()
 

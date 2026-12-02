@@ -224,15 +224,16 @@ def api_path(url):
     return url[len(prefix):]
 
 
-def pages(path, max_pages=None):
-    """페이지 원문을 차례로 읽는다. None은 마지막 페이지까지이며 잘못된 다음 링크는 실패다."""
+def pages(path, max_pages=None, *, fetch=None):
+    """같은 출처의 다음 링크를 따른다. fetch는 한 페이지의 본문과 최종 헤더를 함께 돌려준다."""
+    fetch = request if fetch is None else fetch
     url = _url(path)
     visited = set()
     while max_pages is None or len(visited) < max_pages:
         if url in visited or _origin(url) != _origin(_base()):
             raise GitHubError("GitHub의 다음 페이지 주소가 올바르지 않습니다")
         visited.add(url)
-        body, headers = request(url)
+        body, headers = fetch(url)
         yield body
         link = _next_link(headers.get("link"))
         if link is None:
