@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { LinkButton } from "@/components/shared/primitives";
 import {
   BasicLvSummary,
   type CategoryScore,
@@ -68,18 +69,31 @@ export function PostingBasicRadar({
 
 export function PostingCompetencies({
   radar,
+  radarEvidenceHref,
   items,
   focusError,
   example,
 }: {
   radar: ReactNode;
+  radarEvidenceHref?: string;
   items: FocusBar[];
   focusError?: boolean;
   example?: boolean;
 }) {
   return (
     <div className="posting-competencies">
-      <div className="posting-competency-card">{radar}</div>
+      <div className="posting-competency-card posting-radar-card">
+        {radar}
+        {radarEvidenceHref && (
+          <LinkButton
+            href={radarEvidenceHref}
+            className="posting-radar-evidence"
+            secondary
+          >
+            역량 근거
+          </LinkButton>
+        )}
+      </div>
       <section
         className="posting-competency-card"
         aria-label="공고별 세부 역량"

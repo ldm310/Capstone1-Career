@@ -102,6 +102,15 @@
   background: #fff;
   animation-delay: 100ms;
 }
+.posting-radar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.posting-radar-evidence {
+  align-self: flex-end;
+  margin-top: auto;
+}
 .posting-competency-heading,
 .posting-focus-heading {
   display: flex;

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { evidenceHref, evidenceJobId } from "@/lib/lv-evidence-navigation";
 import { signInUrl } from "@/lib/login-destination";
 import { currentFindings } from "@/lib/workspace-selectors";
 import {
@@ -34,6 +35,7 @@ interface Result {
   jobId: string;
   viewer: "visitor" | "member";
   keywords: PostingKeyword[];
+  exampleKeywords?: boolean;
   sourceCount: number;
   rows: PersonalKeyword[];
   error?: string;
@@ -292,6 +294,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
         jobId,
         viewer: "visitor",
         keywords,
+        exampleKeywords: keywordData?.data.source === "EXAMPLE",
         rows: [],
         sourceCount: 0,
         focus:
@@ -396,6 +399,16 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
   // 분석 결과로 계산한 답(LV_STAT)은 공고 문장과 관계없이 우리 줄 기록에서 나온다. 그래서 공고 문장 키워드를 읽지 못했거나
   // 분류된 문장이 없다는 줄은 보이지 않는다.
   const fromAnalysis = current?.saved?.source === "LV_STAT";
+  const radarEvidenceHref =
+    fromAnalysis &&
+    current.sourceCount > 0 &&
+    !current.exampleKeywords &&
+    !job.dummy &&
+    !params.has("demo") &&
+    evidenceJobId(params.getAll("job")) === jobId &&
+    current.saved?.sources.every((source) => !source.simulated)
+      ? evidenceHref(jobId)
+      : undefined;
   const highlighted = postingHighlight(job, current?.keywords ?? []);
   const requiredCategories = skillCategories
     .filter(({ code }) =>
@@ -416,6 +429,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
       ) : (
         <>
           <PostingCompetencies
+            radarEvidenceHref={radarEvidenceHref}
             radar={
               current.saved ? (
                 <SavedLevelRadar
