@@ -129,7 +129,7 @@ export async function mockComparison(
   await page.route("**/api/jobs/focus?*", (r) =>
     r.fulfill({
       json: {
-        items: Array.from({ length: 6 }, (_, index) => ({
+        items: Array.from({ length: 3 }, (_, index) => ({
           seq: index + 1,
           focus: `합성 세부 역량 ${index + 1}`,
           criterion: "합성 기준",
@@ -156,7 +156,11 @@ export async function mockComparison(
   ];
   await page.route("**/api/jobs/my-levels?*", (r) => {
     const source = fixture.source ?? "LV_STAT";
-    if (source === "NONE") return r.fulfill({ status: 503, json: {} });
+    if (source === "NONE")
+      return r.fulfill({
+        status: 503,
+        json: { error: "사용자 LV 저장소 미연결" },
+      });
     return r.fulfill({
       json: {
         source,

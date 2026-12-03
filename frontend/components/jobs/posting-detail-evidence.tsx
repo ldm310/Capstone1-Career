@@ -190,16 +190,18 @@ export function PostingDetailEvidence({
         {state.status === "no_analysis" && (
           <Link href="/analysis">분석 화면으로</Link>
         )}
-        {state.status === "error" &&
-          (state.httpStatus === 401 ? (
-            <Link href={signInUrl(detailEvidenceHref(jobId))}>로그인하기</Link>
-          ) : (
-            state.httpStatus !== 403 && (
-              <button type="button" onClick={() => run("read")}>
-                다시 확인
-              </button>
-            )
-          ))}
+        {state.status === "error" && state.httpStatus === 401 && (
+          <Link href={signInUrl(detailEvidenceHref(jobId))}>로그인하기</Link>
+        )}
+        {(state.status === "unavailable" ||
+          state.status === "changed" ||
+          (state.status === "error" &&
+            state.httpStatus !== 401 &&
+            state.httpStatus !== 403)) && (
+          <button type="button" onClick={() => run("read")}>
+            다시 확인
+          </button>
+        )}
       </div>
     );
   const item = state.items.find((i) => i.seq === selected) ?? state.items[0];

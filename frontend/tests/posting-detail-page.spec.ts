@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import type {
   PostingDetailEvaluation,
@@ -47,6 +48,9 @@ const items: PostingDetailItem[] = [
   },
 ];
 const completed: PostingDetailEvaluation = { jobId, status: "complete", items };
+const zeroExplanation = "분석 자료에서 해당 기준의 근거를 확인하지 못했어요.";
+const recheck = (page: Page) =>
+  card(page).getByRole("button", { name: "다시 확인" });
 const card = (page: Page) =>
   page.getByRole("region", { name: "공고별 세부 역량" });
 const switchJob = (page: Page) =>
@@ -86,6 +90,12 @@ for (const width of [375, 1440]) {
         card(page).getByRole("meter", { name: item.focus }),
       ).toHaveAttribute("aria-valuenow", String(item.score));
     }
+    await expect(
+      card(page).getByRole("meter", { name: criteria[0].focus }),
+    ).toHaveAccessibleDescription(zeroExplanation);
+    await expect(
+      card(page).getByText(zeroExplanation, { exact: true }),
+    ).toHaveCount(1);
     const link = card(page).getByRole("link", { name: "역량 근거" });
     await expect(link).toHaveAttribute("href", route);
     await expect(
@@ -101,6 +111,14 @@ for (const width of [375, 1440]) {
       expect(gap).toBeLessThanOrEqual(32);
     }
     await page.evaluate(() => document.fonts.ready);
+    expect(
+      (
+        await new AxeBuilder({ page })
+          .include(".posting-detail-card")
+          .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+          .analyze()
+      ).violations,
+    ).toEqual([]);
     await card(page).screenshot({ path: info.outputPath("detail-gauge.png") });
     await link.click();
     await expect(page).toHaveURL(route);
@@ -244,7 +262,9 @@ test("PDF 추출만 있는 회원은 세부 기준에서 GitHub 코드 분석 �
   await setup(page);
   let codeReady = false;
   await page.route("**/api/jobs/my-levels?*", (r) =>
-    codeReady ? r.fallback() : r.fulfill({ status: 503, json: {} }),
+    codeReady
+      ? r.fallback()
+      : r.fulfill({ status: 503, json: { error: "사용자 LV 저장소 미연결" } }),
   );
   const doc = "00000000-0000-4000-8000-000000000003";
   await page.route("**/api/career", (r) =>
@@ -322,6 +342,7 @@ test("비회원·모의 자료·미등록·공고 내용 탭과 세부 기준 �
       }),
     ).toBeAttached();
     await expect(card(page).getByRole("link")).toHaveCount(0);
+    await expect(card(page).getByText(zeroExplanation)).toHaveCount(0);
   }
   expect(requests).toEqual([]);
 });
@@ -487,7 +508,10 @@ test("차단·작업자 중단·설정 꺼짐과 조회 실패를 0점으로 처
     await expect(card(page)).toContainText(message);
     await expect(card(page).getByRole("meter")).toHaveCount(0);
     await expect(card(page).getByRole("link")).toHaveCount(0);
-    await expect(card(page).getByRole("button")).toHaveCount(0);
+    await expect(card(page).getByText(zeroExplanation)).toHaveCount(0);
+    await expect(card(page).getByRole("button")).toHaveCount(
+      status === "unavailable" ? 1 : 0,
+    );
   }
   expect(methods).toEqual(scenarios.map(() => "GET"));
 });
@@ -685,4 +709,335 @@ test("다른 탭에서 회원이 바뀌면 창 복귀 때 이전 선택과 초�
     }
   }
   expect(new Set(methods)).toEqual(new Set(["GET"]));
+});
+
+for (const failure of [
+  "503",
+  "형식 오류",
+  "기준 누락",
+  "LV 장애",
+  "LV 503",
+  "LV 출처 누락",
+] as const) {
+  test(`${failure}에서 카드로 현재 기준과 LV 출처를 다시 확인해야 점수를 표시한다`, async ({
+    page,
+  }) => {
+    await setup(page);
+    let failed = true;
+    const methods: string[] = [];
+    await page.route(
+      failure.startsWith("LV")
+        ? "**/api/jobs/my-levels?*"
+        : "**/api/jobs/focus?*",
+      (r) => {
+        if (!failed) return r.fallback();
+        if (failure === "LV 출처 누락")
+          return r.fulfill({
+            json: {
+              source: "LV_STAT",
+              levels: [],
+              sources: [{ kind: "GITHUB" }],
+            },
+          });
+        if (failure === "형식 오류") return r.fulfill({ json: {} });
+        if (failure === "기준 누락")
+          return r.fulfill({
+            json: { items: [{ seq: 1, focus: "합성 항목" }] },
+          });
+        return r.fulfill({
+          status: failure.endsWith("503") ? 503 : 502,
+          json: {},
+        });
+      },
+    );
+    await page.route(endpoint, (r) => {
+      methods.push(r.request().method());
+      return r.fulfill({ json: { evaluation: completed } });
+    });
+    await openPostingEvidenceHarness(page, harness, entry);
+    await expect(card(page)).toContainText(
+      failure.startsWith("LV") ? "LV를 불러오지 못" : "세부 역량을 불러오지 못",
+    );
+    await expect(recheck(page)).toBeVisible();
+    expect(methods).toEqual([]);
+    failed = false;
+    await recheck(page).press("Enter");
+    await expect(card(page).getByRole("meter")).toHaveCount(2);
+    expect(methods).toEqual(["GET"]);
+  });
+}
+
+for (const rejection of [409, 503]) {
+  test(`접수 ${rejection} 뒤 다시 확인 한 번으로 조회하고 비어 있을 때만 접수한다`, async ({
+    page,
+  }) => {
+    await setup(page);
+    await page.clock.install();
+    const methods: string[] = [];
+    let available = false;
+    await page.route(endpoint, (r) => {
+      const method = r.request().method();
+      methods.push(method);
+      if (method === "POST" && !available)
+        return r.fulfill({
+          status: rejection,
+          json: { error: "평가 대기가 많아요. 잠시 뒤 다시 시도해 주세요." },
+        });
+      return r.fulfill({
+        json: {
+          evaluation: {
+            jobId,
+            status: method === "POST" ? "queued" : "absent",
+            items: criteria,
+          },
+        },
+      });
+    });
+    await openPostingEvidenceHarness(page, harness, entry);
+    await expect(recheck(page)).toBeVisible();
+    await page.clock.fastForward(20000);
+    expect(methods).toEqual(["GET", "POST"]);
+    available = true;
+    await recheck(page).click();
+    await expect(card(page)).toContainText("평가 대기 중");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(card(page)).toContainText("평가 전");
+    expect(methods).toEqual(["GET", "POST", "GET", "POST", "GET"]);
+  });
+}
+
+test("접수 응답이 유실되면 현재 상태를 조회하고 이미 접수된 평가는 재요청하지 않는다", async ({
+  page,
+}) => {
+  await setup(page);
+  const methods: string[] = [];
+  let accepted = false;
+  await page.route(endpoint, (r) => {
+    const method = r.request().method();
+    methods.push(method);
+    if (method === "POST") {
+      accepted = true;
+      return r.abort("connectionreset");
+    }
+    return r.fulfill({
+      json: {
+        evaluation: {
+          jobId,
+          status: accepted ? "running" : "absent",
+          items: criteria,
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(recheck(page)).toBeVisible();
+  await recheck(page).click();
+  await expect(card(page)).toContainText("평가 중이에요");
+  expect(methods).toEqual(["GET", "POST", "GET"]);
+});
+
+test("같은 GitHub 분석 시각에 PDF 문맥이 바뀌면 새 문맥만 한 번 접수한다", async ({
+  page,
+}) => {
+  await setup(page);
+  const methods: string[] = [];
+  let contextKey = "a".repeat(64);
+  await page.route(endpoint, (r) => {
+    const method = r.request().method();
+    methods.push(method);
+    const first = methods.length === 1;
+    return r.fulfill({
+      json: {
+        evaluation: {
+          jobId,
+          contextKey,
+          analyzedAt: "2026-01-03T00:00:00Z",
+          status: first ? "complete" : method === "POST" ? "queued" : "absent",
+          items: first ? items : criteria,
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(card(page).getByRole("meter")).toHaveCount(2);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(card(page)).toContainText("평가 전");
+  contextKey = "b".repeat(64);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(card(page)).toContainText("평가 대기 중");
+  await expect(card(page).getByRole("meter")).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(card(page)).toContainText("평가 전");
+  expect(methods).toEqual(["GET", "GET", "GET", "POST", "GET"]);
+});
+
+for (const location of ["카드", "근거"] as const) {
+  test(`${location}에서 작업자·분석 변경 안내 후 조회만으로 완료 결과를 복구한다`, async ({
+    page,
+  }) => {
+    await setup(page);
+    const methods: string[] = [];
+    let recovered = false;
+    await page.route(endpoint, (r) => {
+      methods.push(r.request().method());
+      return r.fulfill({
+        json: {
+          evaluation: recovered
+            ? completed
+            : {
+                jobId,
+                status: "unavailable",
+                message: "기준이나 분석 자료가 바뀌었어요.",
+                items: criteria,
+              },
+        },
+      });
+    });
+    await openPostingEvidenceHarness(
+      page,
+      harness,
+      location === "카드" ? entry : route,
+    );
+    const message =
+      location === "카드" ? card(page) : page.locator(".evidence-message");
+    await expect(message).toContainText("분석 자료가 바뀌었어요.");
+    const recover = message.getByRole("button", { name: "다시 확인" });
+    await expect(recover).toBeVisible();
+    recovered = true;
+    await recover.press("Enter");
+    if (location === "카드")
+      await expect(card(page).getByRole("meter")).toHaveCount(2);
+    else await expect(page.locator(".evidence-detail")).toContainText("0점");
+    expect(
+      methods.filter((method) => method === "GET").length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(methods).not.toContain("POST");
+  });
+}
+
+test("진행 중 조회 오류에서 다시 확인하면 완료 점수만 읽는다", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.clock.install();
+  const methods: string[] = [];
+  let recovered = false;
+  await page.route(endpoint, (r) => {
+    methods.push(r.request().method());
+    if (methods.length === 1)
+      return r.fulfill({
+        json: { evaluation: { jobId, status: "queued", items: criteria } },
+      });
+    if (!recovered) return r.fulfill({ status: 503, json: {} });
+    return r.fulfill({ json: { evaluation: completed } });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(card(page)).toContainText("평가 대기 중");
+  await page.clock.fastForward(5000);
+  await expect(recheck(page)).toBeVisible();
+  await page.clock.fastForward(15000);
+  expect(methods).toEqual(["GET", "GET"]);
+  recovered = true;
+  await recheck(page).click();
+  await expect(card(page).getByRole("meter")).toHaveCount(2);
+  expect(methods).toEqual(["GET", "GET", "GET"]);
+});
+
+test("진행 상태를 읽는 사이 자료가 바뀌면 새 지문의 평가를 한 번만 접수한다", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.clock.install();
+  let key = "1".repeat(64);
+  const methods: string[] = [];
+  await page.route(endpoint, (r) => {
+    const method = r.request().method();
+    methods.push(method);
+    const status =
+      methods.length === 1 || method === "POST" ? "queued" : "absent";
+    return r.fulfill({
+      json: { evaluation: { jobId, status, contextKey: key, items: criteria } },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(card(page)).toContainText("평가 대기 중");
+  key = "2".repeat(64);
+  await page.clock.fastForward(5000);
+  await expect
+    .poll(() => methods.slice())
+    .toEqual(["GET", "GET", "GET", "POST"]);
+  await expect(card(page)).toContainText("평가 대기 중");
+  await page.clock.fastForward(5000);
+  await expect(card(page)).toContainText("평가 전");
+  expect(methods).toEqual(["GET", "GET", "GET", "POST", "GET"]);
+});
+
+test("접수 응답을 기다리는 중 창에 복귀해도 같은 문맥을 자동 재전송하지 않는다", async ({
+  page,
+}) => {
+  await setup(page);
+  const sent = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const methods: string[] = [];
+  await page.route(endpoint, async (r) => {
+    const method = r.request().method();
+    methods.push(method);
+    if (method === "POST") {
+      sent.resolve();
+      await finish.promise;
+    }
+    return r.fulfill({
+      json: {
+        evaluation: {
+          jobId,
+          status: method === "POST" ? "queued" : "absent",
+          items: criteria,
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await sent.promise;
+  try {
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(
+      card(page).getByRole("button", { name: "평가 시작" }),
+    ).toBeVisible();
+    expect(methods).toEqual(["GET", "POST", "GET"]);
+  } finally {
+    finish.resolve();
+  }
+});
+
+test("폴링 중 새 문맥이 발견돼도 현재 로그인과 출처를 잃으면 접수하지 않는다", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.clock.install();
+  const methods: string[] = [];
+  await page.route(endpoint, (r) => {
+    methods.push(r.request().method());
+    const first = methods.length === 1;
+    return r.fulfill({
+      json: {
+        evaluation: {
+          jobId,
+          status: first ? "queued" : "absent",
+          contextKey: (first ? "1" : "2").repeat(64),
+          items: criteria,
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(card(page)).toContainText("평가 대기 중");
+  await page.route("**/api/account", (r) =>
+    r.fulfill({ json: { user: null, guest: false } }),
+  );
+  await page.clock.fastForward(5000);
+  await expect(
+    page.getByRole("heading", { name: "개인 역량 분석", exact: true }),
+  ).toBeVisible();
+  expect(methods).toEqual(["GET", "GET"]);
+  await expect(card(page).getByRole("meter")).toHaveCount(0);
 });

@@ -74,7 +74,6 @@ export function PostingCompetencies({
   detailEvidenceHref,
   evaluationStatus,
   items,
-  focusError,
   example,
 }: {
   radar: ReactNode;
@@ -82,7 +81,6 @@ export function PostingCompetencies({
   detailEvidenceHref?: string;
   evaluationStatus?: ReactNode;
   items: FocusBar[];
-  focusError?: boolean;
   example?: boolean;
 }) {
   return (
@@ -134,6 +132,9 @@ export function PostingCompetencies({
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={score}
+                    aria-describedby={
+                      score === 0 ? `posting-score-note-${seq}` : undefined
+                    }
                   >
                     <span
                       style={
@@ -146,15 +147,20 @@ export function PostingCompetencies({
                   </div>
                 )}
                 <p>{criterion}</p>
+                {score === 0 && (
+                  <p id={`posting-score-note-${seq}`}>
+                    분석 자료에서 해당 기준의 근거를 확인하지 못했어요.
+                  </p>
+                )}
               </li>
             ))}
           </ol>
         ) : (
-          <p className="posting-competency-empty">
-            {focusError
-              ? "세부 역량을 불러오지 못했어요."
-              : "이 공고의 세부 역량이 아직 등록되지 않았어요."}
-          </p>
+          !evaluationStatus && (
+            <p className="posting-competency-empty">
+              이 공고의 세부 역량이 아직 등록되지 않았어요.
+            </p>
+          )
         )}
         {evaluationStatus}
         {detailEvidenceHref && (

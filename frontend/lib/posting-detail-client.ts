@@ -137,9 +137,13 @@ export function usePostingDetail(
     criteria,
     memberId,
     verifySession,
+    recheckUnconfirmed = false,
+    refreshComparison,
   }: {
     criteria?: PostingFocus[];
     memberId?: string;
+    recheckUnconfirmed?: boolean;
+    refreshComparison?: () => void;
     verifySession?: (signal: AbortSignal) => Promise<void>;
   } = {},
 ) {
@@ -151,7 +155,7 @@ export function usePostingDetail(
     memberId?: string;
     view: DetailView;
   }>();
-  const visited = useRef(new Set<string>());
+  const submissions = useRef(new Map<string, "unconfirmed" | "confirmed">());
   const act = useRef<(action: Action) => void>(() => {});
   useEffect(() => {
     if (!jobId) return;
@@ -163,6 +167,7 @@ export function usePostingDetail(
     let timer: number | undefined;
     let busy = false;
     let current: DetailView = loading;
+    let context: string | undefined;
     const comparison = !!criteria && !!memberId;
     function publish(next: DetailView) {
       current = next;
@@ -170,6 +175,9 @@ export function usePostingDetail(
     }
     async function request(action: Action) {
       const post = action !== "read";
+      // POST의 응답을 잃거나 창 복귀로 요청을 취소해도 바로 재전송하지 않는다.
+      if (post && context && !submissions.current.has(context))
+        submissions.current.set(context, "unconfirmed");
       const response = await fetch(
         post ? endpoint : endpoint + "?" + new URLSearchParams({ jobId: id }),
         {
@@ -189,43 +197,66 @@ export function usePostingDetail(
           response.status === 503
             ? await response.json().catch(() => null)
             : null;
-        return { view: httpError(response.status, body?.error) };
+        return httpError(response.status, body?.error);
       }
       const { evaluation }: PostingDetailResponse = await response.json();
       if (evaluation?.jobId !== id) throw new Error();
-      return {
-        view: view(evaluation, criteria),
-        analyzedAt: evaluation.analyzedAt,
-      };
+      const next = view(evaluation, criteria);
+      if (!signal.aborted && criteria && memberId) {
+        if (
+          evaluation.contextKey !== undefined &&
+          (typeof evaluation.contextKey !== "string" ||
+            !/^[a-f0-9]{64}$/.test(evaluation.contextKey))
+        )
+          throw new Error();
+        context = JSON.stringify([
+          id,
+          memberId,
+          evaluation.contextKey ?? [
+            evaluation.analyzedAt,
+            criteria.map(({ seq, focus, criterion }) => [
+              seq,
+              focus,
+              criterion,
+            ]),
+          ],
+        ]);
+        if (
+          ["queued", "running", "complete", "failed", "blocked"].includes(
+            next.status,
+          )
+        )
+          submissions.current.set(context, "confirmed");
+      }
+      return next;
     }
     async function load(action: Action, initial = false) {
       if (busy || signal.aborted) return;
       busy = true;
       window.clearTimeout(timer);
       try {
-        const [firstReply] = await Promise.all([request(action), sessionCheck]);
-        let reply = firstReply;
+        const previousContext = context;
+        let [next] = await Promise.all([request(action), sessionCheck]);
         if (signal.aborted) return;
-        if (initial && criteria && memberId) {
-          const context = JSON.stringify([
-            id,
-            memberId,
-            reply.analyzedAt,
-            criteria.map(({ seq, focus, criterion }) => [
-              seq,
-              focus,
-              criterion,
-            ]),
-          ]);
-          const firstVisit = !visited.current.has(context);
-          visited.current.add(context);
-          if (firstVisit && reply.view.status === "absent") {
-            reply = await request("start");
+        // 폴링 중 자료나 회원이 바뀌면 접수와 점수 표시 전에 현재 자격과 기준을 다시 읽는다.
+        if (
+          action === "read" &&
+          previousContext &&
+          previousContext !== context &&
+          refreshComparison
+        ) {
+          refreshComparison();
+          return;
+        }
+        if (initial && next.status === "absent" && context) {
+          const previous = submissions.current.get(context);
+          if (!previous || (previous === "unconfirmed" && recheckUnconfirmed)) {
+            next = await request("start");
             if (signal.aborted) return;
           }
         }
-        publish(reply.view);
-        if (reply.view.status === "queued" || reply.view.status === "running")
+        publish(next);
+        if (next.status === "queued" || next.status === "running")
           timer = window.setTimeout(() => void load("read"), 5000);
       } catch {
         if (!signal.aborted) publish(httpError());
@@ -262,7 +293,15 @@ export function usePostingDetail(
       window.removeEventListener("career:account", refresh);
       window.removeEventListener("focus", refresh);
     };
-  }, [jobId, criteria, memberId, generation, verifySession]);
+  }, [
+    jobId,
+    criteria,
+    memberId,
+    generation,
+    verifySession,
+    recheckUnconfirmed,
+    refreshComparison,
+  ]);
   return {
     state:
       result &&
