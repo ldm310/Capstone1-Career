@@ -109,7 +109,10 @@
 
 ### Task 6: 통합 검증·독립 전체 리뷰·비용 승인·스테이징 전달
 
+**통합 시험 구현 파일:** `frontend/tests/posting-detail-worker-contract.spec.ts`, `lv-stat/service/tests/detail_integration_driver.py`(필요할 때만), `frontend/playwright.contract.config.ts`의 해당 시험 등록. 구현 담당에게 맡기는 범위는 이 첫 단계의 합성 교차 언어 시험뿐이며, 나머지 전체 리뷰·승인·릴리스는 controller가 맡는다. 제품 로직의 추가 결함은 원 소유자에게 돌려 수정·리뷰한다.
+
 - [ ] 각 Task 독립 spec+quality 리뷰/수정 후 통합. 공유 프로토콜의 TS producer→SQLite→PythonfakeLLM→TS consumer를 합성 end-to-end 시험으로 검증. 삭제/기준변경/중복예약/재시작/실패retry·budget경계는 실제 로컬 SQLite로 검증한다.
+- [ ] 교차 언어 시험은 기존 단위 시험을 복제하지 않고 실제 TS API가 만든 패킷·큐를 실제 Python 모듈이 읽고, fake 모델 결과를 TS API가 실제 표시용 근거로 읽는 왕복을 검증한다. 합성 본인 프로필·현존 PDF Airflow 정규화·공고 기준으로 완료 점수/출처 일치와 반복 GET/POST 무과금 확인. 중지 중 GET→복구 및 예산 증액만으로 무실행→명시 retry의 새 예약도 양쪽 모듈을 통해 확인한다. 테스트 child에는 실키/실DB환경을 전달하지 않고 합성 경로·더미 키만 사용한다. root 전체 Python 시험과 subprocess 실행 슬롯을 조율한다.
 - [ ] 관련 프론트 전체contract/e2e, typecheck/lint/build, Python3.12→3.10 전체suite 직렬, 배포shell/CI정의 검사. 기존 동작에 대한 새 회귀만 추가시험, 같은코드통과시험의 반복은피한다.
 - [ ] 코드·모의검증·실제프롬프트의보수비용이준비되면 사용자에게새유료검증의모델/횟수/최대비용/누계상한을알리고승인요청. 승인전off/0유지; 승인없이는실호출완료를주장하지않는다. 승인된범위만호출하고비용확인. 테스트는합성자료로하고운영DB쓰기금지.
 - [ ] broad whole-branch review once; concrete issues owner fixes/re-review. exactHEAD 검증 후 기존승인 feature/career-lv push→PR/develop merge→CI/CD 성공 확인. main·workflow_dispatch·직접EC2금지. 변경된배포의스테이징실화면·인증/공고별점수근거·기존LV버튼확인, 비용승인에따른스위치상태명시.
