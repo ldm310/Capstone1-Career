@@ -1,0 +1,466 @@
+import { expect, test, type Page } from "@playwright/test";
+import type {
+  PostingDetailEvaluation,
+  PostingDetailItem,
+} from "@/types/posting-detail";
+import {
+  buildPostingEvidenceHarness,
+  mockComparison,
+  openPostingEvidenceHarness,
+} from "./helpers/posting-evidence-harness";
+
+const jobId = "be:73";
+const entry = "/jobs?job=be%3A73&view=stats";
+const route = "/comparison/detail-evidence?jobId=be%3A73";
+const endpoint = "**/api/lv-stat/posting-detail*";
+const criteria = [
+  { seq: 1, focus: "합성 항목 가", criterion: "합성 평가 기준 가" },
+  { seq: 2, focus: "합성 항목 나", criterion: "합성 평가 기준 나" },
+];
+const items: PostingDetailItem[] = [
+  {
+    ...criteria[1],
+    score: 100,
+    coverage: "full",
+    gaps: [],
+    evidence: [
+      {
+        id: "e0001",
+        kind: "code_metric",
+        category: "B",
+        label: "합성 측정값",
+        value: 12,
+        level: 2,
+        unit: "개",
+        sources: [
+          { name: "합성 출처", href: "https://github.com/example/example" },
+        ],
+      },
+    ],
+  },
+  {
+    ...criteria[0],
+    score: 0,
+    coverage: "none",
+    gaps: ["직접 구현한 근거"],
+    evidence: [],
+  },
+];
+const completed: PostingDetailEvaluation = { jobId, status: "complete", items };
+const card = (page: Page) =>
+  page.getByRole("region", { name: "공고별 세부 역량" });
+const switchJob = (page: Page) =>
+  page.evaluate(() => {
+    history.pushState(null, "", "?job=be%3A74&view=stats");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+let harness: Awaited<ReturnType<typeof buildPostingEvidenceHarness>>;
+test.beforeAll(async () => {
+  harness = await buildPostingEvidenceHarness(true);
+});
+async function setup(
+  page: Page,
+  fixture: Parameters<typeof mockComparison>[1] = {},
+  focus = criteria,
+) {
+  await mockComparison(page, fixture);
+  await page.route("**/api/jobs/focus?*", (r) =>
+    r.fulfill({ json: { items: focus } }),
+  );
+}
+
+for (const width of [375, 1440]) {
+  test(`${width}px에서 0점과 100점을 기준별로 표시하고 같은 공고의 근거와 비교 화면을 오간다`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await setup(page);
+    const methods: string[] = [];
+    await page.route(endpoint, (r) => {
+      methods.push(r.request().method());
+      return r.fulfill({ json: { evaluation: completed } });
+    });
+    await openPostingEvidenceHarness(page, harness, entry);
+    for (const item of items) {
+      await expect(
+        card(page).getByRole("meter", { name: item.focus }),
+      ).toHaveAttribute("aria-valuenow", String(item.score));
+    }
+    const link = card(page).getByRole("link", { name: "역량 근거" });
+    await expect(link).toHaveAttribute("href", route);
+    await expect(
+      page.getByRole("link", { name: "역량 근거", exact: true }),
+    ).toHaveCount(2);
+    const outer = (await card(page).boundingBox())!;
+    const inner = (await link.boundingBox())!;
+    for (const gap of [
+      outer.x + outer.width - inner.x - inner.width,
+      outer.y + outer.height - inner.y - inner.height,
+    ]) {
+      expect(gap).toBeGreaterThan(0);
+      expect(gap).toBeLessThanOrEqual(32);
+    }
+    await page.evaluate(() => document.fonts.ready);
+    await card(page).screenshot({ path: info.outputPath("detail-gauge.png") });
+    await link.click();
+    await expect(page).toHaveURL(route);
+    const first = page.getByRole("button", { name: /합성 항목 가.*0점/ });
+    await first.press("Enter");
+    const detail = page.locator(".evidence-detail");
+    await expect(detail).toContainText("합성 평가 기준 가");
+    await expect(detail).toContainText("0점");
+    await expect(detail).toContainText("직접 구현한 근거");
+    await page
+      .getByRole("button", { name: /합성 항목 나.*100점/ })
+      .press("Enter");
+    await expect(detail).toContainText("합성 평가 기준 나");
+    await expect(detail).toContainText("100점");
+    await expect(detail).toContainText("합성 측정값");
+    await expect(detail).toContainText("12개");
+    await expect(
+      detail.getByRole("link", { name: "합성 출처" }),
+    ).toHaveAttribute("href", "https://github.com/example/example");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+    await page
+      .locator("main")
+      .screenshot({ path: info.outputPath("detail-evidence.png") });
+    await page.getByRole("link", { name: "비교 화면으로" }).click();
+    await expect(page).toHaveURL(entry);
+    await expect(card(page).getByRole("meter")).toHaveCount(2);
+    expect(new Set(methods)).toEqual(new Set(["GET"]));
+  });
+}
+
+test("처음에만 예약하고 진행 중에 5초마다 조회하며 실패한 평가를 클릭으로 재시도한다", async ({
+  page,
+}) => {
+  await setup(page);
+  const requests: string[] = [];
+  let status: PostingDetailEvaluation["status"] = "absent";
+  await page.clock.install();
+  await page.route(endpoint, (r) => {
+    const req = r.request();
+    requests.push(req.method());
+    if (req.method() === "POST") {
+      expect(req.postDataJSON()).toEqual(
+        status === "failed" ? { jobId, retry: true } : { jobId },
+      );
+      status = status === "failed" ? "complete" : "queued";
+    }
+    return r.fulfill({
+      json: {
+        evaluation: {
+          jobId,
+          status,
+          items: status === "complete" ? items : criteria,
+          ...(status === "failed" && { message: "평가가 중단됐어요." }),
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(card(page)).toContainText("평가 대기 중");
+  expect(requests).toEqual(["GET", "POST"]);
+  status = "running";
+  await page.clock.fastForward(5000);
+  await expect(card(page)).toContainText("평가 중");
+  status = "failed";
+  await page.clock.fastForward(5000);
+  await expect(card(page)).toContainText("평가가 중단됐어요.");
+  await page.clock.fastForward(15000);
+  expect(requests).toEqual(["GET", "POST", "GET", "GET"]);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(card(page)).toContainText("평가가 중단됐어요.");
+  await card(page).getByRole("button", { name: "평가 다시 시도" }).click();
+  await expect(card(page).getByRole("meter")).toHaveCount(2);
+  expect(requests).toEqual(["GET", "POST", "GET", "GET", "GET", "POST"]);
+});
+
+test("창에 복귀해도 이미 접수한 평가를 다시 예약하지 않는다", async ({
+  page,
+}) => {
+  await setup(page);
+  const requests: string[] = [];
+  await page.route(endpoint, (r) => {
+    const method = r.request().method();
+    requests.push(method);
+    return r.fulfill({
+      json: {
+        evaluation: {
+          jobId,
+          status: method === "POST" ? "queued" : "absent",
+          items: criteria,
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(card(page)).toContainText("평가 대기 중");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => requests.length).toBe(3);
+  await expect(card(page)).toContainText("평가 전");
+  expect(requests).toEqual(["GET", "POST", "GET"]);
+});
+
+test("공고를 바꾼 뒤 늦게 도착한 답과 기준이 교체된 답의 점수를 숨긴다", async ({
+  page,
+}) => {
+  await setup(page);
+  const delayed = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await page.route(endpoint, async (r) => {
+    const id = new URL(r.request().url()).searchParams.get("jobId");
+    if (id === jobId) {
+      started.resolve();
+      await delayed.promise;
+    }
+    await r.fulfill({
+      json: {
+        evaluation: {
+          ...completed,
+          jobId: id,
+          items:
+            id === jobId
+              ? items
+              : items.map((i) => ({ ...i, criterion: "합성 교체 기준" })),
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await started.promise;
+  await switchJob(page);
+  delayed.resolve();
+  await expect(card(page)).toContainText("기준이 바뀌었어요");
+  await expect(card(page).getByRole("meter")).toHaveCount(0);
+  await expect(card(page).getByRole("link")).toHaveCount(0);
+});
+
+test("비회원·모의 자료·미등록·공고 내용 탭과 세부 기준 없는 공고는 평가를 요청하지 않는다", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  await page.route(endpoint, (r) => {
+    requests.push(r.request().method());
+    return r.fulfill({ json: { evaluation: completed } });
+  });
+  for (const [fixture, url, member, focus] of [
+    [{}, entry, false, criteria],
+    [{ simulated: true }, entry, true, criteria],
+    [{ source: "NONE" }, entry, true, criteria],
+    [{ dummyJob: true }, entry, true, criteria],
+    [{ exampleKeywords: true }, entry, true, criteria],
+    [{}, entry, true, []],
+    [{}, "/jobs?job=be%3A73&view=posting", true, criteria],
+  ] as const) {
+    await setup(page, fixture, [...focus]);
+    await openPostingEvidenceHarness(page, harness, url, member);
+    await expect(
+      page.getByRole("heading", {
+        name: url.endsWith("posting") ? "채용 공고 상세" : "공고별 세부 역량",
+        exact: true,
+      }),
+    ).toBeAttached();
+    await expect(card(page).getByRole("link")).toHaveCount(0);
+  }
+  expect(requests).toEqual([]);
+});
+
+test("근거 직행은 조회만 수행하고 미평가·삭제·접근 불가 상태를 구별한다", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  const samples = [
+    {
+      status: 200,
+      json: { evaluation: { jobId, status: "absent", items: criteria } },
+      message: "평가 전",
+    },
+    {
+      status: 200,
+      json: { evaluation: { jobId, status: "no_analysis", items: criteria } },
+      message: "분석",
+    },
+    {
+      status: 200,
+      json: {
+        evaluation: {
+          jobId,
+          status: "unavailable",
+          items: criteria,
+          message: "평가 작업자가 연결되지 않았어요.",
+        },
+      },
+      message: "작업자가 연결되지 않았어요",
+    },
+    { status: 403, json: {}, message: "이 계정" },
+  ];
+  for (const sample of samples) {
+    await page.route(endpoint, (r) => {
+      requests.push(r.request().method());
+      return r.fulfill({ status: sample.status, json: sample.json });
+    });
+    await openPostingEvidenceHarness(page, harness, route);
+    await expect(page.locator(".evidence-message")).toContainText(
+      sample.message,
+    );
+    await expect(page.locator(".evidence-detail")).toHaveCount(0);
+  }
+  // StrictMode가 첫 마운트에 보낸 뒤 취소한 GET도 브라우저에 도달할 수 있다.
+  expect(new Set(requests)).toEqual(new Set(["GET"]));
+});
+
+test("회원이 바뀌거나 공고 내용 탭으로 이동한 후에는 늦은 조회로 평가를 접수하지 않는다", async ({
+  page,
+}) => {
+  for (const leave of ["account", "posting"] as const) {
+    await setup(page);
+    const pending = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const methods: string[] = [];
+    await page.route(endpoint, async (route) => {
+      methods.push(route.request().method());
+      started.resolve();
+      await pending.promise;
+      await route.fulfill({
+        json: { evaluation: { jobId, status: "absent", items: criteria } },
+      });
+    });
+    await openPostingEvidenceHarness(page, harness, entry);
+    await started.promise;
+    try {
+      if (leave === "account") {
+        await page.route("**/api/account", (r) =>
+          r.fulfill({ json: { user: null, guest: false } }),
+        );
+        await page.evaluate(() =>
+          window.dispatchEvent(new Event("career:account")),
+        );
+        await expect(
+          page.getByRole("heading", { name: "개인 역량 분석", exact: true }),
+        ).toBeVisible();
+      } else {
+        await page.evaluate(() => {
+          history.pushState(null, "", "?job=be%3A73&view=posting");
+          window.dispatchEvent(new PopStateEvent("popstate"));
+        });
+        await expect(card(page)).toHaveCount(0);
+      }
+    } finally {
+      pending.resolve();
+    }
+    await expect(page.getByRole("meter")).toHaveCount(0);
+    expect(methods).toEqual(["GET"]);
+  }
+});
+
+test("권한과 공고 번호를 확인하고 로그인 후 같은 세부 근거로 돌려보낸다", async ({
+  page,
+}) => {
+  await page.route("**/sign-in?*", (r) => r.fulfill({ body: "합성 로그인" }));
+  for (const [url, destination] of [
+    [route, route],
+    ["/comparison/detail-evidence?jobId=be%3A73&jobId=be%3A74", "/comparison"],
+  ]) {
+    await openPostingEvidenceHarness(page, harness, url, false);
+    await expect(page).toHaveURL(/\/sign-in\?/);
+    expect(new URL(page.url()).searchParams.get("next")).toBe(destination);
+  }
+  await openPostingEvidenceHarness(
+    page,
+    harness,
+    "/comparison/detail-evidence?jobId=be%3A0",
+  );
+  await expect(page.getByRole("link", { name: "공고 선택하기" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "비교 화면으로" }),
+  ).toHaveAttribute("href", "/comparison");
+});
+
+test("이전 회원의 근거를 지우고 세부 평가의 최신 상태만 표시한다", async ({
+  page,
+}) => {
+  await page.route(endpoint, (r) =>
+    r.fulfill({ json: { evaluation: completed } }),
+  );
+  await openPostingEvidenceHarness(page, harness, route);
+  await expect(page.locator(".evidence-detail")).toContainText(
+    "합성 평가 기준 가",
+  );
+  const pending = Promise.withResolvers<void>();
+  await page.route(endpoint, async (r) => {
+    await pending.promise;
+    await r.fulfill({
+      json: { evaluation: { jobId, status: "no_analysis", items: criteria } },
+    });
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("career:account")));
+  try {
+    await expect(page.locator(".evidence-detail")).toHaveCount(0);
+    await expect(page.getByRole("status")).toContainText("로딩 중");
+  } finally {
+    pending.resolve();
+  }
+  await expect(page.locator(".evidence-message")).toContainText(
+    "GitHub 분석 자료가 없어요",
+  );
+});
+
+test("차단·작업자 중단·설정 꺼짐과 조회 실패를 0점으로 처리하지 않는다", async ({
+  page,
+}) => {
+  await setup(page);
+  const scenarios = [
+    ["blocked", "승인된 평가 예산을 모두 사용했어요."],
+    ["unavailable", "세부 역량 평가를 준비 중이에요."],
+    ["unavailable", "평가 서비스에 연결하지 못했어요."],
+  ] as const;
+  const methods: string[] = [];
+  for (const [status, message] of scenarios) {
+    await page.route(endpoint, (r) => {
+      methods.push(r.request().method());
+      return r.fulfill({
+        json: { evaluation: { jobId, status, items: criteria, message } },
+      });
+    });
+    await openPostingEvidenceHarness(page, harness, entry);
+    await expect(card(page)).toContainText(message);
+    await expect(card(page).getByRole("meter")).toHaveCount(0);
+    await expect(card(page).getByRole("link")).toHaveCount(0);
+    await expect(card(page).getByRole("button")).toHaveCount(0);
+  }
+  expect(methods).toEqual(scenarios.map(() => "GET"));
+});
+
+test("명시적으로 재시도한 회원이 창에 복귀하면 서버에 결과가 없어도 다시 접수하지 않는다", async ({
+  page,
+}) => {
+  await setup(page);
+  let afterRetry = false;
+  const requests: string[] = [];
+  await page.route(endpoint, (r) => {
+    const method = r.request().method();
+    requests.push(method);
+    if (method === "POST") afterRetry = true;
+    return r.fulfill({
+      json: {
+        evaluation: {
+          jobId,
+          status:
+            method === "POST" ? "queued" : afterRetry ? "absent" : "failed",
+          items: criteria,
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await card(page).getByRole("button", { name: "평가 다시 시도" }).click();
+  await expect(card(page)).toContainText("평가 대기 중");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(
+    card(page).getByRole("button", { name: "평가 시작" }),
+  ).toBeVisible();
+  expect(requests).toEqual(["GET", "POST", "GET"]);
+});

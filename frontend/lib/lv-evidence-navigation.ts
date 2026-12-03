@@ -31,6 +31,10 @@ export function evidenceHref(param: JobParam) {
   );
 }
 
+export function detailEvidenceHref(jobId: string) {
+  return "/comparison/detail-evidence?" + new URLSearchParams({ jobId });
+}
+
 export function comparisonHref(param: JobParam) {
   const id = postingId(param);
   return id ? jobDetailUrl("/jobs", id, true) : "/comparison";

@@ -107,6 +107,24 @@
   flex-direction: column;
   gap: 16px;
 }
+.posting-detail-card {
+  display: flex;
+  flex-direction: column;
+}
+.posting-detail-card .posting-focus-list {
+  margin-bottom: 16px;
+}
+.posting-detail-status {
+  color: #48677e;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.posting-detail-status button {
+  color: #285570;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .posting-radar-evidence {
   align-self: flex-end;
   margin-top: auto;

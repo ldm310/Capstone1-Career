@@ -14,6 +14,13 @@ export const featureSections = {
       "공고의 요구사항에 내 분석 결과가 어떻게 반영됐는지 확인하세요.",
     tabs: [["evidence", "공고별 역량 근거"]],
   },
+  detailEvidence: {
+    path: "/comparison/detail-evidence",
+    title: "세부 역량 근거",
+    description:
+      "공고의 항목별 평가 기준과 내 점수에 반영된 근거를 확인하세요.",
+    tabs: [["detail", "세부 역량 근거"]],
+  },
   analysisEvidence: {
     path: analysisEvidenceHref,
     title: "역량 근거",

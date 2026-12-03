@@ -1,5 +1,6 @@
 import {
   analysisEvidenceHref,
+  detailEvidenceHref,
   evidenceHref,
   evidenceJobId,
 } from "./lv-evidence-navigation";
@@ -18,6 +19,10 @@ export function loginDestination(value: string | null | undefined): string {
     const url = new URL(value, "https://career.invalid");
     if (url.origin !== "https://career.invalid") return "/analysis";
     if (url.pathname === analysisEvidenceHref) return analysisEvidenceHref;
+    if (url.pathname === "/comparison/detail-evidence") {
+      const id = evidenceJobId(url.searchParams.getAll("jobId"));
+      return id ? detailEvidenceHref(id) : "/comparison";
+    }
     if (url.pathname === "/comparison/evidence") {
       const jobs = url.searchParams.getAll("job");
       if (jobs.length === 0) return url.pathname;

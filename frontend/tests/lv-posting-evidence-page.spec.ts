@@ -6,9 +6,9 @@ import type {
 } from "@/types/lv-posting-evidence";
 import {
   buildPostingEvidenceHarness,
+  mockComparison,
   openPostingEvidenceHarness,
 } from "./helpers/posting-evidence-harness";
-import { fixtureJobs } from "./public-jobs-fixture";
 
 const jobId = "be:73";
 const route = "/comparison/evidence?job=be%3A73";
@@ -484,85 +484,6 @@ for (const width of [1440, 390, 320]) {
       });
     },
   );
-}
-
-type ComparisonFixture = {
-  source?: "LV_STAT" | "RDS" | "NONE";
-  empty?: boolean;
-  simulated?: boolean;
-  exampleKeywords?: boolean;
-  dummyJob?: boolean;
-};
-
-async function mockComparison(page: Page, fixture: ComparisonFixture = {}) {
-  await page.route("**/api/jobs?id=*", (r) => {
-    const job = {
-      ...fixtureJobs[0],
-      id: new URL(r.request().url()).searchParams.get("id"),
-      company: "합성 회사",
-      title: "합성 공고",
-      url: "https://example.invalid/job",
-      dummy: fixture.dummyJob,
-    };
-    return r.fulfill({ json: { jobs: [job] } });
-  });
-  await page.route("**/api/jobs/keywords?*", (r) =>
-    r.fulfill({
-      json: {
-        source: fixture.exampleKeywords ? "EXAMPLE" : "SAVED_REVIEW",
-        version: "fixture",
-        keywords: [{ id: "m", text: "합성 항목", categoryCodes: ["L"] }],
-      },
-    }),
-  );
-  await page.route("**/api/jobs/focus?*", (r) =>
-    r.fulfill({
-      json: {
-        items: Array.from({ length: 6 }, (_, index) => ({
-          seq: index + 1,
-          focus: `합성 세부 역량 ${index + 1}`,
-          criterion: "합성 기준",
-        })),
-      },
-    }),
-  );
-  await page.route("**/api/career", (r) =>
-    r.fulfill({ json: { workspace: { runs: [], documents: [] } } }),
-  );
-  await page.route("**/api/growth", (r) =>
-    r.fulfill({ json: { growth: { reviews: [] } } }),
-  );
-  const levels = [
-    {
-      keywordId: "m",
-      text: "합성 항목",
-      categoryCodes: ["L"],
-      score: 35,
-      evaluationKind: "CONFIRMED",
-      referenceKind: null,
-      referenceScore: null,
-    },
-  ];
-  await page.route("**/api/jobs/my-levels?*", (r) => {
-    const source = fixture.source ?? "LV_STAT";
-    if (source === "NONE") return r.fulfill({ status: 503, json: {} });
-    return r.fulfill({
-      json: {
-        source,
-        levels: fixture.empty ? [] : levels,
-        sources: [{ kind: "GITHUB", simulated: fixture.simulated ?? false }],
-        ...(source === "LV_STAT" && {
-          axes: fixture.empty
-            ? {}
-            : {
-                L: { score: 35, lines: 1 },
-                B: { score: 40, lines: 1 },
-                D: { score: 60, lines: 1 },
-              },
-        }),
-      },
-    });
-  });
 }
 
 const evidenceLink = (page: Page) =>

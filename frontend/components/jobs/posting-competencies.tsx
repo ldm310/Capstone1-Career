@@ -11,6 +11,7 @@ import type { PostingFocus, PublicJob } from "@/types/public-job";
 
 type FocusBar = PostingFocus & {
   score?: number;
+  verdict?: string;
   evaluationEvidence?: { project: string; path: string; observation: string };
 };
 
@@ -70,12 +71,16 @@ export function PostingBasicRadar({
 export function PostingCompetencies({
   radar,
   radarEvidenceHref,
+  detailEvidenceHref,
+  evaluationStatus,
   items,
   focusError,
   example,
 }: {
   radar: ReactNode;
   radarEvidenceHref?: string;
+  detailEvidenceHref?: string;
+  evaluationStatus?: ReactNode;
   items: FocusBar[];
   focusError?: boolean;
   example?: boolean;
@@ -95,7 +100,7 @@ export function PostingCompetencies({
         )}
       </div>
       <section
-        className="posting-competency-card"
+        className="posting-competency-card posting-detail-card"
         aria-label="공고별 세부 역량"
       >
         <div className="posting-competency-heading">
@@ -109,7 +114,11 @@ export function PostingCompetencies({
                 <div className="posting-focus-heading">
                   <h4>{focus}</h4>
                   <span>
-                    {score === undefined ? "평가 대기" : `${score} / 100`}
+                    {score === undefined
+                      ? evaluationStatus
+                        ? "미평가"
+                        : "평가 대기"
+                      : `${score} / 100`}
                   </span>
                 </div>
                 {score === undefined ? (
@@ -147,6 +156,16 @@ export function PostingCompetencies({
               : "이 공고의 세부 역량이 아직 등록되지 않았어요."}
           </p>
         )}
+        {evaluationStatus}
+        {detailEvidenceHref && (
+          <LinkButton
+            href={detailEvidenceHref}
+            className="posting-radar-evidence"
+            secondary
+          >
+            역량 근거
+          </LinkButton>
+        )}
       </section>
       {items.length > 0 && (
         <section className="posting-focus-evidence" aria-label="판단 근거">
@@ -160,6 +179,7 @@ export function PostingCompetencies({
                 companyQuote,
                 postingQuote,
                 evaluationEvidence,
+                verdict,
               }) => (
                 <article key={seq}>
                   <details open>
@@ -205,7 +225,7 @@ export function PostingCompetencies({
                               </div>
                             </div>
                           ) : (
-                            "개인 평가가 완료되면 표시됩니다."
+                            (verdict ?? "개인 평가가 완료되면 표시됩니다.")
                           )}
                         </dd>
                       </div>

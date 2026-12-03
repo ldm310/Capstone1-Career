@@ -1,26 +1,32 @@
 import path from "node:path";
+import { fixtureJobs } from "../public-jobs-fixture";
 import type { Page } from "@playwright/test";
 import {
   buildFeatureHarness,
   type ExtractionHarness,
 } from "./extraction-review-harness";
 
-export function buildPostingEvidenceHarness() {
+export function buildPostingEvidenceHarness(strict = false) {
   return buildFeatureHarness(
     `import React from "react";
     import {createRoot} from "react-dom/client";
     import {FeatureShell} from "@/components/layout/feature-shell";
     import EvidencePage from "@/app/(features)/comparison/evidence/page";
+    import DetailPage from "@/app/(features)/comparison/detail-evidence/page";
     import {JobDetail} from "@/components/jobs/job-detail";
 
     const root = createRoot(document.getElementById("app"));
     async function render() {
       const job = new URLSearchParams(location.search).getAll("job");
       const searchParams = Promise.resolve({job:job.length>1?job:job[0]});
-      const tree = location.pathname === "/comparison/evidence"
+      const detailIds = new URLSearchParams(location.search).getAll("jobId");
+      const tree = location.pathname === "/comparison/detail-evidence"
+        ? await DetailPage({searchParams:Promise.resolve({jobId:detailIds.length>1?detailIds:detailIds[0]})})
+        : location.pathname === "/comparison/evidence"
         ? await EvidencePage({searchParams})
         : React.createElement(JobDetail,{id:job[0],experience:location.pathname==="/experience"});
-      root.render(React.createElement(FeatureShell, null, tree));
+      const feature = React.createElement(FeatureShell, null, tree);
+      root.render(${strict ? "React.createElement(React.StrictMode, null, feature)" : "feature"});
     }
     window.addEventListener("popstate",render);
     void render();`,
@@ -28,6 +34,7 @@ export function buildPostingEvidenceHarness() {
       if (request === "next/navigation" || request.startsWith("@/lib/server/"))
         return "window.postingEvidenceBoundary";
     },
+    strict ? "development" : "production",
   );
 }
 
@@ -40,9 +47,12 @@ export async function openPostingEvidenceHarness(
   await page.context().route("**/*", (route) => route.abort());
   await page.route(
     (target) =>
-      ["/comparison/evidence", "/jobs", "/experience"].includes(
-        target.pathname,
-      ),
+      [
+        "/comparison/evidence",
+        "/comparison/detail-evidence",
+        "/jobs",
+        "/experience",
+      ].includes(target.pathname),
     (route) =>
       route.fulfill({
         contentType: "text/html",
@@ -82,4 +92,86 @@ export async function openPostingEvidenceHarness(
     }),
   );
   await page.goto(url);
+}
+
+type ComparisonFixture = {
+  source?: "LV_STAT" | "RDS" | "NONE";
+  empty?: boolean;
+  simulated?: boolean;
+  exampleKeywords?: boolean;
+  dummyJob?: boolean;
+};
+
+export async function mockComparison(
+  page: Page,
+  fixture: ComparisonFixture = {},
+) {
+  await page.route("**/api/jobs?id=*", (r) => {
+    const job = {
+      ...fixtureJobs[0],
+      id: new URL(r.request().url()).searchParams.get("id"),
+      company: "합성 회사",
+      title: "합성 공고",
+      url: "https://example.invalid/job",
+      dummy: fixture.dummyJob,
+    };
+    return r.fulfill({ json: { jobs: [job] } });
+  });
+  await page.route("**/api/jobs/keywords?*", (r) =>
+    r.fulfill({
+      json: {
+        source: fixture.exampleKeywords ? "EXAMPLE" : "SAVED_REVIEW",
+        version: "fixture",
+        keywords: [{ id: "m", text: "합성 항목", categoryCodes: ["L"] }],
+      },
+    }),
+  );
+  await page.route("**/api/jobs/focus?*", (r) =>
+    r.fulfill({
+      json: {
+        items: Array.from({ length: 6 }, (_, index) => ({
+          seq: index + 1,
+          focus: `합성 세부 역량 ${index + 1}`,
+          criterion: "합성 기준",
+        })),
+      },
+    }),
+  );
+  await page.route("**/api/career", (r) =>
+    r.fulfill({ json: { workspace: { runs: [], documents: [] } } }),
+  );
+  await page.route("**/api/growth", (r) =>
+    r.fulfill({ json: { growth: { reviews: [] } } }),
+  );
+  const levels = [
+    {
+      keywordId: "m",
+      text: "합성 항목",
+      categoryCodes: ["L"],
+      score: 35,
+      evaluationKind: "CONFIRMED",
+      referenceKind: null,
+      referenceScore: null,
+    },
+  ];
+  await page.route("**/api/jobs/my-levels?*", (r) => {
+    const source = fixture.source ?? "LV_STAT";
+    if (source === "NONE") return r.fulfill({ status: 503, json: {} });
+    return r.fulfill({
+      json: {
+        source,
+        levels: fixture.empty ? [] : levels,
+        sources: [{ kind: "GITHUB", simulated: fixture.simulated ?? false }],
+        ...(source === "LV_STAT" && {
+          axes: fixture.empty
+            ? {}
+            : {
+                L: { score: 35, lines: 1 },
+                B: { score: 40, lines: 1 },
+                D: { score: 60, lines: 1 },
+              },
+        }),
+      },
+    });
+  });
 }
