@@ -51,6 +51,7 @@ type DetailView =
         | "error";
       message: string;
       httpStatus?: number;
+      retryable?: boolean;
     };
 
 function view(
@@ -65,7 +66,8 @@ function view(
     status === "absent" ||
     status === "running" ||
     status === "queued" ||
-    status === "failed"
+    status === "failed" ||
+    (status === "blocked" && evaluation.retryable === true)
   ) {
     if (
       (criteria && criteria.length !== items.length) ||
@@ -92,22 +94,33 @@ function view(
     if (!items.every(scored)) throw new Error();
     return { status, items: [...items].sort((a, b) => a.seq - b.seq) };
   }
-  return { status, message: evaluation.message || messages[status] };
+  return {
+    status,
+    message: evaluation.message || messages[status],
+    retryable:
+      status === "failed" ||
+      (status === "blocked" && evaluation.retryable === true),
+  };
 }
 
-function httpError(status?: number): DetailView {
+const fullQueueMessage = "평가 대기가 많아요. 잠시 뒤 다시 시도해 주세요.";
+
+function httpError(status?: number, error?: unknown): DetailView {
   const messages: Record<number, string> = {
     400: "이 공고를 찾을 수 없어요.",
     404: "이 공고의 세부 평가를 찾을 수 없어요.",
     401: "로그인 후 세부 역량 근거를 확인해 주세요.",
     403: "이 계정에서는 세부 역량 평가를 이용할 수 없어요.",
     409: "다른 공고를 평가하고 있어요. 평가가 끝나면 다시 시도해 주세요.",
-    429: "요청이 많아요. 잠시 후 다시 시도해 주세요.",
+    429: "요청이 많습니다. 15분 후 다시 시도해 주세요.",
   };
   return {
     status: "error",
     httpStatus: status,
-    message: messages[status ?? 0] ?? "세부 역량 평가를 불러오지 못했어요.",
+    message:
+      status === 503 && error === fullQueueMessage
+        ? fullQueueMessage
+        : (messages[status ?? 0] ?? "세부 역량 평가를 불러오지 못했어요."),
   };
 }
 
@@ -162,7 +175,13 @@ export function usePostingDetail(
           }),
         },
       );
-      if (!response.ok) return { view: httpError(response.status) };
+      if (!response.ok) {
+        const body =
+          response.status === 503
+            ? await response.json().catch(() => null)
+            : null;
+        return { view: httpError(response.status, body?.error) };
+      }
       const { evaluation }: PostingDetailResponse = await response.json();
       if (evaluation?.jobId !== id) throw new Error();
       return {
@@ -208,7 +227,9 @@ export function usePostingDetail(
       if (
         action === "read" ||
         (comparison &&
-          ((action === "retry" && current.status === "failed") ||
+          ((action === "retry" &&
+            current.status !== "complete" &&
+            current.retryable) ||
             (action === "start" && current.status === "absent")))
       )
         void load(action);

@@ -504,7 +504,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
               detail.state.status !== "no_criteria" ? (
                 <div className="posting-detail-status">
                   <p role="status">{detail.state.message}</p>
-                  {detail.state.status === "failed" && (
+                  {detail.state.retryable && (
                     <button type="button" onClick={() => detail.run("retry")}>
                       평가 다시 시도
                     </button>

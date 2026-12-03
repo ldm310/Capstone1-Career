@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
 import { detailEvidenceHref } from "@/lib/lv-evidence-navigation";
 import { signInUrl } from "@/lib/login-destination";
@@ -94,6 +94,54 @@ function ItemDetail({ item }: { item: ScoredItem }) {
 export function PostingDetailEvidence({ jobId }: { jobId: string }) {
   const { state, run } = usePostingDetail(jobId);
   const [selected, select] = useState<number>();
+  const choices = useRef<HTMLDivElement>(null);
+  const restore = useRef<ScoredItem | undefined>(undefined);
+  useEffect(() => {
+    const remember = (event: FocusEvent) => {
+      if (event.target !== window) {
+        // 로딩 중 다른 요소로 이동했다면 이후 초점이 body로 돌아와도 복원하지 않는다.
+        if (state.status === "loading") restore.current = undefined;
+        return;
+      }
+      if (state.status !== "complete") return;
+      const active = document.activeElement;
+      restore.current =
+        active instanceof HTMLButtonElement && choices.current?.contains(active)
+          ? state.items.find((row) => String(row.seq) === active.dataset.seq)
+          : undefined;
+    };
+    const accountChanged = () => {
+      restore.current = undefined;
+      select(undefined);
+    };
+    window.addEventListener("focus", remember, true);
+    window.addEventListener("career:account", accountChanged);
+    return () => {
+      window.removeEventListener("focus", remember, true);
+      window.removeEventListener("career:account", accountChanged);
+    };
+  }, [state]);
+  useLayoutEffect(() => {
+    if (state.status === "loading") return;
+    const previous = restore.current;
+    restore.current = undefined;
+    if (
+      !previous ||
+      state.status !== "complete" ||
+      document.activeElement !== document.body
+    )
+      return;
+    const same = state.items.find(
+      (row) =>
+        row.seq === previous.seq &&
+        row.focus === previous.focus &&
+        row.criterion === previous.criterion,
+    );
+    if (same)
+      choices.current
+        ?.querySelector<HTMLButtonElement>(`[data-seq="${same.seq}"]`)
+        ?.focus();
+  }, [state]);
   if (state.status === "loading")
     return (
       <div className="member-evidence">
@@ -126,6 +174,7 @@ export function PostingDetailEvidence({ jobId }: { jobId: string }) {
     <div className="member-evidence posting-evidence">
       <div className="evidence-columns">
         <div
+          ref={choices}
           className="evidence-metrics posting-requirements"
           role="group"
           aria-label="세부 역량 선택"
@@ -134,6 +183,7 @@ export function PostingDetailEvidence({ jobId }: { jobId: string }) {
             <button
               type="button"
               key={row.seq}
+              data-seq={row.seq}
               aria-pressed={row.seq === item.seq}
               aria-controls="detail-criterion"
               onClick={() => select(row.seq)}

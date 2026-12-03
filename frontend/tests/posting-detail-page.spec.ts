@@ -464,3 +464,119 @@ test("명시적으로 재시도한 회원이 창에 복귀하면 서버에 결�
   ).toBeVisible();
   expect(requests).toEqual(["GET", "POST", "GET"]);
 });
+
+test("창 복귀 뒤 같은 회원의 같은 기준에만 키보드 초점을 돌려준다", async ({
+  page,
+}) => {
+  await page.route(endpoint, (r) =>
+    r.fulfill({ json: { evaluation: completed } }),
+  );
+  await openPostingEvidenceHarness(page, harness, route);
+  const second = page.getByRole("button", { name: /합성 항목 나.*100점/ });
+  const back = page.getByRole("link", { name: "비교 화면으로" });
+  for (const scenario of [
+    "restore",
+    "move",
+    "move-and-blur",
+    "account",
+    "criterion",
+  ] as const) {
+    await second.press("Enter");
+    await expect(second).toBeFocused();
+    const pending = Promise.withResolvers<void>();
+    const nextItems =
+      scenario === "criterion"
+        ? items.map((i) => ({ ...i, criterion: "합성 변경 기준" }))
+        : items;
+    await page.route(endpoint, async (r) => {
+      await pending.promise;
+      await r.fulfill({
+        json: { evaluation: { ...completed, items: nextItems } },
+      });
+    });
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(second).toHaveCount(0);
+      if (scenario === "move" || scenario === "move-and-blur")
+        await back.focus();
+      if (scenario === "move-and-blur") await back.blur();
+      if (scenario === "account")
+        await page.evaluate(() =>
+          window.dispatchEvent(new Event("career:account")),
+        );
+    } finally {
+      pending.resolve();
+    }
+    await expect(second).toBeVisible();
+    if (scenario === "restore") await expect(second).toBeFocused();
+    else if (scenario === "move") await expect(back).toBeFocused();
+    else await expect(page.locator("body")).toBeFocused();
+  }
+});
+
+test("복구 가능한 차단만 회원의 재시도 클릭으로 접수한다", async ({ page }) => {
+  await setup(page);
+  const requests: string[] = [];
+  await page.route(endpoint, (r) => {
+    const method = r.request().method();
+    requests.push(method);
+    if (method === "POST")
+      expect(r.request().postDataJSON()).toEqual({ jobId, retry: true });
+    return r.fulfill({
+      json: {
+        evaluation:
+          method === "POST"
+            ? completed
+            : {
+                jobId,
+                status: "blocked",
+                retryable: true,
+                items: criteria,
+                message: "평가 예산을 확인해 주세요.",
+              },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  const retry = card(page).getByRole("button", { name: "평가 다시 시도" });
+  await expect(retry).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect.poll(() => requests.slice()).toEqual(["GET", "GET"]);
+  await retry.press("Enter");
+  await expect(card(page).getByRole("meter")).toHaveCount(2);
+  expect(requests).toEqual(["GET", "GET", "POST"]);
+});
+
+test("대기열 포화와 회원 요청 한도를 구별하고 임의 서버 오류를 노출하지 않는다", async ({
+  page,
+}) => {
+  await setup(page);
+  for (const [status, error, message] of [
+    [
+      503,
+      "평가 대기가 많아요. 잠시 뒤 다시 시도해 주세요.",
+      "평가 대기가 많아요. 잠시 뒤 다시 시도해 주세요.",
+    ],
+    [
+      429,
+      "요청이 많습니다. 15분 후 다시 시도해 주세요.",
+      "15분 후 다시 시도해 주세요.",
+    ],
+    [503, "합성 내부 오류", "세부 역량 평가를 불러오지 못했어요."],
+  ] as const) {
+    await page.route(endpoint, (r) =>
+      r.fulfill(
+        r.request().method() === "GET"
+          ? {
+              json: {
+                evaluation: { jobId, status: "absent", items: criteria },
+              },
+            }
+          : { status, json: { error } },
+      ),
+    );
+    await openPostingEvidenceHarness(page, harness, entry);
+    await expect(card(page)).toContainText(message);
+    await expect(card(page)).not.toContainText("합성 내부 오류");
+  }
+});
