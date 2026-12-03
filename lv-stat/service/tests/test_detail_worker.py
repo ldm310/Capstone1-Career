@@ -311,18 +311,37 @@ class WorkerTest(unittest.TestCase):
         zero = dict(ITEM, coverage='none', score=0, evidenceIds=[], gaps=['insufficient_evidence'])
         self.assertEqual(protocol.result({'items': [zero]}, FOCUS, [METRIC]), {'items': [zero]})
 
-    def test_default_disabled_zero_budget_heartbeat(self):
-        for settings, reason in [({}, 'disabled'), ({'LV_DETAIL_ENABLED': 'on'}, 'budget_exhausted')]:
-            with self.subTest(settings=settings):
-                client, budget, why = llm.open_client(settings)
-                self.assertIsNone(client)
-                self.assertEqual(why, reason)
-                key = self.enqueue('be:' + str(len(settings) + 1))
-                worker.tick(self.db, self.root, self.focus, client, budget, why)
-                row = self.db.execute('SELECT * FROM detail_runtime').fetchone()
-                self.assertEqual((row['enabled'], row['reason']), (0, reason))
-                self.assertEqual(self.row(key)['status'], 'blocked')
+    def test_temporary_runtime_unavailable_preserves_queue_and_resumes_once(self):
+        key = self.enqueue()
+        client, budget, disabled = llm.open_client({})
+        self.assertEqual((client, budget, disabled), (None, 0, 'disabled'))
+        for reason in (disabled, 'no_key', 'no_sdk', 'invalid_config'):
+            with self.subTest(reason=reason):
+                self.assertFalse(worker.tick(self.db, self.root, self.focus, None, 0, reason))
+                runtime = self.db.execute('SELECT enabled,reason FROM detail_runtime').fetchone()
+                self.assertEqual(tuple(runtime), (0, reason))
+                self.assertEqual(self.row(key)['status'], 'queued')
+                self.assertEqual(self.row(key)['attempt'], 0)
                 self.assertFalse(self.spend())
+        self.focus.assert_not_called()
+        self.assertTrue(worker.tick(self.db, self.root, self.focus, self.client, 1, None))
+        self.assertFalse(worker.tick(self.db, self.root, self.focus, self.client, 1, None))
+        self.assertEqual(self.row(key)['status'], 'complete')
+        self.assertEqual(self.row(key)['attempt'], 1)
+        self.assertEqual(len(self.spend()), 1)
+        self.client.messages.create.assert_called_once()
+
+    def test_zero_budget_blocks_until_explicit_retry_even_if_budget_increases(self):
+        key = self.enqueue()
+        client, budget, reason = llm.open_client({'LV_DETAIL_ENABLED': 'on'})
+        self.assertEqual((client, budget, reason), (None, 0, 'budget_exhausted'))
+        self.assertFalse(worker.tick(self.db, self.root, self.focus, client, budget, reason))
+        runtime = self.db.execute('SELECT enabled,reason FROM detail_runtime').fetchone()
+        self.assertEqual(tuple(runtime), (0, 'budget_exhausted'))
+        self.assertEqual(self.row(key)['status'], 'blocked')
+        self.assertFalse(worker.tick(self.db, self.root, self.focus, self.client, 1, None))
+        self.assertFalse(self.spend())
+        self.client.messages.create.assert_not_called()
 
     def test_maximum_cost_bound_and_one_byte_over(self):
         args, base, reserve = llm.request(FOCUS, self.packet)

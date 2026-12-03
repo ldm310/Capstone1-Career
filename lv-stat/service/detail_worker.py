@@ -105,8 +105,9 @@ def tick(db, root, get_focus, client, budget, reason):
         if reason is None and not queue.available(db, budget):
             reason = 'budget_exhausted'
         queue.heartbeat(db, reason)
-        if reason is not None:
+        if reason == 'budget_exhausted':
             queue.block_queued(db, reason)
+        if reason is not None:
             return False
     return process_next(db, root, get_focus, client, budget)
 
