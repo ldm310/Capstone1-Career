@@ -40,7 +40,8 @@
 - Modify: `frontend/components/analysis/analysis-flow.tsx` (GitHub 진행 영역 교체)
 - Modify: `frontend/app/analysis.css` (승인 시안과 반응형/모션 감소)
 - Modify: `lv-stat/service/CONTRACT.md` (기존 한도 대기 null/건수 의미를 문서화)
-- Test: `frontend/tests/analysis-progress.spec.ts`, 필요한 기존 `frontend/tests/analysis-flow.spec.ts` 시각적 기대만 갱신
+- Test: `frontend/tests/analysis-progress.spec.ts`, `frontend/tests/analysis-progress-model.spec.ts`; 필요한 기존 `analysis-flow.spec.ts`, `lv-stat-analysis.spec.ts` 시각적 기대와 기반 재현으로 검증된 최신 등록 계약 기대를 갱신
+- Modify: `frontend/playwright.contract.config.ts` (새 순수 모델 시험을 기존 CI 계약 시험에 포함)
 
 **Interfaces:**
 - Consumes: 기존 `LvJob`의 status/stage/progress, `useGithubLvAnalysis`의 sending/awaitingJob/computing/settling/result 판정. 공개 API와 기존 외부 훅 기능을 유지한다.
@@ -53,6 +54,7 @@
   - 누락/잘못된 progress는 중립 한도 대기, queued 재개의 옛 건수는 전부 대기, null·0/0·음수·소수·초과/unsafe 건수는 유효하지 않은 aria-valuenow/width가 없음을 확인한다.
   - 새 요청 접수 중 옛 완료 작업이 보이지 않고, 구판 computing/settling은 마지막 단계의 진행/확인 상태임을 확인한다. 실패/재시도·PDF-only/혼합 상태는 기존 동작을 확인한다.
   - desktop/mobile375px에서 게이지와 글이 잘리지 않고 목록·progressbar 이름 및 상태가 접근 가능함을 확인한다. axe 검사 및 reducedMotion 적용, 합성 화면 screenshot을 testInfo.outputPath로 남긴다.
+- 표시 모델의 상태/잘못된 건수 시험은 `analysis-progress-model.spec.ts`에서 브라우저 없이 실행하고 기존 contract config에 추가해 CI도 직접 검증한다. E2E는 실제 단계 렌더·조회/대기 복귀·접근성/반응형을 확인하며 같은 순수 조합 전체를 중복하지 않는다.
 - [ ] **Step 2: RED 실행**
   - `./node_modules/.bin/playwright test tests/analysis-progress.spec.ts` (frontend에서). 신규 단계 컴포넌트/표시가 없어 실패함을 기록한다. 시험 환경 오류를 RED로 세지 않는다.
 - [ ] **Step 3: 최소 구현**
@@ -61,6 +63,7 @@
   - 들여쓴 한도 대기와 막대는 별도 단계로 세지 않는다. 유효한 처리량 외에는 무정량이며 장식 아이콘은 aria-hidden이다.
 - [ ] **Step 4: GREEN 및 회귀 실행**
   - `./node_modules/.bin/playwright test tests/analysis-progress.spec.ts tests/analysis-flow.spec.ts tests/lv-stat-analysis.spec.ts`
+  - `./node_modules/.bin/playwright test --config=playwright.contract.config.ts tests/analysis-progress-model.spec.ts`
   - `npm run typecheck`, `npm run lint`, `npm run build`를 차례로 실행한다. 패키지 파일 변경 금지. 기존 실패를 숨기는 광범위한 시험 삭제/건너뛰기 금지.
   - 구현 후 실제 desktop/mobile 합성 화면을 확인하고 스크린샷 경로를 보고한다. 테스트 목적으로 실제 회원 분석이나 유료 API를 호출하지 않는다.
 - [ ] **Step 5: 커밋 및 보고**
