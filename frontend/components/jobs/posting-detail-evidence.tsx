@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
 import { detailEvidenceHref } from "@/lib/lv-evidence-navigation";
 import { signInUrl } from "@/lib/login-destination";
@@ -91,11 +97,38 @@ function ItemDetail({ item }: { item: ScoredItem }) {
   );
 }
 
-export function PostingDetailEvidence({ jobId }: { jobId: string }) {
-  const { state, run } = usePostingDetail(jobId);
+export function PostingDetailEvidence({
+  jobId,
+  memberId,
+}: {
+  jobId: string;
+  memberId: string;
+}) {
   const [selected, select] = useState<number>();
   const choices = useRef<HTMLDivElement>(null);
   const restore = useRef<ScoredItem | undefined>(undefined);
+  const viewer = useRef<string | null>(memberId);
+  const verifySession = useCallback(async (signal: AbortSignal) => {
+    let id: string | null = null;
+    try {
+      const response = await fetch("/api/account", {
+        cache: "no-store",
+        signal,
+      });
+      const account = response.ok ? await response.json() : null;
+      if (account?.guest === false && typeof account.user?.id === "string")
+        id = account.user.id;
+    } catch {
+      // 회원을 확인하지 못한 경우에도 이전 선택을 새 조회에 적용하지 않는다.
+    }
+    if (signal.aborted) return;
+    if (!id || id !== viewer.current) {
+      restore.current = undefined;
+      select(undefined);
+    }
+    viewer.current = id;
+  }, []);
+  const { state, run } = usePostingDetail(jobId, { verifySession });
   useEffect(() => {
     const remember = (event: FocusEvent) => {
       if (event.target !== window) {

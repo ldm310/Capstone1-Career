@@ -31,5 +31,11 @@ export default async function Page({
         <Link href="/comparison">공고 선택하기</Link>
       </div>
     );
-  return <PostingDetailEvidence key={current.id + "/" + jobId} jobId={jobId} />;
+  return (
+    <PostingDetailEvidence
+      key={current.id + "/" + jobId}
+      jobId={jobId}
+      memberId={current.id}
+    />
+  );
 }

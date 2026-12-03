@@ -580,3 +580,51 @@ test("대기열 포화와 회원 요청 한도를 구별하고 임의 서버 오
     await expect(card(page)).not.toContainText("합성 내부 오류");
   }
 });
+
+test("다른 탭에서 회원이 바뀌면 창 복귀 때 이전 선택과 초점을 지운다", async ({
+  page,
+}) => {
+  const methods: string[] = [];
+  await page.route(endpoint, (r) => {
+    methods.push(r.request().method());
+    return r.fulfill({ json: { evaluation: completed } });
+  });
+  await openPostingEvidenceHarness(page, harness, route);
+  const second = page.getByRole("button", { name: /합성 항목 나.*100점/ });
+  const first = page.getByRole("button", { name: /합성 항목 가.*0점/ });
+  // 다른 탭의 로그인은 현재 탭에 career:account 이벤트를 보내지 않는다.
+  for (const phase of ["changed", "same", "unknown"] as const) {
+    await second.press("Enter");
+    await expect(second).toBeFocused();
+    const allowAccount = Promise.withResolvers<void>();
+    const evaluationRead = Promise.withResolvers<void>();
+    await page.route("**/api/account", async (r) => {
+      await allowAccount.promise;
+      await r.fulfill(
+        phase === "unknown"
+          ? { status: 503, json: {} }
+          : { json: { user: { id: "member-b" }, guest: false } },
+      );
+    });
+    await page.route(endpoint, async (r) => {
+      methods.push(r.request().method());
+      await r.fulfill({ json: { evaluation: completed } });
+      evaluationRead.resolve();
+    });
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await evaluationRead.promise;
+      await expect(second).toHaveCount(0);
+    } finally {
+      allowAccount.resolve();
+    }
+    if (phase === "same") {
+      await expect(second).toHaveAttribute("aria-pressed", "true");
+      await expect(second).toBeFocused();
+    } else {
+      await expect(first).toHaveAttribute("aria-pressed", "true");
+      await expect(second).not.toBeFocused();
+    }
+  }
+  expect(new Set(methods)).toEqual(new Set(["GET"]));
+});

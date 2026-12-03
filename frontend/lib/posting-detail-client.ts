@@ -133,8 +133,15 @@ type Action = "read" | "start" | "retry";
 // 기준과 회원이 있는 비교 화면만 새 평가를 접수한다. 근거 화면은 같은 API를 읽기만 한다.
 export function usePostingDetail(
   jobId?: string,
-  criteria?: PostingFocus[],
-  memberId?: string,
+  {
+    criteria,
+    memberId,
+    verifySession,
+  }: {
+    criteria?: PostingFocus[];
+    memberId?: string;
+    verifySession?: (signal: AbortSignal) => Promise<void>;
+  } = {},
 ) {
   const [generation, refreshRead] = useState(0);
   const [result, setResult] = useState<{
@@ -151,6 +158,8 @@ export function usePostingDetail(
     const id = jobId;
     const controller = new AbortController();
     const signal = controller.signal;
+    // 창에 돌아왔을 때 근거와 현재 회원을 함께 확인한 후 선택 목록을 복원한다.
+    const sessionCheck = generation > 0 ? verifySession?.(signal) : undefined;
     let timer: number | undefined;
     let busy = false;
     let current: DetailView = loading;
@@ -194,7 +203,8 @@ export function usePostingDetail(
       busy = true;
       window.clearTimeout(timer);
       try {
-        let reply = await request(action);
+        const [firstReply] = await Promise.all([request(action), sessionCheck]);
+        let reply = firstReply;
         if (signal.aborted) return;
         if (initial && criteria && memberId) {
           const context = JSON.stringify([
@@ -252,7 +262,7 @@ export function usePostingDetail(
       window.removeEventListener("career:account", refresh);
       window.removeEventListener("focus", refresh);
     };
-  }, [jobId, criteria, memberId, generation]);
+  }, [jobId, criteria, memberId, generation, verifySession]);
   return {
     state:
       result &&

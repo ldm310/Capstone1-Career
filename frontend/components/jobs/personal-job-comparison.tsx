@@ -419,11 +419,10 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
     radarEvidenceHref && current?.memberId && current.focus?.length
       ? jobId
       : undefined;
-  const detail = usePostingDetail(
-    detailJobId,
-    current?.focus,
-    current?.memberId,
-  );
+  const detail = usePostingDetail(detailJobId, {
+    criteria: current?.focus,
+    memberId: current?.memberId,
+  });
   const completed =
     detailJobId && detail.state.status === "complete"
       ? detail.state.items
