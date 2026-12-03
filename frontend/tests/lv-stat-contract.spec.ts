@@ -85,6 +85,39 @@ async function withRoleStore<T>(admin: string | Error, read: () => Promise<T>) {
   }
 }
 
+async function withApplicationPool<T>(
+  applicants: string[] | Error,
+  read: (attempts: () => number) => Promise<T>,
+) {
+  const shared = globalThis as { careerLevelPool?: unknown };
+  const previousPool = shared.careerLevelPool;
+  const url = process.env.CAREER_PROFILE_DATABASE_URL;
+  const store = process.env.CAREER_ACCOUNT_STORE;
+  let attempts = 0;
+  process.env.CAREER_ACCOUNT_STORE = "rds";
+  process.env.CAREER_PROFILE_DATABASE_URL = "synthetic-applications";
+  shared.careerLevelPool = {
+    async query(sql: string) {
+      if (sql.includes("career_lv_member")) return { rows: [] };
+      if (!sql.includes("career_job_application"))
+        throw new Error("unexpected query");
+      attempts++;
+      if (applicants instanceof Error) throw applicants;
+      return { rows: applicants.map((subject_id) => ({ subject_id })) };
+    },
+  };
+  try {
+    return await read(() => attempts);
+  } finally {
+    if (previousPool === undefined) delete shared.careerLevelPool;
+    else shared.careerLevelPool = previousPool;
+    if (url === undefined) delete process.env.CAREER_PROFILE_DATABASE_URL;
+    else process.env.CAREER_PROFILE_DATABASE_URL = url;
+    if (store === undefined) delete process.env.CAREER_ACCOUNT_STORE;
+    else process.env.CAREER_ACCOUNT_STORE = store;
+  }
+}
+
 type OtherCode = Exclude<LvCategoryCode, "L">;
 const names: Record<OtherCode, string> = {
   O: "운영 배포",
@@ -1519,7 +1552,6 @@ test.describe("job keywords", () => {
 test.describe("profile levels", () => {
   let profilePostingLevels: typeof ProfileLevels.profilePostingLevels;
   let GET: typeof MyLevelsRoute.GET;
-  let realStore: typeof Store;
   let demoAccount: typeof DemoAccount.demoAccount;
   let server: Server;
   let backend: string;
@@ -1543,6 +1575,7 @@ test.describe("profile levels", () => {
     "CAREER_PROFILE_NAMESPACE",
     "CAREER_PROFILE_DATABASE_URL",
     "CAREER_PROFILE_CA_FILE",
+    "CAREER_ACCOUNT_STORE",
     "BACKEND_URL",
     "CAREER_LV_STAT",
   ] as const;
@@ -1719,7 +1752,7 @@ test.describe("profile levels", () => {
   };
 
   // my-levels route의 로그인 확인(store.ts의 user·isGuest)은 Next 요청 안에서만 쿠키를 읽는다. 그래서 이 시험에서는
-  // 그 route가 읽는 store만 아래 시험용 로그인으로 바꾼다. 프로필 파일·줄 기록·★한 회원(SQLite)·RDS 읽기는 진짜다.
+  // route의 store만 시험용 로그인으로 바꾼다. 프로필 파일과 줄 기록은 실제 경로를 쓴다.
   type Login = {
     user: { id: string; email: string; name: string } | null;
     guest?: string;
@@ -1800,8 +1833,6 @@ test.describe("profile levels", () => {
       "@/lib/server/profile-levels",
     ));
     ({ GET } = loadContractModule("@/app/api/jobs/my-levels/route"));
-    // route의 store만 가짜다. 경쟁자 평균(lib/server/lv-competitors.ts)과 시험은 진짜 store.ts의 SQLite를 쓴다.
-    realStore = loadContractModule("@/lib/server/store");
     ({ demoAccount } = loadContractModule("@/lib/server/demo-account"));
   });
 
@@ -1822,6 +1853,7 @@ test.describe("profile levels", () => {
     process.env.CAREER_PROFILE_NAMESPACE = "staging";
     delete process.env.CAREER_PROFILE_DATABASE_URL;
     delete process.env.CAREER_PROFILE_CA_FILE;
+    delete process.env.CAREER_ACCOUNT_STORE;
     process.env.BACKEND_URL = backend;
     // 스테이징 웹처럼 스위치를 켠다. 꺼진 경우(운영)는 따로 시험한다.
     process.env.CAREER_LV_STAT = "on";
@@ -2036,10 +2068,29 @@ test.describe("profile levels", () => {
     expect(requests).toEqual([]);
   });
 
+  test("the member still receives their own LV when the application database is absent or its query fails", async () => {
+    member(subject);
+    await store(v2Profile());
+    process.env.CAREER_ACCOUNT_STORE = "rds";
+    const expected = {
+      status: 200,
+      cacheControl: "private, no-store",
+      body: publicV2Body(""),
+    };
+    expect(await myLevels("jobId=be:9101")).toEqual(expected);
+    await withApplicationPool(
+      new Error("synthetic failure"),
+      async (attempts) => {
+        expect(await myLevels("jobId=be:9101")).toEqual(expected);
+        expect(attempts()).toBe(1);
+      },
+    );
+  });
+
   test("route answers with the competitor average and nothing about the competitors (Review Focus 5)", async () => {
     member(subject);
     await store(v2Profile());
-    // 공고 9108: 이름 없는 [B] 줄 하나. 나는 B 2.4(× 20 = 48)이고, ★한 c1·c2·c3은 B 2.0·3.0·2.5(40·60·50)다.
+    // 공고 9108: 이름 없는 [B] 줄 하나. 나는 B 2.4(× 20 = 48)이고, 지원한 c1·c2·c3은 B 2.0·3.0·2.5(40·60·50)다.
     await writeLines(dataDir, { "9108": [key(81)] }, [
       line(81, { categories: ["B"] }),
     ]);
@@ -2061,10 +2112,6 @@ test.describe("profile levels", () => {
           };
         }),
       );
-      realStore
-        .db()
-        .prepare("INSERT INTO saved_jobs VALUES(?,?,?,?)")
-        .run(id, "be:9108", "{}", 1);
     }
     // c4는 나와 같은 GitHub 계정(synthetic-user)이라 경쟁자가 아니다(B 5.0이 섞이면 평균이 바뀐다).
     await store(
@@ -2079,14 +2126,13 @@ test.describe("profile levels", () => {
         };
       }),
     );
-    realStore
-      .db()
-      .prepare("INSERT INTO saved_jobs VALUES(?,?,?,?)")
-      .run("c4", "be:9108", "{}", 1);
-    const { status, body } = await myLevels("jobId=be:9108");
+    const { status, body } = await withApplicationPool(
+      ["c1", "c2", "c3", "c4"],
+      () => myLevels("jobId=be:9108"),
+    );
     expect(status).toBe(200);
     expect(body.reference).toEqual({
-      kind: "SAVED_MEMBERS",
+      kind: "APPLIED_MEMBERS",
       count: 3,
       axes: { B: 50 },
     });
@@ -2291,6 +2337,7 @@ test.describe("profile levels", () => {
 test.describe("analysis api", () => {
   let GET: typeof AnalysisRoute.GET;
   let POST: typeof AnalysisRoute.POST;
+  let DELETE: typeof AnalysisRoute.DELETE;
   let realStore: typeof Store;
   let demoAccount: typeof DemoAccount.demoAccount;
   let loginHook: ReturnType<typeof registerHooks> | undefined;
@@ -2493,7 +2540,9 @@ test.describe("analysis api", () => {
     });
     realStore = loadContractModule("@/lib/server/store");
     ({ demoAccount } = loadContractModule("@/lib/server/demo-account"));
-    ({ GET, POST } = loadContractModule("@/app/api/lv-stat/analysis/route"));
+    ({ GET, POST, DELETE } = loadContractModule(
+      "@/app/api/lv-stat/analysis/route",
+    ));
   });
 
   test.afterAll(async () => {
@@ -2527,6 +2576,48 @@ test.describe("analysis api", () => {
       else process.env[key] = value;
     }
     await rm(dataDir, { recursive: true, force: true });
+  });
+
+  test("deleting an analysis immediately removes the applicant from all cached postings", async () => {
+    const ids = ["c1", "c2", "c3"];
+    for (const id of ids) {
+      await writeJson(
+        profilePath(id),
+        v2Profile(id, (p) => {
+          p.login = `synthetic-${id}`;
+        }),
+      );
+    }
+    const { competitorReference } = loadContractModule(
+      "@/lib/server/lv-competitors",
+    );
+    const reference = (jobId: string) =>
+      competitorReference(
+        jobId,
+        { subjectId: "viewer", login: "synthetic-viewer" },
+        [line(1, { categories: ["B"] })],
+        1_000_000,
+      );
+    const postings = ["be:9101", "be:9102"];
+    closeDb();
+    try {
+      await withApplicationPool(ids, async () => {
+        for (const jobId of postings)
+          expect((await reference(jobId))?.count).toBe(3);
+        member("c3");
+        const deletion = await DELETE(
+          new Request("http://local/api/lv-stat/analysis", {
+            method: "DELETE",
+            headers: sameSite,
+            body: JSON.stringify({ analysisId: v2Profile("c3").jobId }),
+          }),
+        );
+        expect(deletion.status).toBe(200);
+        for (const jobId of postings) expect(await reference(jobId)).toBeNull();
+      });
+    } finally {
+      closeDb();
+    }
   });
 
   test("signed-out visitors and guests get 401 on POST and GET", async () => {

@@ -1420,8 +1420,8 @@ test.describe("analysis screen", () => {
   });
 
   // 분석 칸의 경쟁자 안내와 2판 결과 표시. 안내 줄은 칸을 그릴 때 늘 있다(로그인 안내와 입력 칸 모두).
-  const notice = "★한 공고의 경쟁자 평균에 이름 없이 들어갑니다(3명 이상일 때)";
-  test("the block says starred postings use the result without names, for visitors and members", async ({
+  const notice = "지원한 공고의 경쟁자 평균에 이름 없이 들어갑니다(3명 이상일 때)";
+  test("the block says postings applied to use the result without names, for visitors and members", async ({
     page,
   }) => {
     await account(page, false);
@@ -1897,7 +1897,7 @@ test.describe("analysis screen", () => {
       },
       unknownAxes: { F: 2 },
       reference: {
-        kind: "SAVED_MEMBERS",
+        kind: "APPLIED_MEMBERS",
         count: 3,
         axes: { L: 50, B: 45, D: 41, O: 30, F: 20 },
       },
@@ -2253,7 +2253,7 @@ test.describe("analysis screen", () => {
           B: { score: 40, lines: 1, unknownLines: 0 },
         },
         unknownAxes: {},
-        reference: { kind: "SAVED_MEMBERS", count: 3, axes: { L: 55, B: 45 } },
+        reference: { kind: "APPLIED_MEMBERS", count: 3, axes: { L: 55, B: 45 } },
       }),
     });
     await page.goto(postingStats);
