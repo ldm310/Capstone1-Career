@@ -191,7 +191,9 @@ function codeFacts(p: LvProfileV2) {
     }
     if (!item.included && item.id !== "backend.gate") return;
     const detail = variables[item.id];
-    const incomplete = hasUnknown(code, item.id);
+    const incomplete =
+      hasUnknown(code, item.id) ||
+      (item.id === "ai.techniques" && incompleteRepos);
     if (item.id === "ai.techniques") {
       const parts = verifiedTechniqueParts(item, detail);
       if (parts) {
@@ -206,7 +208,7 @@ function codeFacts(p: LvProfileV2) {
               level: part.stage,
               sources: [], // 총 기법의 저장소 목록은 LLM/ML별 출처를 구분하지 않는다.
             },
-            incomplete || incompleteRepos,
+            incomplete,
           );
         return;
       }

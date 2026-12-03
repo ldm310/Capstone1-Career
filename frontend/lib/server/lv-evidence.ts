@@ -86,6 +86,17 @@ const repoLink = (name: string) => ({
   name,
   href: "https://github.com/" + name,
 });
+function namedCount(row: unknown): row is { name: string; value: number } {
+  return isRecord(row) && repoName(row.name) && count(row.value);
+}
+function matchesUnion(
+  sum: number,
+  highest: number,
+  total: number,
+  complete: boolean,
+) {
+  return highest <= total && (!complete || total <= sum);
+}
 // 일부 내역에서는 남은 저장소로 달라질 수 있는 전체 합·최댓값·평균을 단정할 수 없다.
 function matchesSourceAggregate(
   aggregation: Aggregation,
@@ -103,7 +114,7 @@ function matchesSourceAggregate(
     case "maximum":
       return complete ? highest === total : highest <= total;
     case "union":
-      return highest <= total && (!complete || total <= sum);
+      return matchesUnion(sum, highest, total, complete);
     case "period":
       // 양의 기간이 한 곳 이하라면 전체 기간은 그 최댓값(없으면 0일)이다.
       if (complete && sum === highest) return highest === total;
@@ -134,13 +145,7 @@ function readSources(
   const sources: LvEvidenceItem["sources"] = [];
   const seen = new Set<string>();
   for (const row of raw.slice(0, maxRepositories)) {
-    if (
-      !isRecord(row) ||
-      !repoName(row.name) ||
-      !count(row.value) ||
-      seen.has(row.name.toLowerCase())
-    )
-      continue;
+    if (!namedCount(row) || seen.has(row.name.toLowerCase())) continue;
     if ((id === "backend.gate" || id === "deploy.repos") && row.value > 1)
       continue;
     if (id === "database.depth" && !stage(row.value)) continue;
@@ -186,15 +191,34 @@ export function verifiedTechniqueParts(
   snapshot: unknown,
 ) {
   if (
+    item.value === null ||
     !isRecord(snapshot) ||
     snapshot.aggregation !== rules["ai.techniques"].aggregation ||
     (snapshot.availability !== "available" &&
       snapshot.availability !== "partial") ||
     !Array.isArray(snapshot.repositories) ||
-    item.sources.length !==
-      Math.min(snapshot.repositories.length, maxRepositories) ||
-    (!snapshot.repositories.length &&
-      !(item.value === 0 && snapshot.availability === "available"))
+    (!snapshot.repositories.length && snapshot.availability === "partial")
+  )
+    return;
+  // 화면 출처는 최대 40개지만 검산은 모든 원본 저장소로 한다.
+  const names = new Set<string>();
+  let sum = 0,
+    highest = 0;
+  for (const row of snapshot.repositories) {
+    if (!namedCount(row)) return;
+    const key = row.name.toLowerCase();
+    if (names.has(key)) return;
+    names.add(key);
+    sum += row.value;
+    highest = Math.max(highest, row.value);
+  }
+  if (
+    !matchesUnion(
+      sum,
+      highest,
+      item.value,
+      snapshot.availability === "available",
+    )
   )
     return;
   // 생산자는 저장소별 합집합까지 검산하기 전에도 parts를 쓴다. unavailable은 세분화하지 않는다.

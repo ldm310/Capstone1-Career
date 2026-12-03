@@ -1034,6 +1034,16 @@ test("검산된 AI 기법별 개수로 총값을 대체하고 종류별 출처�
   expect(await techniques()).toEqual([
     expect.objectContaining({ label: "ML 기법 수 (일부 확인)", value: 2 }),
   ]);
+  detail.availability = "unavailable";
+  expect
+    .soft(await techniques())
+    .toEqual([
+      expect.objectContaining({ label: "AI 기법 수 (일부 확인)", value: 2 }),
+    ]);
+  Object.assign(cell, { value: 0, stage: 0 });
+  expect.soft(await techniques()).toEqual([]);
+  Object.assign(cell, { value: 2, stage: 2 });
+  detail.availability = "available";
   p.repos.failed = 0;
   p.repos.found = 2;
   const fallback = [expect.objectContaining({ label: "AI 기법 수", value: 2 })];
@@ -1053,6 +1063,54 @@ test("검산된 AI 기법별 개수로 총값을 대체하고 종류별 출처�
   detail.repositories.pop();
   snap.jobId = randomUUID();
   expect(await techniques()).toEqual(fallback);
+});
+test("AI 기법의 합집합과 출처는 화면에 표시되지 않는 저장소까지 검산한다", async () => {
+  const p = current();
+  p.repos = { ...p.repos, found: 41, analyzed: 41 };
+  p.categories.A.variables = {
+    "ai.techniques": { value: 2, stage: 2, unknown: false },
+  };
+  const repositories = Array.from({ length: 41 }, (_, i) => ({
+    name: "synthetic-owner/part-" + i,
+    value: 0,
+  }));
+  const detail = {
+    aggregation: "union",
+    availability: "available",
+    repositories,
+    parts: { llm: 2, ml: 0 },
+  };
+  p.memberEvidence = {
+    schema: "lv-stat-member-evidence/1",
+    jobId: p.jobId,
+    analyzedAt: p.analyzedAt,
+    variables: { "ai.techniques": detail },
+  };
+  const labels = async () =>
+    (await packetFor(p)).evidence
+      .filter((f) => f.label.includes("기법 수"))
+      .map((f) => f.label);
+  const fallback = ["AI 기법 수"],
+    split = ["LLM 기법 수", "ML 기법 수"];
+  expect.soft(await labels()).toEqual(fallback); // 전체 합이 0이라 전체 합집합 2는 불가능하다.
+  const last = repositories[40];
+  last.value = 2;
+  expect(await labels()).toEqual(split);
+  for (const name of [
+    "../synthetic-invalid",
+    repositories[0].name.toUpperCase(),
+  ]) {
+    last.name = name;
+    expect.soft(await labels()).toEqual(fallback);
+  }
+  last.name = "synthetic-owner/part-40";
+  detail.availability = "partial";
+  for (const value of [-1, 3]) {
+    last.value = value;
+    expect.soft(await labels()).toEqual(fallback);
+  }
+  last.value = 1; // 다른 저장소 내역이 빠지면 열거된 수보다 전체 합집합이 클 수 있다.
+  expect(await labels()).toEqual(split);
 });
 test("배포 기술의 확인된 0과 미확인 기술·미관찰 갈래를 분리한다", async () => {
   const p = current();
