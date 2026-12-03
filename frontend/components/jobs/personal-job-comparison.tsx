@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import {
+  expectedMemberHeader,
+  checkedMemberHeader,
+  memberChangedMessage,
+} from "@/lib/lv-member-condition";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   usePostingDetail,
@@ -295,13 +300,14 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
     const controller = new AbortController();
     const refresh = () => {
       controller.abort();
-      refreshComparison();
+      refreshComparison(attempt.mode === "read-only" ? "read-only" : "first");
     };
     window.addEventListener("career:account", refresh);
     window.addEventListener("focus", refresh);
-    const read = async (url: string) => {
+    const read = async (url: string, headers?: HeadersInit) => {
       const response = await fetch(url, {
         signal: controller.signal,
+        headers,
         cache: "no-store",
       });
       return { response, data: await response.json() };
@@ -354,10 +360,30 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
       // 회원이면 늘 공고별 LV를 묻는다. 분류 버전은 공고 문장 답에 있을 때만 붙인다(저장된 LV(RDS) 길에서만 쓴다).
       const version = keywordData?.data.version;
       try {
+        const expectedMember = jobId.startsWith("be:")
+          ? current.memberId
+          : undefined;
         const saved = await read(
           `/api/jobs/my-levels?jobId=${encodeURIComponent(jobId)}${version ? `&version=${encodeURIComponent(version)}` : ""}`,
+          expectedMember
+            ? { [expectedMemberHeader]: encodeURIComponent(expectedMember) }
+            : undefined,
         );
-        if (saved.response.ok) {
+        if (controller.signal.aborted) return;
+        if (expectedMember && [401, 403, 412].includes(saved.response.status)) {
+          if (attempt.mode !== "read-only") {
+            refreshComparison("read-only");
+            return;
+          }
+          current.levelError = memberChangedMessage;
+        } else if (
+          expectedMember &&
+          saved.response.ok &&
+          saved.response.headers.get(checkedMemberHeader) !== "1"
+        ) {
+          current.levelError =
+            "현재 회원의 LV를 확인하려면 페이지를 새로고침해 주세요.";
+        } else if (saved.response.ok) {
           const data = saved.data as DisplayLevels;
           // 분석 결과(LV_STAT)는 우리 줄 기록으로 계산한 답이라 문장과 맞추지 않고 그대로 둔다. 점수를 낸 줄이 없어도
           // 분석한 회원이라 '미등록'이 아니라 빈 차트와 라벨을 본다. 저장된 LV(RDS)는 지금처럼 문장과 맞는 행만 둔다.

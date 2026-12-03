@@ -162,6 +162,7 @@ export async function mockComparison(
         json: { error: "사용자 LV 저장소 미연결" },
       });
     return r.fulfill({
+      headers: { "x-lv-member-checked": "1" },
       json: {
         source,
         levels: fixture.empty ? [] : levels,

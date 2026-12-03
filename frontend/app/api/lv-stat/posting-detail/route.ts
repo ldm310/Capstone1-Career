@@ -1,3 +1,8 @@
+import {
+  expectedMemberHeader,
+  checkedMemberHeader,
+  memberChangedMessage,
+} from "@/lib/lv-member-condition";
 import { demoAccount } from "@/lib/server/demo-account";
 import { refuse, reply, signIn, switchedOff } from "@/lib/server/lv-route";
 import { isRecord, lvStatEnabled } from "@/lib/server/lv-stat";
@@ -31,6 +36,12 @@ async function handle(request: Request, post: boolean) {
     if (!member || isGuest(member.id)) return refuse(401, signIn);
     if (member.email === demoAccount.email)
       return refuse(403, "데모 계정은 공고별 세부 평가를 사용할 수 없어요.");
+    const expectedMember = request.headers.get(expectedMemberHeader);
+    if (
+      expectedMember !== null &&
+      expectedMember !== encodeURIComponent(member.id)
+    )
+      return refuse(412, memberChangedMessage);
     let id: number | null = null,
       retry = false;
     if (post) {
@@ -55,10 +66,13 @@ async function handle(request: Request, post: boolean) {
       member.id,
       post,
       retry,
+      post ? request.headers.get("if-match") : null,
     );
-    return reply(post && evaluation.status === "queued" ? 202 : 200, {
+    const response = reply(post && evaluation.status === "queued" ? 202 : 200, {
       evaluation,
     });
+    if (expectedMember !== null) response.headers.set(checkedMemberHeader, "1");
+    return response;
   } catch (error) {
     if (error instanceof DetailAdmissionError)
       return refuse(error.status, error.message);

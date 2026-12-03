@@ -1945,7 +1945,10 @@ test.describe("analysis screen", () => {
       calls.versions.push(
         new URL(route.request().url()).searchParams.get("version"),
       );
-      return route.fulfill(current);
+      return route.fulfill({
+        ...current,
+        headers: { "x-lv-member-checked": "1" },
+      });
     });
     await page.route("**/api/lv-stat/analysis", (route) => {
       return route.fulfill(

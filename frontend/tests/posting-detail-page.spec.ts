@@ -47,7 +47,14 @@ const items: PostingDetailItem[] = [
     evidence: [],
   },
 ];
-const completed: PostingDetailEvaluation = { jobId, status: "complete", items };
+const checked = { "x-lv-member-checked": "1" };
+const contextKey = "c".repeat(64);
+const completed: PostingDetailEvaluation = {
+  jobId,
+  contextKey,
+  status: "complete",
+  items,
+};
 const zeroExplanation = "분석 자료에서 해당 기준의 근거를 확인하지 못했어요.";
 const recheck = (page: Page) =>
   card(page).getByRole("button", { name: "다시 확인" });
@@ -82,7 +89,7 @@ for (const width of [375, 1440]) {
     const methods: string[] = [];
     await page.route(endpoint, (r) => {
       methods.push(r.request().method());
-      return r.fulfill({ json: { evaluation: completed } });
+      return r.fulfill({ headers: checked, json: { evaluation: completed } });
     });
     await openPostingEvidenceHarness(page, harness, entry);
     for (const item of items) {
@@ -168,9 +175,11 @@ test("처음에만 예약하고 진행 중에 5초마다 조회하며 실패한 
       status = status === "failed" ? "complete" : "queued";
     }
     return r.fulfill({
+      headers: checked,
       json: {
         evaluation: {
           jobId,
+          contextKey,
           status,
           items: status === "complete" ? items : criteria,
           ...(status === "failed" && { message: "평가가 중단됐어요." }),
@@ -205,9 +214,11 @@ test("창에 복귀해도 이미 접수한 평가를 다시 예약하지 않는�
     const method = r.request().method();
     requests.push(method);
     return r.fulfill({
+      headers: checked,
       json: {
         evaluation: {
           jobId,
+          contextKey,
           status: method === "POST" ? "queued" : "absent",
           items: criteria,
         },
@@ -235,6 +246,7 @@ test("공고를 바꾼 뒤 늦게 도착한 답과 기준이 교체된 답의 �
       await delayed.promise;
     }
     await r.fulfill({
+      headers: checked,
       json: {
         evaluation: {
           ...completed,
@@ -292,11 +304,12 @@ test("PDF 추출만 있는 회원은 세부 기준에서 GitHub 코드 분석 �
     const method = r.request().method();
     methods.push(method);
     return r.fulfill({
+      headers: checked,
       json: {
         evaluation:
           method === "POST"
             ? completed
-            : { jobId, status: "absent", items: criteria },
+            : { jobId, contextKey, status: "absent", items: criteria },
       },
     });
   });
@@ -322,7 +335,7 @@ test("비회원·모의 자료·미등록·공고 내용 탭과 세부 기준 �
   const requests: string[] = [];
   await page.route(endpoint, (r) => {
     requests.push(r.request().method());
-    return r.fulfill({ json: { evaluation: completed } });
+    return r.fulfill({ headers: checked, json: { evaluation: completed } });
   });
   for (const [fixture, url, member, focus] of [
     [{}, entry, false, criteria],
@@ -354,7 +367,9 @@ test("근거 직행은 조회만 수행하고 미평가·삭제·접근 불가 �
   const samples = [
     {
       status: 200,
-      json: { evaluation: { jobId, status: "absent", items: criteria } },
+      json: {
+        evaluation: { jobId, contextKey, status: "absent", items: criteria },
+      },
       message: "평가 전",
     },
     {
@@ -404,7 +419,10 @@ test("회원이 바뀌거나 공고 내용 탭으로 이동한 후에는 늦은 
       started.resolve();
       await pending.promise;
       await route.fulfill({
-        json: { evaluation: { jobId, status: "absent", items: criteria } },
+        headers: checked,
+        json: {
+          evaluation: { jobId, contextKey, status: "absent", items: criteria },
+        },
       });
     });
     await openPostingEvidenceHarness(page, harness, entry);
@@ -462,7 +480,7 @@ test("이전 회원의 근거를 지우고 세부 평가의 최신 상태만 표
   page,
 }) => {
   await page.route(endpoint, (r) =>
-    r.fulfill({ json: { evaluation: completed } }),
+    r.fulfill({ headers: checked, json: { evaluation: completed } }),
   );
   await openPostingEvidenceHarness(page, harness, route);
   await expect(page.locator(".evidence-detail")).toContainText(
@@ -472,6 +490,7 @@ test("이전 회원의 근거를 지우고 세부 평가의 최신 상태만 표
   await page.route(endpoint, async (r) => {
     await pending.promise;
     await r.fulfill({
+      headers: checked,
       json: { evaluation: { jobId, status: "no_analysis", items: criteria } },
     });
   });
@@ -501,6 +520,7 @@ test("차단·작업자 중단·설정 꺼짐과 조회 실패를 0점으로 처
     await page.route(endpoint, (r) => {
       methods.push(r.request().method());
       return r.fulfill({
+        headers: checked,
         json: { evaluation: { jobId, status, items: criteria, message } },
       });
     });
@@ -527,9 +547,11 @@ test("명시적으로 재시도한 회원이 창에 복귀하면 서버에 결�
     requests.push(method);
     if (method === "POST") afterRetry = true;
     return r.fulfill({
+      headers: checked,
       json: {
         evaluation: {
           jobId,
+          contextKey,
           status:
             method === "POST" ? "queued" : afterRetry ? "absent" : "failed",
           items: criteria,
@@ -551,7 +573,7 @@ test("창 복귀 뒤 같은 회원의 같은 기준에만 키보드 초점을 �
   page,
 }) => {
   await page.route(endpoint, (r) =>
-    r.fulfill({ json: { evaluation: completed } }),
+    r.fulfill({ headers: checked, json: { evaluation: completed } }),
   );
   await openPostingEvidenceHarness(page, harness, route);
   const second = page.getByRole("button", { name: /합성 항목 나.*100점/ });
@@ -573,6 +595,7 @@ test("창 복귀 뒤 같은 회원의 같은 기준에만 키보드 초점을 �
     await page.route(endpoint, async (r) => {
       await pending.promise;
       await r.fulfill({
+        headers: checked,
         json: { evaluation: { ...completed, items: nextItems } },
       });
     });
@@ -605,12 +628,14 @@ test("복구 가능한 차단만 회원의 재시도 클릭으로 접수한다",
     if (method === "POST")
       expect(r.request().postDataJSON()).toEqual({ jobId, retry: true });
     return r.fulfill({
+      headers: checked,
       json: {
         evaluation:
           method === "POST"
             ? completed
             : {
                 jobId,
+                contextKey,
                 status: "blocked",
                 retryable: true,
                 items: criteria,
@@ -650,8 +675,14 @@ test("대기열 포화와 회원 요청 한도를 구별하고 임의 서버 오
       r.fulfill(
         r.request().method() === "GET"
           ? {
+              headers: checked,
               json: {
-                evaluation: { jobId, status: "absent", items: criteria },
+                evaluation: {
+                  jobId,
+                  contextKey,
+                  status: "absent",
+                  items: criteria,
+                },
               },
             }
           : { status, json: { error } },
@@ -669,7 +700,7 @@ test("다른 탭에서 회원이 바뀌면 창 복귀 때 이전 선택과 초�
   const methods: string[] = [];
   await page.route(endpoint, (r) => {
     methods.push(r.request().method());
-    return r.fulfill({ json: { evaluation: completed } });
+    return r.fulfill({ headers: checked, json: { evaluation: completed } });
   });
   await openPostingEvidenceHarness(page, harness, route);
   const second = page.getByRole("button", { name: /합성 항목 나.*100점/ });
@@ -690,7 +721,7 @@ test("다른 탭에서 회원이 바뀌면 창 복귀 때 이전 선택과 초�
     });
     await page.route(endpoint, async (r) => {
       methods.push(r.request().method());
-      await r.fulfill({ json: { evaluation: completed } });
+      await r.fulfill({ headers: checked, json: { evaluation: completed } });
       evaluationRead.resolve();
     });
     try {
@@ -733,6 +764,7 @@ for (const failure of [
         if (!failed) return r.fallback();
         if (failure === "LV 출처 누락")
           return r.fulfill({
+            headers: checked,
             json: {
               source: "LV_STAT",
               levels: [],
@@ -752,7 +784,7 @@ for (const failure of [
     );
     await page.route(endpoint, (r) => {
       methods.push(r.request().method());
-      return r.fulfill({ json: { evaluation: completed } });
+      return r.fulfill({ headers: checked, json: { evaluation: completed } });
     });
     await openPostingEvidenceHarness(page, harness, entry);
     await expect(card(page)).toContainText(
@@ -788,9 +820,11 @@ for (const rejection of [409, 503]) {
           json: { error: "평가 대기가 많아요. 잠시 뒤 다시 시도해 주세요." },
         });
       return r.fulfill({
+        headers: checked,
         json: {
           evaluation: {
             jobId,
+            contextKey,
             status: method === "POST" ? "queued" : "absent",
             items: criteria,
           },
@@ -824,9 +858,11 @@ test("접수 응답이 유실되면 현재 상태를 조회하고 이미 접수�
       return r.abort("connectionreset");
     }
     return r.fulfill({
+      headers: checked,
       json: {
         evaluation: {
           jobId,
+          contextKey,
           status: accepted ? "running" : "absent",
           items: criteria,
         },
@@ -851,6 +887,7 @@ test("같은 GitHub 분석 시각에 PDF 문맥이 바뀌면 새 문맥만 한 �
     methods.push(method);
     const first = methods.length === 1;
     return r.fulfill({
+      headers: checked,
       json: {
         evaluation: {
           jobId,
@@ -885,6 +922,7 @@ for (const location of ["카드", "근거"] as const) {
     await page.route(endpoint, (r) => {
       methods.push(r.request().method());
       return r.fulfill({
+        headers: checked,
         json: {
           evaluation: recovered
             ? completed
@@ -930,10 +968,11 @@ test("진행 중 조회 오류에서 다시 확인하면 완료 점수만 읽는
     methods.push(r.request().method());
     if (methods.length === 1)
       return r.fulfill({
+        headers: checked,
         json: { evaluation: { jobId, status: "queued", items: criteria } },
       });
     if (!recovered) return r.fulfill({ status: 503, json: {} });
-    return r.fulfill({ json: { evaluation: completed } });
+    return r.fulfill({ headers: checked, json: { evaluation: completed } });
   });
   await openPostingEvidenceHarness(page, harness, entry);
   await expect(card(page)).toContainText("평가 대기 중");
@@ -960,6 +999,7 @@ test("진행 상태를 읽는 사이 자료가 바뀌면 새 지문의 평가를
     const status =
       methods.length === 1 || method === "POST" ? "queued" : "absent";
     return r.fulfill({
+      headers: checked,
       json: { evaluation: { jobId, status, contextKey: key, items: criteria } },
     });
   });
@@ -991,9 +1031,11 @@ test("접수 응답을 기다리는 중 창에 복귀해도 같은 문맥을 자
       await finish.promise;
     }
     return r.fulfill({
+      headers: checked,
       json: {
         evaluation: {
           jobId,
+          contextKey,
           status: method === "POST" ? "queued" : "absent",
           items: criteria,
         },
@@ -1023,6 +1065,7 @@ test("폴링 중 새 문맥이 발견돼도 현재 로그인과 출처를 잃으
     methods.push(r.request().method());
     const first = methods.length === 1;
     return r.fulfill({
+      headers: checked,
       json: {
         evaluation: {
           jobId,
@@ -1080,6 +1123,7 @@ for (const [action, initialStatus, postStatus, verifiedKey] of [
         });
         // 진행 상태나 완료 점수가 다른 회원의 비교 화면에 들어오지 않아야 한다.
         return r.fulfill({
+          headers: checked,
           json: {
             evaluation: {
               jobId,
@@ -1092,6 +1136,7 @@ for (const [action, initialStatus, postStatus, verifiedKey] of [
       }
       const status = methods.length === 1 ? initialStatus : "absent";
       return r.fulfill({
+        headers: checked,
         json: {
           evaluation: {
             jobId,
@@ -1170,11 +1215,12 @@ test("같은 지문의 최초 POST 결과는 재조회 없이 한 번만 표시�
     const method = r.request().method();
     methods.push(method);
     return r.fulfill({
+      headers: checked,
       json: {
         evaluation: {
           ...(method === "POST"
             ? completed
-            : { jobId, status: "absent", items: criteria }),
+            : { jobId, contextKey, status: "absent", items: criteria }),
           contextKey: "a".repeat(64),
         },
       },
@@ -1184,4 +1230,215 @@ test("같은 지문의 최초 POST 결과는 재조회 없이 한 번만 표시�
   await expect(card(page).getByRole("meter")).toHaveCount(2);
   expect(methods).toEqual(["GET", "POST"]);
   expect(levelChecks).toBe(1);
+});
+
+for (const status of ["complete", "absent"] as const) {
+  test(`최초 상세 GET의 세션이 바뀌면 ${status}인 새 회원의 점수·접수 전에 상위를 다시 읽는다`, async ({
+    page,
+  }) => {
+    await setup(page);
+    const allowAccount = Promise.withResolvers<void>();
+    const first = Promise.withResolvers<void>();
+    let receivedMember: string | undefined;
+    const methods: string[] = [];
+    const levels: (string | undefined)[] = [];
+    let focusChecks = 0;
+    await page.route("**/api/jobs/my-levels?*", (r) => {
+      levels.push(r.request().headers()["x-lv-member"]);
+      return r.fallback();
+    });
+    await page.route("**/api/jobs/focus?*", (r) => {
+      focusChecks++;
+      return r.fallback();
+    });
+    await page.route(endpoint, async (r) => {
+      const req = r.request();
+      const member = req.headers()["x-lv-member"];
+      methods.push(req.method());
+      if (methods.length === 1) {
+        receivedMember = member;
+        await page.route("**/api/account", async (account) => {
+          await allowAccount.promise;
+          return account.fulfill({
+            json: { guest: false, user: { id: "member-b" } },
+          });
+        });
+        first.resolve();
+      }
+      if (member && member !== "member-b")
+        return r.fulfill({ status: 412, json: { error: "합성 세션 교체" } });
+      return r.fulfill({
+        headers: { "x-lv-member-checked": "1" },
+        json: {
+          evaluation: {
+            jobId,
+            contextKey: "b".repeat(64),
+            status,
+            items: status === "complete" ? items : criteria,
+          },
+        },
+      });
+    });
+    await openPostingEvidenceHarness(page, harness, entry);
+    await first.promise;
+    try {
+      expect(receivedMember).toBe("test-member");
+      await expect.poll(() => focusChecks).toBeGreaterThan(1);
+      await expect(card(page).getByRole("meter")).toHaveCount(0);
+      await expect(card(page).getByRole("link")).toHaveCount(0);
+      expect(methods).toEqual(["GET"]);
+    } finally {
+      allowAccount.resolve();
+    }
+    if (status === "complete")
+      await expect(card(page).getByRole("meter")).toHaveCount(2);
+    else
+      await expect(
+        card(page).getByRole("button", { name: "평가 시작" }),
+      ).toBeVisible();
+    expect(methods).toEqual(["GET", "GET"]);
+    expect(levels).toEqual(["test-member", "member-b"]);
+  });
+}
+
+test("재시도 지문이 거절되면 재조회로만 복구하고 새 지문에서 누른 평가만 접수한다", async ({
+  page,
+}) => {
+  await setup(page);
+  const firstKey = "a".repeat(64),
+    nextKey = "b".repeat(64);
+  const requests: [string, string | undefined][] = [];
+  let changed = false;
+  await page.route(endpoint, (r) => {
+    const req = r.request(),
+      post = req.method() === "POST";
+    requests.push([req.method(), req.headers()["if-match"]]);
+    if (post && !changed) {
+      changed = true;
+      return r.fulfill({ status: 412, json: { error: "합성 자료 교체" } });
+    }
+    return r.fulfill({
+      headers: { "x-lv-member-checked": "1" },
+      json: {
+        evaluation: {
+          jobId,
+          contextKey: changed ? nextKey : firstKey,
+          status: post ? "queued" : changed ? "absent" : "failed",
+          items: criteria,
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await card(page).getByRole("button", { name: "평가 다시 시도" }).click();
+  await expect(
+    card(page).getByRole("button", { name: "평가 시작" }),
+  ).toBeVisible();
+  expect(requests).toEqual([
+    ["GET", undefined],
+    ["POST", '"' + firstKey + '"'],
+    ["GET", undefined],
+  ]);
+  await card(page).getByRole("button", { name: "평가 시작" }).click();
+  await expect(card(page)).toContainText("평가 대기 중");
+  expect(requests.at(-1)).toEqual(["POST", '"' + nextKey + '"']);
+});
+
+test("상위 LV 요청의 세션 교체를 확인하면 상세를 읽기 전에 회원과 기준부터 복구한다", async ({
+  page,
+}) => {
+  await setup(page);
+  const reads: (string | undefined)[] = [];
+  const detail: string[] = [];
+  await page.route("**/api/jobs/my-levels?*", async (r) => {
+    reads.push(r.request().headers()["x-lv-member"]);
+    if (reads.length === 1) {
+      await page.route("**/api/account", (a) =>
+        a.fulfill({ json: { guest: false, user: { id: "member-b" } } }),
+      );
+      return r.fulfill({ status: 412, json: { error: "합성 세션 교체" } });
+    }
+    return r.fallback();
+  });
+  await page.route(endpoint, (r) => {
+    detail.push(r.request().method());
+    return r.fulfill({
+      headers: { "x-lv-member-checked": "1" },
+      json: {
+        evaluation: {
+          jobId,
+          status: "absent",
+          items: criteria,
+          contextKey: "a".repeat(64),
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(
+    card(page).getByRole("button", { name: "평가 시작" }),
+  ).toBeVisible();
+  expect(reads).toEqual(["test-member", "member-b"]);
+  expect(detail).toEqual(["GET"]);
+});
+
+for (const missing of ["회원 확인", "지문"] as const) {
+  test(`상세 응답에 ${missing}이 없으면 확인되지 않은 접수를 보내지 않는다`, async ({
+    page,
+  }) => {
+    await setup(page);
+    const methods: string[] = [];
+    await page.route(endpoint, (r) => {
+      methods.push(r.request().method());
+      return r.fulfill({
+        headers: missing === "지문" ? { "x-lv-member-checked": "1" } : {},
+        json: {
+          evaluation: {
+            jobId,
+            status: missing === "지문" ? "absent" : "complete",
+            items: missing === "지문" ? criteria : items,
+          },
+        },
+      });
+    });
+    await openPostingEvidenceHarness(page, harness, entry);
+    await expect(card(page)).toContainText("새로고침");
+    await expect(card(page).getByRole("meter")).toHaveCount(0);
+    expect(methods).toEqual(["GET"]);
+  });
+}
+
+test("최초 상세 GET에서 공고 기준이 교체되면 새 기준을 읽은 뒤 평가 시작을 기다린다", async ({
+  page,
+}) => {
+  await setup(page);
+  const nextCriteria = criteria.map((item) => ({
+    ...item,
+    criterion: "합성 변경 기준",
+  }));
+  const methods: string[] = [];
+  await page.route(endpoint, async (r) => {
+    methods.push(r.request().method());
+    if (methods.length === 1)
+      await page.route("**/api/jobs/focus?*", (next) =>
+        next.fulfill({ json: { items: nextCriteria } }),
+      );
+    return r.fulfill({
+      headers: checked,
+      json: {
+        evaluation: {
+          jobId,
+          status: "absent",
+          items: nextCriteria,
+          contextKey,
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(
+    card(page).getByRole("button", { name: "평가 시작" }),
+  ).toBeVisible();
+  await expect(card(page).getByRole("meter")).toHaveCount(0);
+  expect(methods).toEqual(["GET", "GET"]);
 });

@@ -213,14 +213,23 @@ test.afterEach(async () => {
   await rm(data, { recursive: true, force: true });
 });
 
-async function evaluate(method: "GET" | "POST" = "GET", retry = false) {
+async function evaluate(
+  method: "GET" | "POST" = "GET",
+  retry = false,
+): Promise<PostingDetailResponse["evaluation"]> {
   const handler = loadContractRoute("@/app/api/lv-stat/posting-detail/route");
   const url = new URL("/api/lv-stat/posting-detail", origin);
   if (method === "GET") url.searchParams.set("jobId", vector.jobId);
+  const match = method === "POST" ? (await evaluate()).contextKey : undefined;
   const reply = await handler[method](
     new Request(url, {
       method,
-      headers: { host: url.host, origin, "content-type": "application/json" },
+      headers: {
+        host: url.host,
+        origin,
+        "content-type": "application/json",
+        ...(match && { "if-match": '"' + match + '"' }),
+      },
       body:
         method === "POST"
           ? JSON.stringify({ jobId: vector.jobId, retry })

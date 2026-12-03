@@ -77,6 +77,12 @@ SDK 자동재시도 없음. usage를 검증할 수 있으면 actual_usd로 정�
 
 `GET /api/lv-stat/posting-detail?jobId=...`, `POST` 같은 경로 `{jobId,retry?:true}`. 기존 lvStatEnabled, 회원/게스트/데모, same-origin, no-store, rate limit 규칙 사용. 현재 focus와 본인 분석을 서버에서 조회. 타회원 ID 조회 API 없음.
 
+비교 화면은 계정 조회에서 확인한 회원 ID를 `encodeURIComponent`한 값을 `X-LV-Member`에 담아 공고 LV GET과 세부 평가 GET·POST에 보낸다. 두 API는 현재 세션으로 소유자를 정하고 선택적인 헤더가 그 회원과 다르면 412를 반환한다. 일치하면 정상 응답에 `X-LV-Member-Checked: 1`을 붙인다. 비교 화면은 이 확인을 받은 LV와 상세 결과만 표시한다. 헤더가 없는 기존 GET과 읽기 전용 근거 화면은 현재 세션에서 기존 JSON을 받는다.
+
+새 접수·명시 재시도의 POST는 마지막 세부 조회의 `contextKey`를 큰따옴표 한 쌍으로 감싼 단일 강한 태그를 `If-Match`에 보낸다. 값은 정확히 `"` + 소문자 16진수 64자리 + `"`다. 서버는 세션·공고·현재 자료에서 독립적으로 만든 지문과 대조하고 입장 잠금 안에서 최신 기준과 개인 입력을 다시 확인한 뒤 큐를 변경한다. 따옴표 누락, 약한 태그, 여러 태그, 별표, 지문 불일치 또는 확인 중 교체에는 412를 반환하며 입장 한도·대기·비용 행을 바꾸지 않는다. 검증된 문맥의 중복 접수는 기존 상태를 반환한다. 다른 공고 진행 중의 입장 충돌은 409다. 정상 입장 직후 기준·입력이 교체되면 이전 문맥의 점수·지문을 생략한 unavailable로 응답해 읽기 전용으로 복구한다.
+
+`If-Match` 없는 구판 POST는 조회 전용 경로를 쓴다. 기존 완료·진행·실패 등 조회 결과를 반환하고, 새 접수나 실패·복구 가능 차단의 재시도가 필요하면 HTTP 200의 기존 평가 형태에 `status: "unavailable"`과 페이지 새로고침 안내를 담는다. 구판 화면이 그대로 안내를 표시할 수 있다. 문맥·회원 사전조건 거절 후 비교 화면은 회원·LV·기준과 상세 상태를 조회만 한다. 새로 확인한 자료에 대한 시작·재시도는 회원이 직접 누른다.
+
 응답 `{evaluation:{status,jobId,contextKey?,analyzedAt?,evaluatedAt?,message?,retryable?,items}}`. 상태 absent/queued/running/complete/failed/blocked/unavailable/no_analysis/no_criteria. items는 현재 focus의 seq/focus/criterion에 완료 점수·coverage·gaps(한국어 고정 설명), 현재 자료에서 검증한 evidence 목록{id,label,value,unit,level,kind,sources}를 결합. 완료가 아닐 때 점수 없음. source는 기존 본인 근거 API의 검증된 링크/이름만이고 모델 생성 데이터가 아니다. 선택적인 contextKey는 현재 본인·공고·기준·분석·PDF로 만든 cache_key의 64자리 소문자 hex다. 조회한 기준과 입력이 여전히 같은지 확인한 뒤 반환하며, 변경 중이거나 평가 문맥이 없으면 생략한다. 세부 입력·비용 장부·회원키는 브라우저에 노출하지 않는다.
 
 실제 회원/실제 자료/유효 공고의 stats 탭에서 GET 후 absent일 때만 POST, queued/running만5초 폴링. 실패 자동POST 금지, 명시적 재시도. API는 현재 healthy runtime에서 복구 가능한 blocked에만 retryable:true를 주며 UI는 그 경우에도 명시적 재시도 버튼을 제공한다. 영구 입력 오류를 자동 재평가하지 않는다. 공고·회원 전환/언마운트에서 abort 및 오래된 응답 무시. 완료 점수를 세부 게이지에 표시하고 별도 `/comparison/detail-evidence?jobId=...` 페이지로 연결한다. 근거 화면은 기존 공고 근거와 같은 선택·상세형, 현재 criterion/점수/확인근거/추가확인항목·같은공고복귀. 모바일/키보드 보존. 기존 LV 근거와 결과를 섞지 않는다. 미지원/disabled/실패는 정확한 짧은 상태로 보여주며 끝없는 평가 대기를 만들지 않는다.

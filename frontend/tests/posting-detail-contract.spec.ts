@@ -152,30 +152,55 @@ async function request(
   method = "GET",
   input: unknown = "jobId=be:17",
   origin = "https://synthetic.invalid",
+  headers: Record<string, string> = {},
 ) {
   const url = method === "GET" ? base + "?" + input : base;
   const route = loadContractRoute("@/app/api/lv-stat/posting-detail/route");
-  const result = await answer(
-    await route[method](
-      new Request(url, {
-        method,
-        headers: {
-          origin,
-          host: "synthetic.invalid",
-          "content-type": "application/json",
-        },
-        ...(method === "POST" ? { body: JSON.stringify(input) } : {}),
-      }),
-    ),
+  const response = await route[method](
+    new Request(url, {
+      method,
+      headers: {
+        origin,
+        host: "synthetic.invalid",
+        "content-type": "application/json",
+        ...headers,
+      },
+      ...(method === "POST" ? { body: JSON.stringify(input) } : {}),
+    }),
   );
+  expect(response.headers.get("x-lv-member-checked")).toBe(
+    response.ok && headers["x-lv-member"] ? "1" : null,
+  );
+  const result = await answer(response);
   expect(result.cacheControl).toBe("private, no-store");
   return result;
 }
-const post = (id = 17, retry?: boolean) =>
-  request("POST", {
-    jobId: "be:" + id,
-    ...(retry === undefined ? {} : { retry }),
+async function post(id = 17, retry?: boolean) {
+  const read = await request("GET", "jobId=be:" + id);
+  const key = read.body.evaluation?.contextKey;
+  return request(
+    "POST",
+    { jobId: "be:" + id, retry },
+    undefined,
+    key ? { "if-match": '"' + key + '"' } : {},
+  );
+}
+function conditionalPost(match?: string, retry = false, member?: string) {
+  return request("POST", { jobId: "be:17", retry }, undefined, {
+    ...(match !== undefined && { "if-match": match }),
+    ...(member !== undefined && { "x-lv-member": member }),
   });
+}
+function admissionSnapshot() {
+  const local = loadContractModule("@/lib/server/store").db();
+  return {
+    jobs: sql.prepare("SELECT * FROM detail_jobs ORDER BY cache_key").all(),
+    spend: sql
+      .prepare("SELECT * FROM detail_spend ORDER BY cache_key,attempt")
+      .all(),
+    attempts: local.prepare("SELECT * FROM attempts ORDER BY key").all(),
+  };
+}
 const row = () => sql.prepare("SELECT * FROM detail_jobs").get()!;
 const count = () => sql.prepare("SELECT COUNT(*) n FROM detail_jobs").get()!.n;
 const result = (id: string) => ({
@@ -359,6 +384,152 @@ test("조회 지문은 같은 평가에서 유지되고 회원·개인 자료·�
   expect(row().cache_key).toBe(member);
   complete(result("e0001"));
   expect((await request()).body.evaluation.contextKey).toBe(member);
+});
+for (const change of ["회원", "PDF", "기준"] as const) {
+  test(`${change} 교체 후 이전 지문의 접수는 현재 상태와 비용·입장 횟수를 변경하지 않는다`, async () => {
+    await post();
+    sql.exec(
+      "UPDATE detail_jobs SET status='failed', error_code='interrupted'",
+    );
+    const failed = (await request()).body.evaluation;
+    expect(failed.status).toBe("failed");
+    const initial = failed.contextKey;
+    if (change === "회원") {
+      const other = "synthetic-next-member";
+      await writeProfile(temp, current(other));
+      session.member(other);
+    } else if (change === "PDF") pdf();
+    else data.syntheticPostingFocus!.get(17)![0].criterion = "합성 새 기준";
+    const key = (await request()).body.evaluation.contextKey;
+    expect(key).not.toBe(initial);
+    for (const status of ["absent", "queued", "failed", "complete"] as const) {
+      if (status === "queued")
+        expect((await conditionalPost('"' + key + '"')).status).toBe(202);
+      if (status === "failed") {
+        sql
+          .prepare(
+            "UPDATE detail_jobs SET status='failed', error_code='interrupted' WHERE cache_key=?",
+          )
+          .run(key);
+        sql
+          .prepare("INSERT INTO detail_spend VALUES(?,1,1,NULL,?)")
+          .run(key, Date.now());
+      }
+      if (status === "complete")
+        sql
+          .prepare(
+            "UPDATE detail_jobs SET status='complete',result_json=? WHERE cache_key=?",
+          )
+          .run(JSON.stringify(result("e0001")), key);
+      const before = admissionSnapshot();
+      for (const retry of [false, true]) {
+        const stale = await conditionalPost('"' + initial + '"', retry);
+        expect.soft(stale.status).toBe(412);
+        expect.soft(stale.body.evaluation).toBeUndefined();
+        expect(admissionSnapshot()).toEqual(before);
+      }
+    }
+  });
+}
+test("구판 접수와 불량 조건은 입장하지 않고 같은 지문의 명시 재시도만 실패 행을 바꾼다", async () => {
+  const key = (await request()).body.evaluation.contextKey;
+  const tag = '"' + key + '"';
+  const before = admissionSnapshot();
+  expect.soft((await conditionalPost()).body.evaluation).toMatchObject({
+    status: "unavailable",
+    message: expect.stringContaining("새로고침"),
+  });
+  for (const match of [
+    key,
+    "*",
+    "W/" + tag,
+    tag + ", " + tag,
+    tag.toUpperCase(),
+    "",
+  ])
+    expect.soft((await conditionalPost(match)).status).toBe(412);
+  expect(admissionSnapshot()).toEqual(before);
+  expect((await conditionalPost(tag)).status).toBe(202);
+  const queued = admissionSnapshot();
+  expect((await conditionalPost()).body.evaluation.status).toBe("queued");
+  expect((await conditionalPost(tag, true)).body.evaluation.status).toBe(
+    "queued",
+  );
+  expect(admissionSnapshot()).toEqual(queued);
+  sql.exec("UPDATE detail_jobs SET status='failed',error_code='interrupted'");
+  const failed = admissionSnapshot();
+  expect((await conditionalPost()).body.evaluation.status).toBe("failed");
+  expect(
+    (await conditionalPost(undefined, true)).body.evaluation,
+  ).toMatchObject({
+    status: "unavailable",
+    message: expect.stringContaining("새로고침"),
+  });
+  expect(admissionSnapshot()).toEqual(failed);
+  expect((await conditionalPost(tag, true)).body.evaluation.status).toBe(
+    "queued",
+  );
+  expect(row().cache_key).toBe(key);
+  expect(admissionSnapshot().attempts[0].count).toBe(2);
+});
+test("상세 조회와 접수의 기대 회원은 조회 대상을 바꿀 수 없다", async () => {
+  const read = () =>
+    request("GET", "jobId=be:17", undefined, { "x-lv-member": subject });
+  const own = await read();
+  const tag = '"' + own.body.evaluation.contextKey + '"';
+  expect(own.body.evaluation.status).toBe("absent");
+  const before = admissionSnapshot();
+  session.member("synthetic-next-member");
+  expect((await read()).status).toBe(412);
+  expect((await conditionalPost(tag, false, subject)).status).toBe(412);
+  expect(admissionSnapshot()).toEqual(before);
+  session.member(subject);
+  expect((await conditionalPost(tag, false, subject)).status).toBe(202);
+});
+test("입장 잠금을 기다리는 사이 기준이 교체되면 같은 지문도 거절한다", async () => {
+  const tag = '"' + (await request()).body.evaluation.contextKey + '"';
+  const before = admissionSnapshot();
+  const original = DatabaseSync.prototype.exec;
+  const intercept = mock.method(
+    DatabaseSync.prototype,
+    "exec",
+    function (this: DatabaseSync, query: string) {
+      if (query === "BEGIN IMMEDIATE")
+        data.syntheticPostingFocus!.get(17)![0].criterion = "합성 교체";
+      return original.call(this, query);
+    },
+  );
+  try {
+    expect.soft((await conditionalPost(tag)).status).toBe(412);
+    expect(admissionSnapshot()).toEqual(before);
+  } finally {
+    intercept.mock.restore();
+  }
+});
+test("입장이 끝난 직후 기준이 교체되면 이전 접수는 유지하고 읽기 전용 복구를 알린다", async () => {
+  const key = (await request()).body.evaluation.contextKey;
+  const original = DatabaseSync.prototype.exec;
+  const intercept = mock.method(
+    DatabaseSync.prototype,
+    "exec",
+    function (this: DatabaseSync, query: string) {
+      const answer = original.call(this, query);
+      if (query === "COMMIT")
+        data.syntheticPostingFocus!.get(17)![0].criterion = "합성 새 기준";
+      return answer;
+    },
+  );
+  try {
+    const accepted = await conditionalPost('"' + key + '"');
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.evaluation).toMatchObject({ status: "unavailable" });
+    expect(accepted.body.evaluation.contextKey).toBeUndefined();
+    expect(row().cache_key).toBe(key);
+    expect((await request()).body.evaluation.status).toBe("absent");
+    expect(count()).toBe(1);
+  } finally {
+    intercept.mock.restore();
+  }
 });
 test("새 프로필 원본과 삭제 표식은 이전 결과를 숨기고 DELETE는 패킷만 지운다", async () => {
   await post();
@@ -551,7 +722,7 @@ test("삭제와 입장이 겹쳐도 개인 패킷을 다시 만들지 않는다"
     },
   );
   try {
-    expect((await post()).body.evaluation.status).not.toBe("queued");
+    expect((await post()).status).toBe(412);
     expect(removed).toBe(true);
     expect(count()).toBe(0);
   } finally {
@@ -577,7 +748,7 @@ test("입장 대기 중 문서 추출 내용이 바뀌면 이전 패킷을 예�
     },
   );
   try {
-    expect((await post()).body.evaluation.status).not.toBe("queued");
+    expect((await post()).status).toBe(412);
     expect(changed).toBe(true);
     expect(count()).toBe(0);
   } finally {

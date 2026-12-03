@@ -2,6 +2,11 @@ import {
   canReadOwnDiagnostics,
   publicPostingLevels,
 } from "@/lib/server/lv-public";
+import {
+  expectedMemberHeader,
+  checkedMemberHeader,
+  memberChangedMessage,
+} from "@/lib/lv-member-condition";
 import { isGuest, user } from "@/lib/server/store";
 import { demoAccount } from "@/lib/server/demo-account";
 import { lvStatEnabled } from "@/lib/server/lv-stat";
@@ -17,6 +22,19 @@ export async function GET(request: Request) {
       { error: "로그인이 필요합니다." },
       { status: 401, headers },
     );
+  const expectedMember = request.headers.get(expectedMemberHeader);
+  if (
+    expectedMember !== null &&
+    expectedMember !== encodeURIComponent(current.id)
+  )
+    return Response.json(
+      { error: memberChangedMessage },
+      { status: 412, headers },
+    );
+  const verifiedHeaders =
+    expectedMember === null
+      ? headers
+      : { ...headers, [checkedMemberHeader]: "1" };
   const params = new URL(request.url).searchParams;
   const jobId = params.get("jobId"),
     version = params.get("version");
@@ -44,7 +62,7 @@ export async function GET(request: Request) {
       const result = (await canReadOwnDiagnostics(current.id))
         ? fromProfile
         : publicPostingLevels(fromProfile);
-      return Response.json(result, { headers });
+      return Response.json(result, { headers: verifiedHeaders });
     }
     // 결과가 없으면 지금처럼 저장된 LV(RDS)를 읽는다. 그 길은 분류 버전이 있어야 한다.
     if (version === null) return badInput();
@@ -54,7 +72,7 @@ export async function GET(request: Request) {
         { error: "사용자 LV 저장소 미연결" },
         { status: 503, headers },
       );
-    return Response.json(result, { headers });
+    return Response.json(result, { headers: verifiedHeaders });
   } catch (error) {
     // 답(상태·본문·헤더)은 그대로 두고 서버 기록만 남긴다(job-keywords.ts와 같은 꼴).
     console.error("My levels lookup failed", {
