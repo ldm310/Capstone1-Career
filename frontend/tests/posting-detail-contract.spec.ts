@@ -330,6 +330,36 @@ test("동시 예약은 한 행이고 완료 결과의 기준과 검증 근거만
   session.member(subject);
   expect((await request()).body.evaluation.status).toBe("no_analysis");
 });
+test("조회 지문은 같은 평가에서 유지되고 회원·개인 자료·기준마다 달라진다", async () => {
+  const getKey = async () => {
+    const got = (await request()).body.evaluation;
+    expect(got.status).toBe("absent");
+    expect(got.contextKey).toEqual(expect.stringMatching(/^[a-f0-9]{64}$/));
+    return got.contextKey;
+  };
+  const first = await getKey();
+  expect(await getKey()).toBe(first);
+  pdf();
+  const doc = await getKey();
+  data.syntheticPostingFocus!.get(17)![0].criterion = "합성 새 기준";
+  const focus = await getKey();
+  const profile = current();
+  profile.aiTool.prStage = 3;
+  await writeProfile(temp, profile);
+  const analysis = await getKey();
+  const other = "synthetic-other-member";
+  await writeProfile(temp, current(other));
+  session.member(other);
+  const member = await getKey();
+  expect(new Set([first, doc, focus, analysis, member]).size).toBe(5);
+  expect(count()).toBe(0);
+  expect(sql.prepare("SELECT COUNT(*) n FROM detail_spend").get()!.n).toBe(0);
+  const queued = (await post()).body.evaluation;
+  expect(queued.contextKey).toBe(member);
+  expect(row().cache_key).toBe(member);
+  complete(result("e0001"));
+  expect((await request()).body.evaluation.contextKey).toBe(member);
+});
 test("새 프로필 원본과 삭제 표식은 이전 결과를 숨기고 DELETE는 패킷만 지운다", async () => {
   await post();
   const old = row();
@@ -554,29 +584,35 @@ test("입장 대기 중 문서 추출 내용이 바뀌면 이전 패킷을 예�
     intercept.mock.restore();
   }
 });
-test("본인 세션의 신선한 자료로만 완료 결과를 게시한다", async () => {
-  const { doc } = pdf();
+test("조회 중 문서가 삭제되면 이전 지문이나 완료 점수를 내보내지 않는다", async () => {
   const local = loadContractModule("@/lib/server/store").db();
-  await post();
-  complete(result("e0001"));
   const original = DatabaseSync.prototype.prepare;
-  let changed = false;
-  const intercept = mock.method(
-    DatabaseSync.prototype,
-    "prepare",
-    function (this: DatabaseSync, query: string) {
-      if (!changed && query.includes("SELECT * FROM detail_jobs")) {
-        changed = true;
-        local.prepare("DELETE FROM documents WHERE id=?").run(doc);
-      }
-      return original.call(this, query);
-    },
-  );
-  try {
-    expect((await request()).body.evaluation.status).not.toBe("complete");
-    expect(changed).toBe(true);
-  } finally {
-    intercept.mock.restore();
+  for (const cached of [false, true]) {
+    const { doc } = pdf();
+    if (cached) {
+      await post();
+      complete(result("e0001"));
+    }
+    let changed = false;
+    const intercept = mock.method(
+      DatabaseSync.prototype,
+      "prepare",
+      function (this: DatabaseSync, query: string) {
+        if (!changed && query.includes("SELECT * FROM detail_jobs")) {
+          changed = true;
+          local.prepare("DELETE FROM documents WHERE id=?").run(doc);
+        }
+        return original.call(this, query);
+      },
+    );
+    try {
+      const { status, contextKey } = (await request()).body.evaluation;
+      expect(status).toBe("unavailable");
+      expect(contextKey).toBeUndefined();
+      expect(changed).toBe(true);
+    } finally {
+      intercept.mock.restore();
+    }
   }
 });
 test("PDF만, 중단된 일부 분석, 잘못된 변수와 백엔드 게이트를 구분한다", async () => {
@@ -684,25 +720,31 @@ test("새 예약이 불가능한 설정과 끊긴 작업자를 별도 메시지�
   expect(off.message).not.toBe(offline.message);
   expect(count()).toBe(0);
 });
-test("완료 조회 도중 같은 seq 기준이 바뀌면 이전 점수를 게시하지 않는다", async () => {
-  await post();
-  complete(result("e0001"));
+test("조회 도중 같은 seq 기준이 바뀌면 이전 지문이나 점수를 게시하지 않는다", async () => {
   const original = DatabaseSync.prototype.prepare;
-  const intercept = mock.method(
-    DatabaseSync.prototype,
-    "prepare",
-    function (this: DatabaseSync, query: string) {
-      if (query.includes("SELECT * FROM detail_jobs"))
-        data.syntheticPostingFocus!.get(17)![1].criterion = "합성 변경 중";
-      return original.call(this, query);
-    },
-  );
-  try {
-    const got = (await request()).body.evaluation;
-    expect(got.status).not.toBe("complete");
-    expect(got.items[0].score).toBeUndefined();
-  } finally {
-    intercept.mock.restore();
+  for (const cached of [false, true]) {
+    if (cached) {
+      await post();
+      complete(result("e0001"));
+    }
+    const intercept = mock.method(
+      DatabaseSync.prototype,
+      "prepare",
+      function (this: DatabaseSync, query: string) {
+        if (query.includes("SELECT * FROM detail_jobs"))
+          data.syntheticPostingFocus!.get(17)![1].criterion =
+            "합성 변경 " + cached;
+        return original.call(this, query);
+      },
+    );
+    try {
+      const got = (await request()).body.evaluation;
+      expect(got.status).not.toBe("complete");
+      expect(got.items[0].score).toBeUndefined();
+      expect(got.contextKey).toBeUndefined();
+    } finally {
+      intercept.mock.restore();
+    }
   }
 });
 
@@ -869,6 +911,148 @@ test("본인 득점의 귀속이 확인된 경우에만 프로젝트 체크를 �
         .map((e) => e.label),
     ).toEqual(ownPointsZero === false ? ["API 기본 구현"] : []);
   }
+});
+test("AI 코딩 도구의 확인된 PR 단계와 흔적을 원래 의미로 전달한다", async () => {
+  const p = current();
+  const facts = async () =>
+    (await packetFor(p)).evidence.filter((fact) =>
+      fact.label.startsWith("AI 코딩 도구"),
+    );
+  p.aiTool = { prStage: 4, trace: true };
+  expect(await facts()).toEqual([
+    expect.objectContaining({
+      kind: "code_metric",
+      category: "A",
+      label: "AI 코딩 도구 검증 PR 단계",
+      value: 4,
+      unit: "단계",
+      level: null,
+    }),
+    expect.objectContaining({
+      kind: "code_metric",
+      category: "A",
+      label: "AI 코딩 도구 흔적 확인",
+      value: 1,
+      unit: "건",
+      level: null,
+    }),
+  ]);
+  for (const trace of [null, false]) {
+    p.aiTool = { prStage: 0, trace };
+    expect(await facts()).toEqual([]);
+  }
+});
+test("본인 기술 사용은 미측정 기술의 관측 한 건으로만 전달한다", async () => {
+  const p = current();
+  p.usedTechs = [
+    "React",
+    "Redis",
+    "React",
+    "Docker",
+    "Spring",
+    "Python",
+    "S3",
+    "AWS",
+    "Cursor",
+    marker,
+  ];
+  p.categories.O.byTech.S3 = { lv: 0, unknown: 0, repos: 0 };
+  p.categories.O.byTech.AWS = { lv: 0, unknown: 0, repos: 0 };
+  p.categories.B.byTech.S3 = { lv: null, unknown: 0, repos: 1 };
+  const facts = async () =>
+    (await packetFor(p)).evidence.filter((f) => f.label.includes("사용 관측"));
+  expect(await facts()).toEqual([
+    expect.objectContaining({
+      label: "Redis 사용 관측",
+      category: "B",
+      value: 1,
+      unit: "건",
+      level: null,
+    }),
+    expect.objectContaining({
+      label: "S3 사용 관측",
+      category: "B",
+      value: 1,
+      unit: "건",
+      level: null,
+    }),
+    expect.objectContaining({
+      label: "React 사용 관측",
+      category: "F",
+      value: 1,
+      unit: "건",
+      level: null,
+    }),
+  ]);
+  p.phase2 = "cut";
+  expect((await facts()).map((f) => f.label)).toEqual([
+    "Redis 사용 관측 (일부 확인)",
+    "S3 사용 관측 (일부 확인)",
+    "React 사용 관측 (일부 확인)",
+  ]);
+  p.phase2 = "skipped";
+  expect(await facts()).toEqual([]);
+  expect(JSON.stringify(await packetFor(p))).not.toContain(marker);
+});
+test("검산된 AI 기법별 개수로 총값을 대체하고 종류별 출처는 추정하지 않는다", async () => {
+  const p = current();
+  const cell = { value: 2, stage: 2, unknown: false };
+  p.categories.A.variables = { "ai.techniques": cell };
+  const detail = {
+    aggregation: "union",
+    availability: "available",
+    repositories: [{ name: "synthetic-one/synthetic-part", value: 2 }],
+    parts: { llm: 2, ml: 0 },
+  };
+  const snap = {
+    schema: "lv-stat-member-evidence/1",
+    jobId: p.jobId,
+    analyzedAt: p.analyzedAt,
+    variables: { "ai.techniques": detail },
+  };
+  p.memberEvidence = snap;
+  const techniques = async () =>
+    (await packetFor(p)).evidence.filter((f) => f.label.includes("기법 수"));
+  expect(await techniques()).toEqual([
+    expect.objectContaining({ label: "LLM 기법 수", value: 2, unit: "개" }),
+    expect.objectContaining({ label: "ML 기법 수", value: 0, unit: "개" }),
+  ]);
+  await post();
+  const first = (await techniques())[0];
+  complete(result(first.id));
+  expect(
+    (await request()).body.evaluation.items[0].evidence[0].sources,
+  ).toEqual([]);
+  cell.unknown = true;
+  detail.parts = { llm: 0, ml: 2 };
+  expect(await techniques()).toEqual([
+    expect.objectContaining({ label: "ML 기법 수 (일부 확인)", value: 2 }),
+  ]);
+  cell.unknown = false;
+  p.repos.failed = 1;
+  p.repos.found = 3;
+  expect(await techniques()).toEqual([
+    expect.objectContaining({ label: "ML 기법 수 (일부 확인)", value: 2 }),
+  ]);
+  p.repos.failed = 0;
+  p.repos.found = 2;
+  const fallback = [expect.objectContaining({ label: "AI 기법 수", value: 2 })];
+  detail.parts = { llm: 1, ml: 1 }; // 합은 맞지만 두 단계의 최댓값은 1
+  expect(await techniques()).toEqual(fallback);
+  detail.parts = { llm: 2, ml: 1 };
+  expect(await techniques()).toEqual(fallback);
+  detail.parts = { llm: 2, ml: 0 };
+  detail.availability = "unavailable";
+  expect(await techniques()).toEqual(fallback);
+  detail.availability = "available";
+  detail.repositories[0].value = 1;
+  expect(await techniques()).toEqual(fallback);
+  detail.repositories[0].value = 2;
+  detail.repositories.push({ name: "../synthetic-invalid", value: 1 });
+  expect(await techniques()).toEqual(fallback);
+  detail.repositories.pop();
+  snap.jobId = randomUUID();
+  expect(await techniques()).toEqual(fallback);
 });
 test("배포 기술의 확인된 0과 미확인 기술·미관찰 갈래를 분리한다", async () => {
   const p = current();

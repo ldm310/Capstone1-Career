@@ -125,7 +125,6 @@ export async function postingDetail(
     const input = await readDetailInput(namespace, subject);
     if (!input) return { jobId, status: "no_analysis", items };
     const ctx = detailContext(input.subjectKey, jobId, items, input.packetJson);
-    const common = { jobId, analyzedAt: input.analyzedAt, items };
     const root = lvDataDir();
     const verify = (json: string) =>
       evaluatedItems(items, input.evidence, json);
@@ -140,22 +139,20 @@ export async function postingDetail(
       : detailQueue(root, ctx, policyVersion, false, false, verify);
     if (!state)
       return { jobId, status: "unavailable", items, message: messages.stale };
+    const currentFocus = orderedFocus(await readPostingFocus(id));
+    if (!currentFocus.length)
+      return { jobId, status: "no_criteria", items: [] };
+    if (JSON.stringify(currentFocus) !== JSON.stringify(items))
+      return { jobId, status: "absent", items: currentFocus };
+    if (!(await input.stillCurrent()))
+      return { jobId, status: "unavailable", items, message: messages.stale };
+    const common = {
+      jobId,
+      analyzedAt: input.analyzedAt,
+      items,
+      contextKey: ctx.cacheKey,
+    };
     if (state.status === "complete") {
-      const currentFocus = orderedFocus(await readPostingFocus(id));
-      if (!currentFocus.length)
-        return { jobId, status: "no_criteria", items: [] };
-      if (
-        detailContext(input.subjectKey, jobId, currentFocus, input.packetJson)
-          .focusHash !== ctx.focusHash
-      )
-        return { ...common, status: "absent", items: currentFocus };
-      if (!(await input.stillCurrent()))
-        return {
-          jobId,
-          status: "unavailable",
-          items: currentFocus,
-          message: messages.stale,
-        };
       return {
         ...common,
         status: "complete",

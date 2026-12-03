@@ -53,7 +53,7 @@ export function timestamp(s: string) {
     : "";
 }
 
-function snapshotVariables(p: LvAnyProfile, date: string) {
+export function snapshotVariables(p: LvAnyProfile, date: string) {
   const snap = p.schema === "lv-stat-profile/2" && p.memberEvidence;
   if (
     date &&
@@ -175,10 +175,30 @@ function techniqueParts(item: LvEvidenceItem, data: unknown) {
   const llm = stageOf(data.llm, techniqueThresholds.llm),
     ml = stageOf(data.ml, techniqueThresholds.ml);
   if (Math.max(llm, ml) !== item.level) return;
-  item.details.push(
-    { label: "LLM 기법", value: data.llm + "개 · " + llm + "단계" },
-    { label: "ML 기법", value: data.ml + "개 · " + ml + "단계" },
-  );
+  return [
+    { label: "LLM 기법", count: data.llm, stage: llm },
+    { label: "ML 기법", count: data.ml, stage: ml },
+  ];
+}
+
+export function verifiedTechniqueParts(
+  item: LvEvidenceItem,
+  snapshot: unknown,
+) {
+  if (
+    !isRecord(snapshot) ||
+    snapshot.aggregation !== rules["ai.techniques"].aggregation ||
+    (snapshot.availability !== "available" &&
+      snapshot.availability !== "partial") ||
+    !Array.isArray(snapshot.repositories) ||
+    item.sources.length !==
+      Math.min(snapshot.repositories.length, maxRepositories) ||
+    (!snapshot.repositories.length &&
+      !(item.value === 0 && snapshot.availability === "available"))
+  )
+    return;
+  // 생산자는 저장소별 합집합까지 검산하기 전에도 parts를 쓴다. unavailable은 세분화하지 않는다.
+  return techniqueParts(item, snapshot.parts);
 }
 
 // Python round(x,1)은 정확한 중간값(.25·.75)에서 짝수 쪽을 쓴다. 나머지는 실제 이진 부동소수 값의 최근접 십분위다.
@@ -281,7 +301,13 @@ function addSnapshot(item: LvEvidenceItem, id: Metric, raw: unknown) {
   )
     return;
   readSources(item, id, raw);
-  if (id === "ai.techniques") techniqueParts(item, raw.parts);
+  if (id === "ai.techniques") {
+    for (const part of techniqueParts(item, raw.parts) ?? [])
+      item.details.push({
+        label: part.label,
+        value: part.count + "개 · " + part.stage + "단계",
+      });
+  }
   if (
     id === "backend.login" ||
     id === "backend.was" ||
