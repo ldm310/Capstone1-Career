@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS detail_runtime (
 );
 ```
 
-상태 queued/running/complete/failed/blocked. 시각은 epoch 밀리초. disabled는 런타임 상태로만 반환한다. 동일 캐시의 complete는 다시 호출하지 않는다. queued/running POST는 기존 상태를 반환한다. failed는 retry:true에서만 새 attempt를 예약한다. 새 POST의 동시 입장은 소유자당 진행1개/전체20개, 기존 분석과 동일한15분6회 한도 적용(기존 상태 조회는 소모 안 함). 런타임 heartbeat180초 이내 enabled여야 새 예약을 받는다. 개별 작업 장애가 다음 작업을 막지 않는다.
+상태 queued/running/complete/failed/blocked. 시각은 epoch 밀리초. disabled는 런타임 상태로만 반환한다. 동일 캐시의 complete는 다시 호출하지 않는다. queued/running POST는 기존 상태를 반환한다. failed는 retry:true에서만 새 attempt를 예약한다. budget_exhausted 또는 과거의 disabled/no_key/no_sdk 런타임 사유로 blocked된 행도 현재 healthy runtime이고 retry:true일 때만 웹에서 다시 queued로 접수한다. 새 예약/과금은 워커가 현재 승인 누계를 다시 검사해야 한다. input_too_large와 기타 영구 입력 오류는 같은 문맥으로 재접수하지 않는다. 일시적인 서비스 중지 자체는 queued를 blocked로 바꾸지 않는다. 새 POST의 동시 입장은 소유자당 진행1개/전체20개, 기존 분석과 동일한15분6회 한도 적용(기존 상태 조회는 소모 안 함). 런타임 heartbeat180초 이내 enabled여야 새 예약을 받는다. 개별 작업 장애가 다음 작업을 막지 않는다.
 
 작업자는 claim 트랜잭션 후 네트워크 밖에서 자료/기준을 재검증한다. 예약 전에 profile_sha/삭제 표식 확인, PDF document/run 소유·현존/시뮬레이션 재검증(현재 프로필 subjectId로 기존 career.sqlite 읽기 전용 조회), focus_hash 확인. 완료 직전에도 같은 검증을 반복한다. 분석 삭제·변경 또는 기준 교체는 stale로 결과를 게시하지 않는다. 웹 GET도 문맥 전체를 다시 만들어 일치 결과만 보여준다. 분석 삭제는 subject_key의 detail_jobs를 제거해 개인 패킷/결과도 지우고, detail_spend는 누계 비용 보호를 위해 남긴다. 결과 UPDATE는 현재 running/run_token 행이 존재할 때만 하며 삭제한 행을 다시 INSERT하지 않는다.
 
