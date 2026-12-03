@@ -140,6 +140,8 @@ jobs:
           LV_GITHUB_TOKEN: ${{ secrets.STAGING_LV_GITHUB_TOKEN }}             # 비어 있으면 서버의 기존 토큰을 그대로 둠
           LV_ANTHROPIC_API_KEY: ${{ secrets.STAGING_LV_ANTHROPIC_API_KEY }}   # 비어 있으면 서버의 기존 키를 그대로 둠
           LV_LLM_ENABLED: ${{ vars.STAGING_LV_LLM }}                          # 줄 분류 LLM 스위치(on|off, 비우면 off). 예상 비용 승인 뒤에만 on
+          LV_DETAIL_ENABLED: ${{ vars.STAGING_LV_DETAIL }}
+          LV_DETAIL_BUDGET_USD: ${{ vars.STAGING_LV_DETAIL_BUDGET_USD }}
         run: bash deploy/lv-stat/deploy_worker.sh "$GITHUB_SHA" "$GITHUB_WORKSPACE/lv-stat/service"
 
   rds-migrate:

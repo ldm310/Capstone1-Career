@@ -20,9 +20,13 @@ export function FeatureShell({ children }: { children: React.ReactNode }) {
   const evidenceParent =
     section === "analysisEvidence"
       ? { href: "/analysis", title: "분석", back: "분석 결과로" }
-      : section === "evidence"
+      : section === "evidence" || section === "detailEvidence"
         ? {
-            href: comparisonHref(evidenceJobId(params.getAll("job"))),
+            href: comparisonHref(
+              evidenceJobId(
+                params.getAll(section === "detailEvidence" ? "jobId" : "job"),
+              ),
+            ),
             title: "역량 비교",
             back: "비교 화면으로",
           }

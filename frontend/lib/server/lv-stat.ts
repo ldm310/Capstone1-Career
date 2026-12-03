@@ -2,6 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
+import { purgeDetailJobs } from "./posting-detail-queue";
 import { QueueBusy, queueAdmission } from "./lv-queue-lock";
 import { programmingLanguageCategoryName } from "@/lib/skill-categories";
 import type {
@@ -343,6 +344,7 @@ export async function deleteAnalysis(
     await rm(profileFile(namespace, subjectId), { force: true });
     if (removal.jobId)
       await rm(path.join(jobsDir(), `${removal.jobId}.json`), { force: true });
+    purgeDetailJobs(lvDataDir(), profileKey(namespace, subjectId));
   });
 }
 

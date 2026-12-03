@@ -418,8 +418,12 @@ class ReviewWorkerTest(unittest.TestCase):
         # CI Python 전용 환경에는 웹 의존성이 없으므로 로컬과 통합 게이트에서 이 시험을 실행한다.
         runner = """
 const fs = require("node:fs"), Module = require("node:module"), ts = require("typescript");
+const path = require("node:path");
 const load = Module._load;
-Module._load = function(id, ...args) { return id === "server-only" ? {} : load.call(this,id,...args); };
+Module._load = function(id, ...args) {
+  if (id === "server-only") return {};
+  return load.call(this, id.startsWith("@/") ? path.resolve(id.slice(2)) : id, ...args);
+};
 require.extensions[".ts"] = (mod,p) => mod._compile(ts.transpileModule(fs.readFileSync(p,"utf8"),
     {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText,p);
 const {createJob} = require("./lib/server/lv-stat.ts");
@@ -433,13 +437,17 @@ createJob(JSON.parse(process.argv[1])).then(() => console.log("201"), e => conso
         cmd = dict(namespace=self.namespace, subjectId=self.subject, login=self.original["login"],
                    input=self.original["input"])
         with review_queue.admission(self.dirs.root):
-            env = {k: os.environ[k] for k in ("PATH", "HOME") if k in os.environ}
-            env["CAREER_DATA_DIR"] = str(self.root.parent)
-            child = subprocess.Popen(["node", "-e", runner, json.dumps(cmd)], cwd=FRONTEND, env=env,
+            env = {"PATH": os.defpath, "HOME": str(self.root.parent), "CAREER_DATA_DIR": str(self.root.parent)}
+            child = subprocess.Popen([shutil.which("node"), "-e", runner, json.dumps(cmd)], cwd=FRONTEND, env=env,
                                      text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.addCleanup(child.kill)
-            self.assertTrue(select.select([child.stdout], [], [], 12)[0])
-            self.assertEqual(child.stdout.readline().strip(), "tick")
+            if not select.select([child.stdout], [], [], 12)[0]:
+                child.kill()
+                self.fail("Node 입장 대기 시간 초과: " + child.communicate()[1])
+            tick = child.stdout.readline()
+            if not tick:
+                self.fail("Node가 입장 대기 전에 종료됨: " + child.communicate(timeout=3)[1])
+            self.assertEqual(tick.strip(), "tick")
             self.assertEqual(len(self.jobs()), 20)
         review_store.drain_requests(self.dirs)
         stdout, stderr = child.communicate(timeout=12)

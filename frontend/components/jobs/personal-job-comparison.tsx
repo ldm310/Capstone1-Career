@@ -3,6 +3,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { usePostingDetail, coverageLabel } from "@/lib/posting-detail-client";
+import {
+  detailEvidenceHref,
+  evidenceHref,
+  evidenceJobId,
+} from "@/lib/lv-evidence-navigation";
 import { signInUrl } from "@/lib/login-destination";
 import { currentFindings } from "@/lib/workspace-selectors";
 import {
@@ -34,7 +40,10 @@ interface Result {
   jobId: string;
   viewer: "visitor" | "member";
   keywords: PostingKeyword[];
+  exampleKeywords?: boolean;
+  memberId?: string;
   sourceCount: number;
+  hasDocumentAnalysis?: boolean;
   rows: PersonalKeyword[];
   error?: string;
   keywordError?: string;
@@ -248,19 +257,14 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
   const [result, setResult] = useState<Result | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    const controller = new AbortController();
     const refresh = () => {
+      controller.abort();
       setResult(null);
       setAttempt((value) => value + 1);
     };
     window.addEventListener("career:account", refresh);
     window.addEventListener("focus", refresh);
-    return () => {
-      window.removeEventListener("career:account", refresh);
-      window.removeEventListener("focus", refresh);
-    };
-  }, []);
-  useEffect(() => {
-    const controller = new AbortController();
     const read = async (url: string) => {
       const response = await fetch(url, {
         signal: controller.signal,
@@ -292,6 +296,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
         jobId,
         viewer: "visitor",
         keywords,
+        exampleKeywords: keywordData?.data.source === "EXAMPLE",
         rows: [],
         sourceCount: 0,
         focus:
@@ -312,6 +317,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
         return;
       }
       current.viewer = "member";
+      if (!account.data.demo) current.memberId = account.data.user.id;
       // 회원이면 늘 공고별 LV를 묻는다. 분류 버전은 공고 문장 답에 있을 때만 붙인다(저장된 LV(RDS) 길에서만 쓴다).
       const version = keywordData?.data.version;
       try {
@@ -366,6 +372,13 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
           : [];
       current.sourceCount =
         current.saved?.sources.length || workspace.runs.length;
+      current.hasDocumentAnalysis = workspace.runs.some(
+        (run) =>
+          !run.simulated &&
+          workspace.documents.some(
+            ({ id }) => run.sourceId === "document:" + id,
+          ),
+      );
       current.rows = connectJobEvidence(
         keywords,
         currentFindings(workspace),
@@ -390,12 +403,63 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
           error: "역량 비교 정보를 불러오지 못했습니다.",
         });
     });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      window.removeEventListener("career:account", refresh);
+      window.removeEventListener("focus", refresh);
+    };
   }, [jobId, attempt]);
   const current = result?.jobId === jobId ? result : null;
   // 분석 결과로 계산한 답(LV_STAT)은 공고 문장과 관계없이 우리 줄 기록에서 나온다. 그래서 공고 문장 키워드를 읽지 못했거나
   // 분류된 문장이 없다는 줄은 보이지 않는다.
   const fromAnalysis = current?.saved?.source === "LV_STAT";
+  const realPosting =
+    !current?.exampleKeywords &&
+    !job.dummy &&
+    !params.has("demo") &&
+    evidenceJobId(params.getAll("job")) === jobId;
+  const radarEvidenceHref =
+    realPosting &&
+    fromAnalysis &&
+    current.saved?.sources.length &&
+    current.saved.sources.every((source) => !source.simulated)
+      ? evidenceHref(jobId)
+      : undefined;
+  const needsCodeAnalysis =
+    realPosting &&
+    current?.memberId &&
+    current.focus?.length &&
+    current.hasDocumentAnalysis &&
+    !fromAnalysis &&
+    !current.levelError &&
+    !current.saved?.sources.some((source) => source.simulated);
+  const detailJobId =
+    radarEvidenceHref && current?.memberId && current.focus?.length
+      ? jobId
+      : undefined;
+  const detail = usePostingDetail(detailJobId, {
+    criteria: current?.focus,
+    memberId: current?.memberId,
+  });
+  const completed =
+    detailJobId && detail.state.status === "complete"
+      ? detail.state.items
+      : undefined;
+  const bars = (current?.focus ?? []).map(
+    ({ seq, focus, criterion, reason, companyQuote, postingQuote }) => {
+      const item = completed?.find((row) => row.seq === seq);
+      return {
+        seq,
+        focus,
+        criterion,
+        reason,
+        companyQuote,
+        postingQuote,
+        score: item?.score,
+        verdict: item && coverageLabel[item.coverage],
+      };
+    },
+  );
   const highlighted = postingHighlight(job, current?.keywords ?? []);
   const requiredCategories = skillCategories
     .filter(({ code }) =>
@@ -416,6 +480,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
       ) : (
         <>
           <PostingCompetencies
+            radarEvidenceHref={radarEvidenceHref}
             radar={
               current.saved ? (
                 <SavedLevelRadar
@@ -444,7 +509,41 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
                 />
               )
             }
-            items={current.focus ?? []}
+            items={
+              detailJobId && detail.state.status === "no_criteria" ? [] : bars
+            }
+            detailEvidenceHref={
+              completed ? detailEvidenceHref(jobId) : undefined
+            }
+            evaluationStatus={
+              needsCodeAnalysis ? (
+                <p className="posting-detail-status" role="status">
+                  세부 역량을 평가하려면 GitHub 코드 분석이 필요해요.
+                </p>
+              ) : detailJobId &&
+                detail.state.status !== "complete" &&
+                detail.state.status !== "no_criteria" ? (
+                <div className="posting-detail-status">
+                  <p role="status">{detail.state.message}</p>
+                  {detail.state.retryable && (
+                    <button type="button" onClick={() => detail.run("retry")}>
+                      평가 다시 시도
+                    </button>
+                  )}
+                  {detail.state.status === "absent" && (
+                    <button type="button" onClick={() => detail.run("start")}>
+                      평가 시작
+                    </button>
+                  )}
+                  {(detail.state.status === "error" ||
+                    detail.state.status === "changed") && (
+                    <button type="button" onClick={retry}>
+                      다시 확인
+                    </button>
+                  )}
+                </div>
+              ) : undefined
+            }
             focusError={current.focusError}
           />
           {current.error ? (

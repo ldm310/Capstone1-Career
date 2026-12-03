@@ -15,6 +15,8 @@ export default defineConfig({
     "analysis-progress-model.spec.ts",
     "lv-evidence-contract.spec.ts",
     "lv-posting-evidence-contract.spec.ts",
+    "posting-detail-contract.spec.ts",
+    "posting-detail-worker-contract.spec.ts",
     "lv-evidence-integration.spec.ts",
     "lv-posting-evidence-integration.spec.ts",
     "lv-stat-lines-contract.spec.ts",

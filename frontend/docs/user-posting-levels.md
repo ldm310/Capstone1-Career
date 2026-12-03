@@ -76,7 +76,7 @@ DEMO 평가와 CONFIRMED 평가를 구분하고, 더미 점수는 해당 더미 
 
 - `levels`에는 점수가 하나라도 있는 줄마다 한 행이 있다. `keywordId`는 줄 키이고 `text`는 `""`다. `categoryCodes`·`usedCodes`에는 점수를 낸 카테고리만, `categoryValues`에는 그 값 × 20인 정수(0~100)만 들어간다. 확인된 0도 포함한다. `score`는 확인된 값의 평균 × 20을 반올림한 정수다. `referenceScore`·`referenceKind`는 null, `evaluationKind`는 `CONFIRMED`, `evaluatedAt`은 분석 시각이다.
 - `sources`는 본인의 분석에 사용한 GitHub 자료다. `axes`에는 값을 아는 줄이 있는 카테고리만 들어가며, 축마다 `score`(그 줄들의 카테고리 값 평균 × 20을 반올림한 정수)와 `lines`(그 줄 수)를 준다. `mapping`에는 `status`만 있다. 공고가 매핑 색인에 있으면 `mapped`, 아직 없으면 `not_mapped_yet`이다.
-- `reference`는 그 공고를 ★한 다른 회원들의 2판 프로필로 계산한다. 본인·게스트·데모·본인과 같은 GitHub 계정은 제외하고, GitHub 계정별로 가장 최근 분석을 사용한다. 공고의 모든 축에 값이 있는 사람이 3명 이상이면 종류(`SAVED_MEMBERS`), 인원수(`count`), 축별 평균(`axes`)만 제공한다. 그 밖에는 null이다. 공고별 후보 목록의 캐시 시간은 60초(「Claude 임시값」)다.
+- `reference`는 같은 네임스페이스에서 그 공고에 지원 기록이 있는 다른 회원의 2판 프로필로 계산한다. 본인·게스트·데모·본인과 같은 GitHub 계정은 제외하고, GitHub 계정별로 가장 최근 분석을 사용한다. 공고의 모든 축에 값이 있는 사람이 3명 이상이면 종류(`APPLIED_MEMBERS`), 인원수(`count`), 축별 평균(`axes`)만 제공한다. 그 밖에는 null이다. 지원자 조회가 실패해도 본인 점수는 제공한다. 공고별 후보 목록은 60초 동안 재사용하며 지원에 성공하거나 분석을 삭제하면 즉시 무효화한다.
 
 ### 계산 원본과 관리자 진단
 

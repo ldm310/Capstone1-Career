@@ -67,6 +67,7 @@ export function buildExtractionHarness() {
 export async function buildFeatureHarness(
   entrySource: string,
   boundary: Boundary,
+  mode: "production" | "development" = "production",
 ): Promise<ExtractionHarness> {
   const work = await mkdtemp(path.join(tmpdir(), "extraction-review-"));
   try {
@@ -91,7 +92,7 @@ export async function buildFeatureHarness(
     const sources = await new Promise<string[]>((resolve, reject) =>
       webpack(
         {
-          mode: "production",
+          mode,
           devtool: false,
           optimization: { minimize: false },
           entry,

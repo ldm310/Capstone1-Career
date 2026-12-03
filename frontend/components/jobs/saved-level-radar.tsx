@@ -8,7 +8,7 @@ import type { LvCategoryCode } from "@/types/lv-stat";
 import type { LvReference } from "@/types/posting-level";
 import { RadarAxisHighlight, RadarPoint } from "./radar-point";
 
-// 2판 답의 파란 선: 그 공고를 ★한 다른 회원(3명 이상)의 축마다 평균(약속 C5). 3명이 안 되면 답에 없다.
+// 2판 답의 파란 선: 그 공고에 지원한 다른 회원(3명 이상)의 축마다 평균(약속 C5). 3명이 안 되면 답에 없다.
 const competitorLabel = "경쟁자 평균";
 const noCompetitors = "경쟁자가 3명 이상이면 비교선이 보입니다";
 

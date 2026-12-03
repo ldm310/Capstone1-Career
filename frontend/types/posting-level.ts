@@ -24,10 +24,10 @@ export interface LvAxis {
   lines: number;
   unknownLines: number;
 }
-// LV_STAT 2판 공고의 경쟁자 평균(약속 C5): 그 공고를 ★한 다른 회원 count명(3명 이상)의 축마다 정수 평균(0~100).
+// LV_STAT 2판 공고의 경쟁자 평균(약속 C5): 그 공고에 지원한 다른 회원 count명(3명 이상)의 축마다 정수 평균(0~100).
 // 다른 회원의 id·계정·사람마다의 값은 없다.
 export interface LvReference {
-  kind: "SAVED_MEMBERS";
+  kind: "APPLIED_MEMBERS";
   count: number;
   axes: Partial<Record<LvCategoryCode, number>>;
 }
@@ -53,7 +53,7 @@ export interface PostingLevels {
   // unknownAxes: 그 공고 줄의 값이 모두 모름인 카테고리의 모름인 줄 수. 그 공고의 축은 두 칸의 키를 합친 것이다.
   axes?: Partial<Record<LvCategoryCode, LvAxis>>;
   unknownAxes?: Partial<Record<LvCategoryCode, number>>;
-  // 경쟁자 평균. 모든 축에 값이 있는 ★한 다른 회원이 3명 미만이거나 공고에 축이 없으면 null이다.
+  // 경쟁자 평균. 모든 축에 값이 있는 다른 지원자가 3명 미만이거나 공고에 축이 없으면 null이다.
   reference?: LvReference | null;
   // 공고 줄 매핑: 줄 색인에 있으면 mapped(lines = 그 공고의 서로 다른 줄 키 수, 뺀 줄 포함), 없으면 not_mapped_yet(0).
   mapping?: { status: "mapped" | "not_mapped_yet"; lines: number };

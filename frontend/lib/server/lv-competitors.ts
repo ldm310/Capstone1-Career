@@ -4,10 +4,9 @@ import {
   postingAxes,
   postingAxisCodes,
 } from "@/lib/lv-stat/lines";
-import { demoAccount } from "@/lib/server/demo-account";
+import { applicationSubjects } from "@/lib/server/job-applications";
 import { lvDataDir, readProfile } from "@/lib/server/lv-stat";
 import { profileNamespace } from "@/lib/server/notices";
-import { db } from "@/lib/server/store";
 import type {
   LvCategoryCode,
   LvLineRecord,
@@ -15,17 +14,17 @@ import type {
 } from "@/types/lv-stat";
 import type { LvReference } from "@/types/posting-level";
 
-// 경쟁자 평균(약속 C5의 경쟁자 규칙, 설계 3장·5.4). 그 공고를 ★한(웹 SQLite saved_jobs) 다른 회원의 프로필 2판으로
+// 경쟁자 평균(약속 C5의 경쟁자 규칙, 설계 3장·5.4). 그 공고에 지원한 다른 회원의 프로필 2판으로
 // 공고 축마다 점수(postingAxes)를 내 평균한다. 게스트·데모 계정·나·나와 같은 GitHub 계정은 빼고, 계정마다 가장 늦은
 // 분석 하나만 센다. 답에는 인원과 축마다의 정수 평균만 두고, 다른 회원의 id·계정·사람마다의 값은 두지 않는다.
 
 // 「사용자 결정」 공고의 모든 축에 값이 있는 경쟁자가 이 수보다 적으면 평균도 인원 수도 보이지 않는다(null).
 const minCompetitors = 3;
-// 「Claude 임시값」 공고마다 ★한 회원의 점수 목록을 읽은 뒤 이 시간 동안 다시 쓴다.
+// 「Claude 임시값」 공고별 지원자의 점수 목록을 읽은 뒤 이 시간 동안 다시 쓴다.
 const cacheMs = 60_000;
 
-// ★한 회원 한 명: 회원 id, GitHub 계정, 분석 시각(ms), 그 공고 축마다의 점수(값을 아는 축만). 메모리 목록에만 둔다.
-interface Saver {
+// 지원자 한 명: 회원 id, GitHub 계정, 분석 시각(ms), 그 공고 축마다의 점수(값을 아는 축만). 메모리 목록에만 둔다.
+interface Applicant {
   id: string;
   login: string;
   analyzedAt: number;
@@ -33,27 +32,21 @@ interface Saver {
 }
 
 // 공고 하나의 목록과 그것을 읽은 시각(ms).
-interface SaverList {
+interface ApplicantList {
   at: number;
-  savers: Saver[];
+  applicants: Applicant[];
 }
 
 // 스테이징 웹은 프로세스 하나라 store.ts의 연결처럼 globalThis에 둔다. 목록은 축이 있는 공고에서만 생긴다. 부르는
 // 쪽(my-levels)이 그 공고의 줄 기록(postingLines)을 넘기므로 목록 수는 매핑된 공고 수를 넘지 않는다.
 const shared = globalThis as unknown as {
-  careerLvCompetitors?: Map<string, SaverList>;
+  careerLvApplicantProfiles?: Map<string, ApplicantList>;
 };
 
 export function invalidateCompetitorProfiles() {
-  shared.careerLvCompetitors = undefined;
+  // 진행 중인 조회는 자신이 읽던 Map에만 결과를 저장한다.
+  shared.careerLvApplicantProfiles = new Map();
 }
-
-// 그 공고를 ★한 회원을 회원 id 차례로 고른다. 게스트를 빼고, 데모 계정은 이메일(users 줄)과 id 둘 다로 뺀다.
-const saversSql = `SELECT s.user_id AS id FROM saved_jobs s
- WHERE s.job_id=? AND s.user_id <> 'demo-user'
- AND NOT EXISTS (SELECT 1 FROM guests g WHERE g.user_id=s.user_id)
- AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id=s.user_id AND u.email=?)
- ORDER BY s.user_id`;
 
 export async function competitorReference(
   jobId: string,
@@ -62,22 +55,23 @@ export async function competitorReference(
   now = Date.now(),
 ): Promise<LvReference | null> {
   const codes = postingAxisCodes(records);
-  // 매핑 전이거나 뺀 줄뿐인 공고는 축이 없다. ★한 회원을 읽지 않고 목록도 두지 않는다.
+  // 매핑 전이거나 뺀 줄뿐인 공고는 축이 없다. 지원자를 읽지 않고 목록도 두지 않는다.
   if (!codes.length) return null;
   // 목록은 보는 사람과 관계없이 공고마다 하나라, 나(id)와 내 GitHub 계정(대소문자 무시)은 요청마다 뺀다.
   // 그다음 계정마다 analyzedAt이 가장 늦은 하나를 남긴다(같으면 먼저 읽은 것).
   const mine = viewer.login.toLowerCase();
-  const latest = new Map<string, Saver>();
-  for (const saver of await savers(jobId, records, now)) {
-    const login = saver.login.toLowerCase();
-    if (saver.id === viewer.subjectId || login === mine) continue;
+  const latest = new Map<string, Applicant>();
+  for (const applicant of await applicants(jobId, records, now)) {
+    const login = applicant.login.toLowerCase();
+    if (applicant.id === viewer.subjectId || login === mine) continue;
     const kept = latest.get(login);
-    if (!kept || saver.analyzedAt > kept.analyzedAt) latest.set(login, saver);
+    if (!kept || applicant.analyzedAt > kept.analyzedAt)
+      latest.set(login, applicant);
   }
   // 공고의 모든 축에 값이 있는 사람만 센다(축 차례의 점수).
   const rows: number[][] = [];
-  for (const saver of latest.values()) {
-    const scores = codes.map((code) => saver.axes[code]);
+  for (const applicant of latest.values()) {
+    const scores = codes.map((code) => applicant.axes[code]);
     if (scores.every((score): score is number => score !== undefined))
       rows.push(scores);
   }
@@ -88,26 +82,29 @@ export async function competitorReference(
       rows.reduce((sum, row) => sum + row[i], 0) / rows.length,
     );
   });
-  return { kind: "SAVED_MEMBERS", count: rows.length, axes };
+  return { kind: "APPLIED_MEMBERS", count: rows.length, axes };
 }
 
-// 그 공고를 ★한 회원의 2판 프로필 점수 목록. 읽은 뒤 cacheMs 동안은 같은 목록을 쓴다.
-async function savers(
+// 그 공고에 지원한 회원의 2판 프로필 점수 목록. 읽은 뒤 cacheMs 동안은 같은 목록을 쓴다.
+async function applicants(
   jobId: string,
   records: LvLineRecord[],
   now: number,
-): Promise<Saver[]> {
-  const cache = (shared.careerLvCompetitors ??= new Map<string, SaverList>());
+): Promise<Applicant[]> {
+  const cache = (shared.careerLvApplicantProfiles ??= new Map<
+    string,
+    ApplicantList
+  >());
   const namespace = profileNamespace();
   const key = `${lvDataDir()}\n${namespace}\n${jobId}`;
   const hit = cache.get(key);
-  if (hit && now - hit.at < cacheMs) return hit.savers;
-  const ids = db().prepare(saversSql).all(jobId, demoAccount.email) as {
-    id: string;
-  }[];
-  const list: Saver[] = [];
+  if (hit && now - hit.at < cacheMs) return hit.applicants;
+  const ids = await applicationSubjects(jobId).catch(() => null);
+  // 조회 실패는 캐시하지 않는다. 본인 점수를 돌려주고 다음 요청에서 지원자를 다시 읽는다.
+  if (ids === null) return [];
+  const list: Applicant[] = [];
   let skipped = 0;
-  for (const { id } of ids) {
+  for (const id of ids) {
     // 없거나 모양이 틀린 프로필은 readProfile이 null을 준다. 읽다 던지면(권한 등) 그 사람만 빼고 센다.
     const profile = await readProfile(namespace, id).catch(() => undefined);
     if (profile === undefined) {
@@ -116,21 +113,21 @@ async function savers(
     }
     // 2판만 센다. 1판에는 기술·갈래·종류 값이 없어 이름·갈래·종류 줄을 같은 규칙으로 잴 수 없다.
     if (profile?.schema === "lv-stat-profile/2")
-      list.push(saverOf(id, profile, records));
+      list.push(applicantOf(id, profile, records));
   }
   // 경로·id는 남기지 않고 수만 한 줄 남긴다.
   if (skipped > 0)
     console.error("LV competitor profiles skipped", { count: skipped });
-  cache.set(key, { at: now, savers: list });
+  cache.set(key, { at: now, applicants: list });
   return list;
 }
 
 // 회원 한 명의 그 공고 축 점수(postingAxes의 축마다 score만).
-function saverOf(
+function applicantOf(
   id: string,
   profile: LvProfileV2,
   records: LvLineRecord[],
-): Saver {
+): Applicant {
   const found = postingAxes(records, profile).axes;
   const axes: Partial<Record<LvCategoryCode, number>> = {};
   for (const code of lvScoredCodes) {
