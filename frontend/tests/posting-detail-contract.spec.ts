@@ -951,3 +951,53 @@ test("서버 PDF 추출명의 Airflow를 정규 기술 하나로 변환한다", 
     ),
   ).toEqual([]);
 });
+
+test("한 구성요소에 섞인 프로젝트 체크와 개인 체크를 점수 귀속 ID로 구분한다", async () => {
+  const p = current();
+  p.categories.B.variables = {
+    "backend.gate": { value: 1, stage: null, unknown: false },
+    "backend.login": { value: 3, stage: null, unknown: false },
+    "backend.log": { value: 2, stage: null, unknown: false },
+  };
+  const measured = (ids: string[]) => ({
+    aggregation: "score",
+    availability: "available",
+    repositories: [],
+    score: {
+      earned: ids.length,
+      max: 5,
+      cap: null,
+      ownPointsZero: false,
+      checks: ids.map((id) => ({
+        id,
+        points: 1,
+        repositories: [{ name: "synthetic-one/synthetic-part" }],
+      })),
+    },
+  });
+  p.memberEvidence = {
+    schema: "lv-stat-member-evidence/1",
+    jobId: p.jobId,
+    analyzedAt: p.analyzedAt,
+    variables: {
+      "backend.login": measured(["SEC1", "SEC2", "SEC6"]),
+      "backend.log": measured(["LOG1", "LOG2"]),
+    },
+  };
+  const { evidence } = await packetFor(p);
+  const component = evidence.filter(
+    (f) => f.kind === "code_metric" && f.category === "B",
+  );
+  expect(component).toContainEqual(
+    expect.objectContaining({ label: "로그인·보안", value: 3 }),
+  );
+  expect(component).toContainEqual(
+    expect.objectContaining({ label: "로그", value: 2 }),
+  );
+  expect(
+    evidence
+      .filter((f) => f.kind === "code_check")
+      .map((f) => f.label)
+      .sort(),
+  ).toEqual(["접근 제어", "예외 로그"].sort());
+});

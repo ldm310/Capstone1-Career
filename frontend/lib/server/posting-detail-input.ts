@@ -4,6 +4,7 @@ import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import path from "node:path";
 import supportedLanguages from "@/lib/lv-stat/evidence-languages.json";
+import { checks } from "@/lib/lv-stat/evidence-rules";
 import {
   branchLabel,
   kindLabel,
@@ -107,6 +108,44 @@ async function rawProfile(file: string) {
   }
 }
 
+// s2/cat_backend_a.login_mine/was_mine and cat_backend_b.mine_pts.
+const memberCheckIds = new Set([
+  "SEC2",
+  "SEC3",
+  "SEC4",
+  "SEC5",
+  "SEC7",
+  "WAS1",
+  "WAS2",
+  "WAS3",
+  "WAS4",
+  "WAS5",
+  "API1",
+  "API2",
+  "API3",
+  "API4",
+  "API5",
+  "API6",
+  "API7",
+  "API8",
+  "API9",
+  "LOG2",
+  "LOG3",
+  "LOG4",
+  "LOG5",
+  "LOG6",
+]);
+
+function isMemberCheck(component: string, label: string) {
+  if (!Object.hasOwn(checks, component)) return false;
+  // memberEvidence publishes canonical labels. Recover the validated ID only
+  // when the component's fixed definitions give this label exactly one ID.
+  const matches = Object.entries(
+    checks[component as keyof typeof checks],
+  ).filter(([, definition]) => definition.label === label);
+  return matches.length === 1 && memberCheckIds.has(matches[0][0]);
+}
+
 function codeFacts(p: LvProfileV2) {
   const member = memberEvidence(p),
     facts: Fact[] = [];
@@ -152,7 +191,8 @@ function codeFacts(p: LvProfileV2) {
       if (score?.ownPointsZero !== true) partial = true;
       return;
     }
-    for (const check of item.checks)
+    for (const check of item.checks) {
+      if (!isMemberCheck(item.id, check.label)) continue;
       facts.push({
         kind: "code_check",
         category: code,
@@ -162,6 +202,7 @@ function codeFacts(p: LvProfileV2) {
         level: null,
         sources: check.repositories,
       });
+    }
   }
   for (const cat of member.categories) {
     const code = cat.code,
