@@ -1,0 +1,378 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, open } from "node:fs/promises";
+import path from "node:path";
+import supportedLanguages from "@/lib/lv-stat/evidence-languages.json";
+import {
+  branchLabel,
+  kindLabel,
+  postingEvidenceTechs,
+} from "@/lib/lv-stat/posting-evidence-labels";
+import { memberEvidence } from "@/lib/server/lv-evidence";
+import {
+  isMissing,
+  isRecord,
+  isRemovedAnalysisProfile,
+  lvDataDir,
+  profileKey,
+  readProfile,
+} from "@/lib/server/lv-stat";
+import { db, workspace } from "@/lib/server/store";
+import type { LvEvidenceItem } from "@/types/lv-evidence";
+import type { LvCategoryCode, LvProfileV2, LvSubLevel } from "@/types/lv-stat";
+import type {
+  PostingDetailEvidence,
+  PostingDetailItem,
+} from "@/types/posting-detail";
+import type { PostingFocus } from "@/types/public-job";
+
+export const policyVersion = "posting-detail/1";
+const digest = (bytes: Buffer | string) =>
+  createHash("sha256").update(bytes).digest("hex");
+const uuid = (s: unknown): s is string =>
+  typeof s === "string" &&
+  s.length === 36 &&
+  /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(s);
+const supported = new Set(supportedLanguages);
+const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const validLevel = (v: unknown): v is number =>
+  typeof v === "number" && v >= 0 && v <= 5 && Number.isInteger(10 * v);
+type Fact = Omit<PostingDetailEvidence, "id">;
+type DocumentRef = { documentId: string; runId: string };
+export class InputTooLarge extends Error {}
+export function orderedFocus(rows: PostingFocus[]): PostingDetailItem[] {
+  if (rows.length > 3 || new Set(rows.map((r) => r.seq)).size !== rows.length)
+    throw new Error("Invalid focus");
+  return rows
+    .map(({ seq, focus, criterion }) => {
+      if (
+        !Number.isInteger(seq) ||
+        seq < 1 ||
+        seq > 3 ||
+        typeof focus !== "string" ||
+        !focus.trim() ||
+        typeof criterion !== "string" ||
+        !criterion.trim()
+      )
+        throw new Error("Invalid focus");
+      return { seq, focus, criterion };
+    })
+    .sort((a, b) => a.seq - b.seq);
+}
+export function detailContext(
+  subjectKey: string,
+  jobId: string,
+  focus: PostingFocus[],
+  packetJson: string,
+) {
+  const focusHash = digest(
+    JSON.stringify(
+      orderedFocus(focus).map((f) => [f.seq, f.focus, f.criterion]),
+    ),
+  );
+  const evidenceHash = digest(packetJson);
+  const cacheKey = digest(
+    [policyVersion, subjectKey, jobId, focusHash, evidenceHash].join("\n"),
+  );
+  return { subjectKey, jobId, focusHash, evidenceHash, cacheKey, packetJson };
+}
+
+async function regularPath(file: string, dir = false) {
+  try {
+    const s = await lstat(file);
+    if (dir ? !s.isDirectory() : !s.isFile())
+      throw new Error("Invalid profile storage");
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+  }
+}
+
+async function rawProfile(file: string) {
+  try {
+    const handle = await open(
+      file,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      if (!(await handle.stat()).isFile())
+        throw new Error("Invalid profile storage");
+      return await handle.readFile();
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
+  }
+}
+
+function codeFacts(p: LvProfileV2) {
+  const member = memberEvidence(p),
+    facts: Fact[] = [];
+  let partial =
+    p.phase2 !== "done" ||
+    p.repos.failed > 0 ||
+    p.repos.analyzed < p.repos.found;
+  function addMetric(
+    code: LvCategoryCode,
+    item: LvEvidenceItem,
+    language?: string,
+  ) {
+    if (!item.included && item.id !== "backend.gate") return;
+    const cells =
+      p.categories[code === "B" && item.id === "database.depth" ? "D" : code]
+        .variables;
+    const cell = isRecord(cells) ? cells[item.id] : null;
+    if (item.value === null || (isRecord(cell) && cell.unknown === true)) {
+      partial = true;
+      return;
+    }
+    facts.push({
+      kind: "code_metric",
+      category: code,
+      label: language ? `${language} ${item.label}` : item.label,
+      value: item.value,
+      unit: item.unit,
+      level: item.level,
+      sources: item.sources.map(({ name, href }) => ({ name, href })),
+    });
+    for (const check of item.checks ?? [])
+      facts.push({
+        kind: "code_check",
+        category: code,
+        label: check.label,
+        value: check.points,
+        unit: "점",
+        level: null,
+        sources: check.repositories,
+      });
+  }
+  for (const cat of member.categories) {
+    const code = cat.code,
+      box = p.categories[code];
+    if (cat.status !== "available" || box.unknown > 0) partial = true;
+    if (code === "L") {
+      for (const language of cat.languages ?? []) {
+        facts.push({
+          kind: "technology",
+          category: code,
+          label: language.name,
+          value: language.lv,
+          unit: "LV",
+          level: language.lv,
+          sources: [],
+        });
+        for (const item of language.items) addMetric(code, item, language.name);
+        if (!language.items.length) partial = true;
+      }
+    } else {
+      for (const item of cat.items) addMetric(code, item);
+    }
+    function addLevels(
+      entries: Record<string, LvSubLevel>,
+      labelOf: (key: string) => string | null,
+    ) {
+      for (const [key, entry] of Object.entries(entries)) {
+        const label = labelOf(key);
+        if (!label) continue;
+        if (
+          !validLevel(entry.lv) ||
+          entry.unknown !== 0 ||
+          !Number.isSafeInteger(entry.repos) ||
+          (entry.repos as number) < 0
+        ) {
+          partial = true;
+          continue;
+        }
+        // Unused kind/branch slots are zero placeholders, not observed technology.
+        if (entry.repos === 0) continue;
+        facts.push({
+          kind: "technology",
+          category: code,
+          label,
+          value: entry.lv,
+          unit: "LV",
+          level: entry.lv,
+          sources: [],
+        });
+      }
+    }
+    addLevels(box.byTech, (key) =>
+      postingEvidenceTechs.has(key) ? key : null,
+    );
+    addLevels(box.byKind, (key) =>
+      kindLabel(key) === "기타 종류" ? null : kindLabel(key),
+    );
+    addLevels(box.byBranch, (key) =>
+      branchLabel(key) === "기타 분야" ? null : branchLabel(key),
+    );
+    if (code !== "L")
+      addLevels(p.categories[code].byLanguage, (key) =>
+        supported.has(key) ? key : null,
+      );
+  }
+  return { facts, partial, analyzedAt: member.analyzedAt };
+}
+
+// Existing PDF extractor's canonical, scoreable skills and their techs.json categories.
+const documentSkills: Record<string, LvCategoryCode[]> = {
+  "REST API": ["B"],
+  Java: ["L"],
+  "Spring Boot": ["B"],
+  "Node.js": ["B"],
+  PostgreSQL: ["D"],
+  Python: ["L"],
+  Docker: ["O"],
+  LangGraph: ["A"],
+  LangChain: ["A"],
+  RAG: ["A"],
+  MCP: ["A"],
+  SQL: ["L", "D"],
+  PyTorch: ["A"],
+  Spark: ["E"],
+  AWS: ["O"],
+  Kubernetes: ["O"],
+};
+function documentFacts(subject: string) {
+  const state = workspace(subject),
+    documents: DocumentRef[] = [],
+    bySkill = new Map<string, Fact>();
+  const owned = new Set(
+    db()
+      .prepare(
+        "SELECT id FROM documents WHERE user_id=? AND mime='application/pdf'",
+      )
+      .all(subject)
+      .map((r) => r.id),
+  );
+  const visible = new Set(
+    state.documents
+      .filter((d) => uuid(d?.id) && owned.has(d.id))
+      .map((d) => d.id),
+  );
+  const processed = new Set<string>();
+  for (const run of state.runs) {
+    if (
+      !uuid(run?.id) ||
+      !(run.simulated === false || run.simulated === undefined) ||
+      typeof run.sourceId !== "string" ||
+      !run.sourceId.startsWith("document:") ||
+      !Array.isArray(run.findings)
+    )
+      continue;
+    const documentId = run.sourceId.slice(9);
+    if (!visible.has(documentId) || processed.has(documentId)) continue;
+    processed.add(documentId);
+    const seenSkills = new Set<string>();
+    for (const finding of run.findings) {
+      if (
+        !isRecord(finding) ||
+        typeof finding.skill !== "string" ||
+        !Object.hasOwn(documentSkills, finding.skill) ||
+        !postingEvidenceTechs.has(finding.skill) ||
+        seenSkills.has(finding.skill)
+      )
+        continue;
+      seenSkills.add(finding.skill);
+      for (const category of documentSkills[finding.skill]) {
+        const key = category + " " + finding.skill;
+        const fact: Fact = bySkill.get(key) ?? {
+          kind: "document_claim",
+          category,
+          label: finding.skill,
+          value: 1,
+          unit: "건",
+          level: null,
+          sources: [],
+        };
+        fact.sources.push({
+          name: "본인 PDF",
+          href: "/documents/" + documentId,
+        });
+        bySkill.set(key, fact);
+      }
+    }
+    if (seenSkills.size) documents.push({ documentId, runId: run.id });
+  }
+  documents.sort((a, b) => compare(a.documentId, b.documentId));
+  return { documents, facts: [...bySkill.values()] };
+}
+export async function readDetailInput(namespace: string, subject: string) {
+  const root = lvDataDir(),
+    subjectKey = profileKey(namespace, subject),
+    filename = subjectKey + ".json";
+  for (const dir of [
+    path.dirname(root),
+    root,
+    path.join(root, "profiles"),
+    path.join(root, "deleted"),
+  ])
+    await regularPath(dir, true);
+  await regularPath(path.join(root, "deleted", filename));
+  const file = path.join(root, "profiles", filename);
+  const before = await rawProfile(file);
+  if (!before) return null;
+  const p = await readProfile(namespace, subject, "strict");
+  if (
+    !p ||
+    p.schema !== "lv-stat-profile/2" ||
+    !uuid(p.jobId) ||
+    p.repos.analyzed === 0
+  )
+    return null;
+  const after = await rawProfile(file);
+  if (!after || !before.equals(after)) throw new Error("Analysis changed");
+  const { facts, partial, analyzedAt } = codeFacts(p);
+  if (!analyzedAt || !facts.length) return null;
+  const careerFile = path.join(path.dirname(root), "career.sqlite");
+  for (const suffix of ["", "-shm", "-wal", "-journal"])
+    await regularPath(careerFile + suffix);
+  const docs = documentFacts(subject);
+  const documentSnapshot = JSON.stringify(docs);
+  const { documents, facts: claims } = docs;
+  facts.push(...claims);
+  facts.sort(
+    (a, b) =>
+      compare(a.category, b.category) ||
+      compare(a.kind, b.kind) ||
+      compare(a.label, b.label),
+  );
+  const evidence = facts.map((fact, i) => ({
+    id: "e" + String(i + 1).padStart(4, "0"),
+    ...fact,
+  }));
+  const profileSha = digest(before);
+  const packetJson = JSON.stringify({
+    schema: "posting-detail-input/1",
+    profileId: p.jobId,
+    profileSha,
+    analyzedAt,
+    availability: partial ? "partial" : "available",
+    documents,
+    evidence: evidence.map(
+      ({ id, kind, category, label, value, unit, level }) => ({
+        id,
+        kind,
+        category,
+        label,
+        value,
+        unit,
+        level,
+      }),
+    ),
+  });
+  if (Buffer.byteLength(packetJson) > 128 * 1024) throw new InputTooLarge();
+  const profileId = p.jobId;
+  async function stillCurrent() {
+    if (await isRemovedAnalysisProfile(namespace, subject, profileId))
+      return false;
+    const now = await rawProfile(file);
+    return (
+      !!now &&
+      digest(now) === profileSha &&
+      JSON.stringify(documentFacts(subject)) === documentSnapshot
+    );
+  }
+  return { subjectKey, packetJson, evidence, analyzedAt, stillCurrent };
+}

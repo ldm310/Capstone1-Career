@@ -41,6 +41,7 @@ type ContractModules = {
   "@/lib/server/demo-account": typeof import("@/lib/server/demo-account");
   "@/lib/server/job-keywords": typeof import("@/lib/server/job-keywords");
   "@/lib/server/lv-competitors": typeof import("@/lib/server/lv-competitors");
+  "@/lib/server/posting-detail-input": typeof import("@/lib/server/posting-detail-input");
   "@/lib/server/lv-evidence": typeof import("@/lib/server/lv-evidence");
   "@/lib/server/lv-lines": typeof import("@/lib/server/lv-lines");
   "@/lib/server/lv-mapping": typeof import("@/lib/server/lv-mapping");
@@ -94,7 +95,10 @@ export type FakeAccount = { id: string; email: string; name: string };
 // 로그인 사용자·손님 id·관리자 id(admins)는 시험이 정하고, route가 부른 함수와 인자는 calls에 차례대로 쌓인다.
 // describe 몸에서 만들고, beforeAll에서 install을 부른 뒤 route를 동적 import하고, beforeEach에서 reset,
 // afterAll에서 teardown을 부른다.
-export function fakeRouteSession(route: string, { notices = false } = {}) {
+export function fakeRouteSession(
+  route: string,
+  { notices = false, bodyHelpers = false } = {},
+) {
   // 시험용 모듈이 읽는 globalThis 칸. route마다 다르다.
   const slot = `lvStatRouteSession:${route}`;
   const session = {
@@ -131,6 +135,12 @@ export function fakeRouteSession(route: string, { notices = false } = {}) {
         store,
         [
           ...head,
+          ...(bodyHelpers
+            ? [
+                `const real = require(${JSON.stringify(path.resolve("lib/server/store.ts"))});`,
+                "exports.originCheck = real.originCheck; exports.jsonBody = real.jsonBody;",
+              ]
+            : []),
           "exports.user = async () => { t().calls.push(['user']); return t().user; };",
           "exports.isGuest = (id) => { t().calls.push(['isGuest', id]); return t().guest === id; };",
         ].join("\n"),
