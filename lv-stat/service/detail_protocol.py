@@ -144,7 +144,7 @@ def result(obj, focus, evidence):
                 or any(not isinstance(x, str) or x not in allowed for x in ids) or len(set(ids)) != len(ids)
                 or not isinstance(gaps, list) or any(g not in GAPS for g in gaps)
                 or (score > 0 and not ids) or (score == 100 and (coverage != 'full' or gaps))
-                or (coverage == 'none' and score != 0)
+                or (coverage == 'none') != (score == 0)
                 or (coverage == 'full' and all(allowed[x] == 'document_claim' for x in ids))):
             raise DetailError('invalid_result')
         expected.remove(seq)

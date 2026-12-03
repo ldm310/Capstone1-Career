@@ -69,7 +69,7 @@ function evaluatedItems(
     if (
       new Set(evidenceIds).size !== evidenceIds.length ||
       (score > 0 && !evidenceIds.length) ||
-      (coverage === "none" && score !== 0) ||
+      (coverage === "none") !== (score === 0) ||
       (score === 100 && (coverage !== "full" || gaps.length))
     )
       return null;

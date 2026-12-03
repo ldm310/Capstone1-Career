@@ -24,7 +24,10 @@ import {
 } from "./fixtures/contract-hooks";
 import { v2Profile, writeProfile } from "./fixtures/lv-stat-v2";
 import type { PostingFocus } from "@/types/public-job";
-import type { PostingDetailEvidence } from "@/types/posting-detail";
+import type {
+  PostingDetailEvidence,
+  PostingDetailItem,
+} from "@/types/posting-detail";
 import { emptyWorkspace } from "@/types/workspace";
 
 const marker = "synthetic-sensitive-marker";
@@ -409,6 +412,33 @@ test("저장 결과 형식과 ID·점수·문맥 필드를 모두 확인한다",
   sql.exec("UPDATE detail_jobs SET packet_json='{}'");
   expect((await request()).body.evaluation.status).not.toBe("complete");
 });
+test("0점은 충족 근거 없음으로만 게시하고 확인한 0의 출처 ID를 보존한다", async () => {
+  const p = current();
+  p.categories.F.variables = { events: { value: 0, stage: 0, unknown: false } };
+  await writeProfile(temp, p);
+  await post();
+  const packet = JSON.parse(String(row().packet_json));
+  const zero = packet.evidence.find(
+    (e: PostingDetailEvidence) => e.label === "이벤트 처리 수" && e.value === 0,
+  );
+  const value = result("e0001");
+  Object.assign(value.items[1], { evidenceIds: [zero.id], gaps: [] });
+  for (const coverage of ["full", "partial", "none"]) {
+    value.items[1].coverage = coverage;
+    complete(value);
+    const got = (await request()).body.evaluation;
+    if (coverage === "none") {
+      expect(got.status).toBe("complete");
+      expect(got.items[1].evidence).toMatchObject([{ id: zero.id, value: 0 }]);
+    } else {
+      expect.soft(got.status).toBe("failed");
+      expect.soft(got.message).toBe("평가 결과를 확인할 수 없어요.");
+      expect
+        .soft(got.items.every((i: PostingDetailItem) => i.score === undefined))
+        .toBe(true);
+    }
+  }
+});
 test("실패만 명시적으로 재시도하고 동시 개수·15분 6회·작업자 heartbeat를 확인한다", async () => {
   await post();
   expect((await post(18)).status).toBe(409);
@@ -563,7 +593,21 @@ test("PDF만, 중단된 일부 분석, 잘못된 변수와 백엔드 게이트�
   p.phase2 = "cut";
   p.categories.F.variables = {
     events: { value: 10, stage: 2, unknown: true },
+    api_calls: { value: 0, stage: 0, unknown: true },
+    data_io: { value: null, stage: null, unknown: true },
     unknownVariable: { value: 30, stage: 3, unknown: false },
+  };
+  p.memberEvidence = {
+    schema: "lv-stat-member-evidence/1",
+    jobId: p.jobId,
+    analyzedAt: p.analyzedAt,
+    variables: {
+      events: {
+        aggregation: "sum",
+        availability: "partial",
+        repositories: [{ name: "synthetic-one/synthetic-part", value: 10 }],
+      },
+    },
   };
   p.categories.O.variables = {
     "deploy.repos": { value: 2, stage: 5, unknown: false },
@@ -579,9 +623,29 @@ test("PDF만, 중단된 일부 분석, 잘못된 변수와 백엔드 게이트�
       label: "API",
     }),
   );
-  expect(packet.evidence).not.toContainEqual(
-    expect.objectContaining({ category: "F", label: "이벤트 처리 수" }),
+  const events = packet.evidence.filter(
+    (e: PostingDetailEvidence) =>
+      e.category === "F" && e.kind === "code_metric",
   );
+  expect(events).toEqual([
+    expect.objectContaining({
+      label: "이벤트 처리 수 (일부 확인)",
+      value: 10,
+      level: 2,
+    }),
+  ]);
+  complete(result(events[0].id));
+  expect((await request()).body.evaluation.items[0].evidence).toMatchObject([
+    {
+      ...events[0],
+      sources: [
+        {
+          name: "synthetic-one/synthetic-part",
+          href: "https://github.com/synthetic-one/synthetic-part",
+        },
+      ],
+    },
+  ]);
   expect(packet.evidence).not.toContainEqual(
     expect.objectContaining({ category: "O", label: "배포 저장소 수" }),
   );
@@ -826,6 +890,28 @@ test("배포 기술의 확인된 0과 미확인 기술·미관찰 갈래를 분�
   for (const label of ["AWS", "클라우드", "배치 처리"])
     expect(tech.map((e) => e.label)).not.toContain(label);
 });
+test("기술별 LV에 남은 모름이 있으면 관측된 양수만 일부 확인으로 전달한다", async () => {
+  const p = current();
+  p.categories.O.byTech = {
+    Docker: { lv: 1.5, unknown: 1, repos: 2 },
+    AWS: { lv: 0, unknown: 1, repos: 1 },
+    Kubernetes: { lv: null, unknown: 2, repos: 1 },
+    GCP: { lv: 1, unknown: -1, repos: 1 },
+  };
+  const packet = await packetFor(p);
+  expect(packet.availability).toBe("partial");
+  const names = packet.evidence.filter(
+    (e) => e.category === "O" && e.unit === "LV",
+  );
+  expect(names).toContainEqual(
+    expect.objectContaining({
+      label: "Docker (일부 확인)",
+      value: 1.5,
+      level: 1.5,
+    }),
+  );
+  expect(names.map((e) => e.label).join(" ")).not.toMatch(/AWS|Kubernetes|GCP/);
+});
 test("회복한 예산·설정 차단은 명시적 재시도에서만 동일 작업을 예약한다", async () => {
   await post();
   const blocked = sql.prepare(
@@ -921,6 +1007,30 @@ test("대표 언어와 다른 카테고리가 온전해도 두 번째 언어의 
     .map((e) => e.label);
   expect(labels).toContain("Java 커밋 수");
   expect(labels).not.toContain("Java 활동 기간");
+  expect(packet.evidence).toContainEqual(
+    expect.objectContaining({
+      kind: "technology",
+      label: "Java (일부 확인)",
+      value: 1,
+    }),
+  );
+  expect(packet.evidence).toContainEqual(
+    expect.objectContaining({ kind: "technology", label: "Python", value: 1 }),
+  );
+  // 백엔드 성분으로 인용한 배포 LV도 운영 배포 카테고리의 관측 범위를 유지한다.
+  p.categories.O.variables = {
+    "deploy.repos": metric(2, 2),
+    "deploy.period": { value: null, stage: null, unknown: true },
+  };
+  p.categories.O.lv = 2;
+  p.categories.O.unknown = 1;
+  expect((await packetFor(p)).evidence).toContainEqual(
+    expect.objectContaining({
+      category: "B",
+      label: "운영 배포 LV (일부 확인)",
+      value: 2,
+    }),
+  );
 });
 test("서버 PDF 추출명의 Airflow를 정규 기술 하나로 변환한다", async () => {
   pdf();

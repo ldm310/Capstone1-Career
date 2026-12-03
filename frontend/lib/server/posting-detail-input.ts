@@ -39,6 +39,8 @@ const supported = new Set(supportedLanguages);
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const validLevel = (v: unknown): v is number =>
   typeof v === "number" && v >= 0 && v <= 5 && Number.isInteger(10 * v);
+const validCount = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 type Fact = Omit<PostingDetailEvidence, "id">;
 type DocumentRef = { documentId: string; runId: string };
 export class InputTooLarge extends Error {}
@@ -158,29 +160,45 @@ function codeFacts(p: LvProfileV2) {
     p.phase2 !== "done" ||
     p.repos.failed > 0 ||
     p.repos.analyzed < p.repos.found;
+  function addObserved(fact: Fact, incomplete: boolean) {
+    if (incomplete) {
+      partial = true;
+      if (fact.value === 0) return;
+      // 같은 고정 표시명을 모델 입력과 사용자의 인용 근거에 함께 쓴다.
+      fact.label += " (일부 확인)";
+    }
+    facts.push(fact);
+  }
+  function hasUnknown(code: LvCategoryCode, id: string) {
+    if (code === "B" && id === "deploy.lv") return p.categories.O.unknown > 0;
+    const cells =
+      p.categories[code === "B" && id === "database.depth" ? "D" : code]
+        .variables;
+    const cell = isRecord(cells) ? cells[id] : null;
+    return isRecord(cell) && cell.unknown === true;
+  }
   function addMetric(
     code: LvCategoryCode,
     item: LvEvidenceItem,
     language?: string,
   ) {
-    const cells =
-      p.categories[code === "B" && item.id === "database.depth" ? "D" : code]
-        .variables;
-    const cell = isRecord(cells) ? cells[item.id] : null;
-    if (item.value === null || (isRecord(cell) && cell.unknown === true)) {
+    if (item.value === null) {
       partial = true;
       return;
     }
     if (!item.included && item.id !== "backend.gate") return;
-    facts.push({
-      kind: "code_metric",
-      category: code,
-      label: language ? `${language} ${item.label}` : item.label,
-      value: item.value,
-      unit: item.unit,
-      level: item.level,
-      sources: item.sources.map(({ name, href }) => ({ name, href })),
-    });
+    addObserved(
+      {
+        kind: "code_metric",
+        category: code,
+        label: language ? `${language} ${item.label}` : item.label,
+        value: item.value,
+        unit: item.unit,
+        level: item.level,
+        sources: item.sources.map(({ name, href }) => ({ name, href })),
+      },
+      hasUnknown(code, item.id),
+    );
     if (!item.checks?.length) return;
     // memberEvidence binds these checks to this job and measurement. A project
     // can earn check points even when the member's component score is zero.
@@ -210,17 +228,24 @@ function codeFacts(p: LvProfileV2) {
     if (cat.status !== "available" || box.unknown > 0) partial = true;
     if (code === "L") {
       for (const language of cat.languages ?? []) {
-        facts.push({
-          kind: "technology",
-          category: code,
-          label: language.name,
-          value: language.lv,
-          unit: "LV",
-          level: language.lv,
-          sources: [],
-        });
+        const incomplete =
+          !language.items.length ||
+          language.items.some(
+            (item) => item.value === null || hasUnknown(code, item.id),
+          );
+        addObserved(
+          {
+            kind: "technology",
+            category: code,
+            label: language.name,
+            value: language.lv,
+            unit: "LV",
+            level: language.lv,
+            sources: [],
+          },
+          incomplete,
+        );
         for (const item of language.items) addMetric(code, item, language.name);
-        if (!language.items.length) partial = true;
       }
     } else {
       for (const item of cat.items) addMetric(code, item);
@@ -235,26 +260,30 @@ function codeFacts(p: LvProfileV2) {
         if (!label) continue;
         if (
           !validLevel(entry.lv) ||
-          entry.unknown !== 0 ||
-          !Number.isSafeInteger(entry.repos) ||
-          (entry.repos as number) < 0
+          !validCount(entry.unknown) ||
+          !validCount(entry.repos)
         ) {
           partial = true;
           continue;
         }
         // Phase 2 explicitly records a measured deployment zero for technology
         // used elsewhere. Empty kind/branch slots carry no such observation.
-        if (entry.repos === 0 && !(deploymentTechnologies && entry.lv === 0))
+        if (entry.repos === 0 && !(deploymentTechnologies && entry.lv === 0)) {
+          if (entry.unknown > 0) partial = true;
           continue;
-        facts.push({
-          kind: "technology",
-          category: code,
-          label,
-          value: entry.lv,
-          unit: "LV",
-          level: entry.lv,
-          sources: [],
-        });
+        }
+        addObserved(
+          {
+            kind: "technology",
+            category: code,
+            label,
+            value: entry.lv,
+            unit: "LV",
+            level: entry.lv,
+            sources: [],
+          },
+          entry.unknown > 0,
+        );
       }
     }
     addLevels(

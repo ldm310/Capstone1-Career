@@ -339,6 +339,22 @@ class WorkerTest(unittest.TestCase):
         zero = dict(ITEM, coverage='none', score=0, evidenceIds=[], gaps=['insufficient_evidence'])
         self.assertEqual(protocol.result({'items': [zero]}, FOCUS, [METRIC]), {'items': [zero]})
 
+    def test_zero_score_requires_none_coverage_and_preserves_verified_zero_reference(self):
+        self.packet['evidence'] = [dict(METRIC, value=0, level=0)]
+        for n, coverage in enumerate(('full', 'partial', 'none'), 1):
+            with self.subTest(coverage=coverage):
+                item = dict(ITEM, score=0, coverage=coverage, gaps=[])
+                self.client.messages.create.return_value = response([item])
+                key = self.enqueue('be:' + str(n))
+                self.run_one()
+                row = self.row(key)
+                if coverage == 'none':
+                    self.assertEqual(row['status'], 'complete')
+                    self.assertEqual(json.loads(row['result_json']), {'items': [item]})
+                else:
+                    self.assertEqual((row['status'], row['error_code'], row['result_json']),
+                                     ('failed', 'invalid_result', None))
+
     def test_temporary_runtime_unavailable_preserves_queue_and_resumes_once(self):
         key = self.enqueue()
         client, budget, disabled = llm.open_client({})

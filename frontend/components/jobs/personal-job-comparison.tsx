@@ -43,6 +43,7 @@ interface Result {
   exampleKeywords?: boolean;
   memberId?: string;
   sourceCount: number;
+  hasDocumentAnalysis?: boolean;
   rows: PersonalKeyword[];
   error?: string;
   keywordError?: string;
@@ -371,6 +372,13 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
           : [];
       current.sourceCount =
         current.saved?.sources.length || workspace.runs.length;
+      current.hasDocumentAnalysis = workspace.runs.some(
+        (run) =>
+          !run.simulated &&
+          workspace.documents.some(
+            ({ id }) => run.sourceId === "document:" + id,
+          ),
+      );
       current.rows = connectJobEvidence(
         keywords,
         currentFindings(workspace),
@@ -405,16 +413,26 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
   // 분석 결과로 계산한 답(LV_STAT)은 공고 문장과 관계없이 우리 줄 기록에서 나온다. 그래서 공고 문장 키워드를 읽지 못했거나
   // 분류된 문장이 없다는 줄은 보이지 않는다.
   const fromAnalysis = current?.saved?.source === "LV_STAT";
-  const radarEvidenceHref =
-    fromAnalysis &&
-    current.saved?.sources.length &&
-    current.saved.sources.every((source) => !source.simulated) &&
-    !current.exampleKeywords &&
+  const realPosting =
+    !current?.exampleKeywords &&
     !job.dummy &&
     !params.has("demo") &&
-    evidenceJobId(params.getAll("job")) === jobId
+    evidenceJobId(params.getAll("job")) === jobId;
+  const radarEvidenceHref =
+    realPosting &&
+    fromAnalysis &&
+    current.saved?.sources.length &&
+    current.saved.sources.every((source) => !source.simulated)
       ? evidenceHref(jobId)
       : undefined;
+  const needsCodeAnalysis =
+    realPosting &&
+    current?.memberId &&
+    current.focus?.length &&
+    current.hasDocumentAnalysis &&
+    !fromAnalysis &&
+    !current.levelError &&
+    !current.saved?.sources.some((source) => source.simulated);
   const detailJobId =
     radarEvidenceHref && current?.memberId && current.focus?.length
       ? jobId
@@ -498,9 +516,13 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
               completed ? detailEvidenceHref(jobId) : undefined
             }
             evaluationStatus={
-              detailJobId &&
-              detail.state.status !== "complete" &&
-              detail.state.status !== "no_criteria" ? (
+              needsCodeAnalysis ? (
+                <p className="posting-detail-status" role="status">
+                  세부 역량을 평가하려면 GitHub 코드 분석이 필요해요.
+                </p>
+              ) : detailJobId &&
+                detail.state.status !== "complete" &&
+                detail.state.status !== "no_criteria" ? (
                 <div className="posting-detail-status">
                   <p role="status">{detail.state.message}</p>
                   {detail.state.retryable && (

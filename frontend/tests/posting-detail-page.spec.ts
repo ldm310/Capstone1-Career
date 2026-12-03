@@ -28,7 +28,7 @@ const items: PostingDetailItem[] = [
         id: "e0001",
         kind: "code_metric",
         category: "B",
-        label: "합성 측정값",
+        label: "합성 측정값 (일부 확인)",
         value: 12,
         level: 2,
         unit: "개",
@@ -115,7 +115,7 @@ for (const width of [375, 1440]) {
       .press("Enter");
     await expect(detail).toContainText("합성 평가 기준 나");
     await expect(detail).toContainText("100점");
-    await expect(detail).toContainText("합성 측정값");
+    await expect(detail).toContainText("합성 측정값 (일부 확인)");
     await expect(detail).toContainText("12개");
     await expect(
       detail.getByRole("link", { name: "합성 출처" }),
@@ -236,6 +236,64 @@ test("공고를 바꾼 뒤 늦게 도착한 답과 기준이 교체된 답의 �
   await expect(card(page)).toContainText("기준이 바뀌었어요");
   await expect(card(page).getByRole("meter")).toHaveCount(0);
   await expect(card(page).getByRole("link")).toHaveCount(0);
+});
+
+test("PDF 추출만 있는 회원은 세부 기준에서 GitHub 코드 분석 안내를 보고 평가를 접수하지 않는다", async ({
+  page,
+}) => {
+  await setup(page);
+  let codeReady = false;
+  await page.route("**/api/jobs/my-levels?*", (r) =>
+    codeReady ? r.fallback() : r.fulfill({ status: 503, json: {} }),
+  );
+  const doc = "00000000-0000-4000-8000-000000000003";
+  await page.route("**/api/career", (r) =>
+    r.fulfill({
+      json: {
+        workspace: {
+          documents: [
+            { id: doc, name: "합성 PDF", at: "2030-01-01T00:00:00Z" },
+          ],
+          runs: [
+            {
+              id: "00000000-0000-4000-8000-000000000004",
+              sourceId: "document:" + doc,
+              title: "합성 PDF",
+              findings: [],
+              at: "2030-01-01T00:00:00Z",
+            },
+          ],
+        },
+      },
+    }),
+  );
+  const methods: string[] = [];
+  await page.route(endpoint, (r) => {
+    const method = r.request().method();
+    methods.push(method);
+    return r.fulfill({
+      json: {
+        evaluation:
+          method === "POST"
+            ? completed
+            : { jobId, status: "absent", items: criteria },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(card(page).getByRole("status")).toContainText(
+    /GitHub 코드 분석이 필요/,
+  );
+  await expect(card(page)).not.toContainText("평가 대기");
+  await expect(card(page).getByRole("meter")).toHaveCount(0);
+  await expect(card(page).getByRole("link", { name: "역량 근거" })).toHaveCount(
+    0,
+  );
+  expect(methods).not.toContain("POST");
+  codeReady = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(card(page).getByRole("meter")).toHaveCount(2);
+  expect(methods.filter((method) => method === "POST")).toHaveLength(1);
 });
 
 test("비회원·모의 자료·미등록·공고 내용 탭과 세부 기준 없는 공고는 평가를 요청하지 않는다", async ({
