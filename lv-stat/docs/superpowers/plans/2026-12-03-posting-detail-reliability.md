@@ -30,7 +30,7 @@
 
 ### Task 1: 검증된 근거 전달과 문맥 식별 보완
 
-**Files:** `frontend/lib/server/posting-detail-input.ts`, `frontend/lib/server/posting-detail.ts`, `frontend/types/posting-detail.ts`, `frontend/tests/posting-detail-contract.spec.ts`, 필요 시 기존 계약 fixture 및 `lv-stat/docs/superpowers/specs/2026-12-03-posting-detail-protocol.md`.
+**Files:** `frontend/lib/server/posting-detail-input.ts`, `frontend/lib/server/posting-detail.ts`, `frontend/types/posting-detail.ts`, `frontend/tests/posting-detail-contract.spec.ts`, `frontend/lib/server/lv-evidence.ts`의 기존 기법 검산기, `frontend/lib/lv-stat/posting-evidence-labels.ts`의 공식 사전 범주 매핑, 필요 시 기존 계약 fixture 및 `lv-stat/docs/superpowers/specs/2026-12-03-posting-detail-protocol.md`.
 
 **Interfaces:** `PostingDetailEvaluation.contextKey?: string`은 현재 `detailContext.cacheKey`의 64자리 소문자 hex이다. 현재 입력과 기준을 검증한 응답에서만 제공하고 변경 중 응답에는 오래된 지문을 달지 않는다. Python 저장 스키마와 정책판은 유지한다. 입력 변화는 기존 packet hash로 캐시를 무효화한다.
 
@@ -42,7 +42,7 @@
 
 ### Task 2: 세부 평가 상태·접수 복구와 0점 설명
 
-**Files:** `frontend/lib/posting-detail-client.ts`, `frontend/components/jobs/personal-job-comparison.tsx`, `frontend/components/jobs/posting-competencies.tsx`, `frontend/components/analysis/posting-detail-evidence.tsx`(실제 위치 확인), 관련 CSS와 `frontend/tests/posting-detail-page.spec.ts`, 필요 시 기존 관련 UI 시험.
+**Files:** `frontend/lib/posting-detail-client.ts`, `frontend/components/jobs/personal-job-comparison.tsx`, `frontend/components/jobs/posting-competencies.tsx`, `frontend/components/jobs/posting-detail-evidence.tsx`, 관련 CSS와 `frontend/tests/posting-detail-page.spec.ts`, 필요 시 기존 관련 UI 시험.
 
 **Interfaces:** Task 1의 선택적 `contextKey`로 문맥을 구분한다. 이전 서버/fixture가 필드를 생략하면 기존 공고/회원/분석시각/기준 키를 사용한다. 현재 자료·신원 검증과 근거 화면 GET-only를 유지한다.
 
