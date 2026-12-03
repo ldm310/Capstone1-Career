@@ -8,6 +8,7 @@ import {
   parseGithubAccount,
   submissionIdHeader,
 } from "@/lib/lv-stat/github-account";
+import type { AnalysisProgressInput } from "@/lib/lv-stat/analysis-progress";
 import { signInUrl } from "@/lib/login-destination";
 import type { PublicProfile } from "@/types/lv-public";
 import type { LvCategoryCode, LvJob, LvJobStatus } from "@/types/lv-stat";
@@ -505,7 +506,19 @@ export function useGithubLvAnalysis() {
     : job && running
       ? progressText(job)
       : "";
+  const progressInput: AnalysisProgressInput = {
+    job: sending || awaitingJob ? null : job,
+    mode:
+      sending || awaitingJob
+        ? "pending"
+        : computing
+          ? "computing"
+          : settling
+            ? "settling"
+            : "job",
+  };
   return {
+    progressInput,
     visible: !state.off && (state.signedIn !== null || initialRetry),
     checking: state.signedIn === null && !state.off && !initialRetry,
     signedIn: state.signedIn,

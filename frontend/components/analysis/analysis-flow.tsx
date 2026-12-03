@@ -11,6 +11,7 @@ import {
   GithubLvResult,
   useGithubLvAnalysis,
 } from "./github-lv-analysis";
+import { GithubAnalysisProgress } from "./github-analysis-progress";
 import { MemberEvidence } from "./member-evidence";
 
 type Source = {
@@ -201,6 +202,7 @@ export function AnalysisFlow({
       access === "checking" ||
       (member &&
         (busy || github.busy || (github.checking && sources.length === 0)));
+    const showGithubSteps = working && member && github.busy;
     const githubResult = !working && member ? github.result : null;
     const pdfFailed = sources.filter((source) => source.state === "failed");
     const githubFailure = member ? github.failedJob : null;
@@ -225,11 +227,11 @@ export function AnalysisFlow({
 
     return (
       <section
-        className={`analysis-flow analysis-run-view${working ? " is-running" : failed ? " is-failed" : ""}${githubResult ? " has-evidence" : ""}`}
+        className={`analysis-flow analysis-run-view${working ? " is-running" : failed ? " is-failed" : ""}${showGithubSteps ? " has-github-steps" : ""}${githubResult ? " has-evidence" : ""}`}
         aria-labelledby="analysis-run-title"
       >
         <header className="analysis-run-heading">
-          {working && (
+          {working && !showGithubSteps && (
             <span className="analysis-run-indicator" aria-hidden="true">
               <LoaderCircle className="analysis-spinner" size={44} />
             </span>
@@ -239,26 +241,25 @@ export function AnalysisFlow({
               <CircleAlert size={40} />
             </span>
           )}
-          <h2 id="analysis-run-title" ref={heading} tabIndex={-1}>
+          <h2
+            id="analysis-run-title"
+            ref={heading}
+            tabIndex={-1}
+            className={showGithubSteps ? "sr-only" : undefined}
+          >
             {title}
           </h2>
         </header>
-        {working && (
+        {showGithubSteps && (
+          <GithubAnalysisProgress input={github.progressInput} />
+        )}
+        {working && (!showGithubSteps || busy || done > 0) && (
           <div role="status" className="analysis-run-status">
             {access === "checking" && <p>로그인 상태 확인 중</p>}
-            {(github.busy || github.result) && (
+            {!showGithubSteps && member && github.result && (
               <p>
                 <strong>GitHub</strong>
-                <span>
-                  {github.waitingForGithubQuota
-                    ? "호출 한도 대기"
-                    : github.progress || "분석 완료"}
-                </span>
-              </p>
-            )}
-            {github.waitingForGithubQuota && (
-              <p className="analysis-run-note">
-                호출 한도가 풀리면 자동으로 분석을 이어가요.
+                <span>분석 완료</span>
               </p>
             )}
             {(busy || done > 0) && (

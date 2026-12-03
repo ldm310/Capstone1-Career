@@ -158,6 +158,8 @@ test("GitHub starts at registration and PDF starts on the separate progress scre
   await expect(page.getByLabel("PDF 이력서 추가")).toHaveCount(0);
   await expect(page.getByLabel("GitHub 개인 계정 URL")).toHaveCount(0);
   await expect.poll(() => pdfs).toBe(1);
+  await expect(page.getByRole("list", { name: "GitHub 분석 단계" })).toBeVisible();
+  await expect(page.getByText("1개 중 1개 처리 완료")).toBeVisible();
   await expect(page.getByText("GitHub 분석 완료", { exact: true })).toHaveCount(
     0,
   );
@@ -240,7 +242,7 @@ test("an unstarted GitHub registration can be edited and removed from its contro
   await expect(registration).not.toContainText("등록 완료, 백그라운드 분석 중");
   await expect(registration.getByText("대기", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "분석 시작", exact: true }).click();
-  await expect(page.locator(".analysis-run-status")).toContainText("대기");
+  await expect(page.getByRole("list", { name: "GitHub 분석 단계" })).toContainText("대기");
   await page.goBack();
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "삭제하기", exact: true }).click();
@@ -326,17 +328,9 @@ test("a registered GitHub account can resume the progress screen without a PDF",
   await page.reload();
   const screen = page.getByRole("region", { name: "분석 진행 중" });
   await expect(screen.getByRole("status")).toContainText("호출 한도 대기");
-  const githubStatus = screen
-    .getByRole("status")
-    .locator("p")
-    .filter({
-      has: page.getByText("GitHub", { exact: true }),
-    });
-  await expect(githubStatus).toHaveCSS("flex-direction", "column");
-  await expect(githubStatus).toHaveCSS("align-items", "center");
-  await expect(screen.getByRole("status")).toContainText(
-    "호출 한도가 풀리면 자동으로 분석을 이어가요.",
-  );
+  const steps = screen.getByRole("list", { name: "GitHub 분석 단계" });
+  await expect(steps.getByRole("listitem")).toHaveCount(6);
+  await expect(screen.getByRole("progressbar", { name: "호출 한도 대기" })).toBeVisible();
   await expect(
     screen.getByRole("button", { name: "GitHub 다시 분석" }),
   ).toHaveCount(0);
