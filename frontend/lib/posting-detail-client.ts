@@ -129,6 +129,7 @@ const loading: DetailView = {
   message: "평가 상태를 확인하고 있어요.",
 };
 type Action = "read" | "start" | "retry";
+export type DetailAdmissionMode = "first" | "recheck" | "read-only";
 
 // 기준과 회원이 있는 비교 화면만 새 평가를 접수한다. 근거 화면은 같은 API를 읽기만 한다.
 export function usePostingDetail(
@@ -137,13 +138,13 @@ export function usePostingDetail(
     criteria,
     memberId,
     verifySession,
-    recheckUnconfirmed = false,
+    admissionMode = "first",
     refreshComparison,
   }: {
     criteria?: PostingFocus[];
     memberId?: string;
-    recheckUnconfirmed?: boolean;
-    refreshComparison?: () => void;
+    admissionMode?: DetailAdmissionMode;
+    refreshComparison?: (mode: DetailAdmissionMode) => void;
     verifySession?: (signal: AbortSignal) => Promise<void>;
   } = {},
 ) {
@@ -209,24 +210,35 @@ export function usePostingDetail(
             !/^[a-f0-9]{64}$/.test(evaluation.contextKey))
         )
           throw new Error();
-        context = JSON.stringify([
-          id,
-          memberId,
-          evaluation.contextKey ?? [
+        const previousContext = context;
+        // 서버 지문은 회원·공고·기준·자료를 포함하므로 세션 전환 중 받은 접수도 식별한다.
+        context =
+          evaluation.contextKey ??
+          JSON.stringify([
+            id,
+            memberId,
             evaluation.analyzedAt,
             criteria.map(({ seq, focus, criterion }) => [
               seq,
               focus,
               criterion,
             ]),
-          ],
-        ]);
+          ]);
         if (
           ["queued", "running", "complete", "failed", "blocked"].includes(
             next.status,
           )
         )
           submissions.current.set(context, "confirmed");
+        if (
+          previousContext &&
+          previousContext !== context &&
+          refreshComparison
+        ) {
+          // 새 회원과 출처를 확인하기 전에는 이 응답을 게시하지 않는다.
+          refreshComparison(post ? "read-only" : "first");
+          return;
+        }
       }
       return next;
     }
@@ -235,24 +247,18 @@ export function usePostingDetail(
       busy = true;
       window.clearTimeout(timer);
       try {
-        const previousContext = context;
         let [next] = await Promise.all([request(action), sessionCheck]);
-        if (signal.aborted) return;
-        // 폴링 중 자료나 회원이 바뀌면 접수와 점수 표시 전에 현재 자격과 기준을 다시 읽는다.
-        if (
-          action === "read" &&
-          previousContext &&
-          previousContext !== context &&
-          refreshComparison
-        ) {
-          refreshComparison();
-          return;
-        }
+        if (signal.aborted || !next) return;
         if (initial && next.status === "absent" && context) {
           const previous = submissions.current.get(context);
-          if (!previous || (previous === "unconfirmed" && recheckUnconfirmed)) {
+          if (!previous && admissionMode === "read-only")
+            submissions.current.set(context, "unconfirmed");
+          else if (
+            !previous ||
+            (previous === "unconfirmed" && admissionMode === "recheck")
+          ) {
             next = await request("start");
-            if (signal.aborted) return;
+            if (signal.aborted || !next) return;
           }
         }
         publish(next);
@@ -299,7 +305,7 @@ export function usePostingDetail(
     memberId,
     generation,
     verifySession,
-    recheckUnconfirmed,
+    admissionMode,
     refreshComparison,
   ]);
   return {

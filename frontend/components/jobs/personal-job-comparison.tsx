@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { usePostingDetail, coverageLabel } from "@/lib/posting-detail-client";
+import {
+  usePostingDetail,
+  coverageLabel,
+  type DetailAdmissionMode,
+} from "@/lib/posting-detail-client";
 import {
   detailEvidenceHref,
   evidenceHref,
@@ -277,11 +281,16 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
     pathname + (params.size ? "?" + params.toString() : ""),
   );
   const [result, setResult] = useState<Result | null>(null);
-  const [attempt, setAttempt] = useState({ manual: false });
-  const refreshComparison = useCallback(() => {
-    setResult(null);
-    setAttempt({ manual: false });
-  }, []);
+  const [attempt, setAttempt] = useState<{ mode: DetailAdmissionMode }>({
+    mode: "first",
+  });
+  const refreshComparison = useCallback(
+    (mode: DetailAdmissionMode = "first") => {
+      setResult(null);
+      setAttempt({ mode });
+    },
+    [],
+  );
   useEffect(() => {
     const controller = new AbortController();
     const refresh = () => {
@@ -474,7 +483,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
   const detail = usePostingDetail(detailJobId, {
     criteria: current?.focus,
     memberId: current?.memberId,
-    recheckUnconfirmed: attempt.manual,
+    admissionMode: attempt.mode,
     refreshComparison,
   });
   const completed =
@@ -504,10 +513,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
       ),
     )
     .map(({ code }) => code);
-  const retry = () => {
-    setResult(null);
-    setAttempt({ manual: true });
-  };
+  const retry = () => refreshComparison("recheck");
   const detailReadError = current?.focusError
     ? "세부 역량을 불러오지 못했어요."
     : realPosting && current?.memberId && current.focus?.length
@@ -610,7 +616,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
               </p>
               <Link href={loginUrl}>로그인, 회원가입</Link>
             </div>
-          ) : !current.sourceCount ? (
+          ) : !current.sourceCount && !current.levelError ? (
             <div className="personal-comparison-message">
               <h3>분석 자료 미등록</h3>
               <p>GitHub 링크 또는 PDF 이력서를 등록해 주세요.</p>

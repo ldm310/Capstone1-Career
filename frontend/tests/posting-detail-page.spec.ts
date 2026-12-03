@@ -758,6 +758,10 @@ for (const failure of [
     await expect(card(page)).toContainText(
       failure.startsWith("LV") ? "LV를 불러오지 못" : "세부 역량을 불러오지 못",
     );
+    if (failure.startsWith("LV"))
+      await expect(
+        page.getByRole("heading", { name: "분석 자료 미등록" }),
+      ).toHaveCount(0);
     await expect(recheck(page)).toBeVisible();
     expect(methods).toEqual([]);
     failed = false;
@@ -1040,4 +1044,144 @@ test("폴링 중 새 문맥이 발견돼도 현재 로그인과 출처를 잃으
   ).toBeVisible();
   expect(methods).toEqual(["GET", "GET"]);
   await expect(card(page).getByRole("meter")).toHaveCount(0);
+});
+
+for (const [action, initialStatus, postStatus, verifiedKey] of [
+  ["최초 접수", "absent", "complete", "2"],
+  ["평가 시작", "complete", "complete", "2"],
+  ["평가 다시 시도", "failed", "queued", "3"],
+] as const) {
+  test(`${action}의 POST 문맥이 바뀌면 현재 회원과 출처를 재조회하고 재접수하지 않는다`, async ({
+    page,
+  }) => {
+    await setup(page);
+    let started = false;
+    const methods: string[] = [];
+    const keyA = "1".repeat(64),
+      keyB = "2".repeat(64);
+    const allowAccount = Promise.withResolvers<void>();
+    let accountChecks = 0;
+    let levelChecks = 0;
+    await page.route("**/api/jobs/my-levels?*", (r) => {
+      if (started) levelChecks++;
+      return r.fallback();
+    });
+    await page.route(endpoint, async (r) => {
+      const method = r.request().method();
+      methods.push(method);
+      if (method === "POST") {
+        started = true;
+        await page.route("**/api/account", async (account) => {
+          accountChecks++;
+          await allowAccount.promise;
+          return account.fulfill({
+            json: { guest: false, user: { id: "member-b" } },
+          });
+        });
+        // 진행 상태나 완료 점수가 다른 회원의 비교 화면에 들어오지 않아야 한다.
+        return r.fulfill({
+          json: {
+            evaluation: {
+              jobId,
+              status: postStatus,
+              items: postStatus === "complete" ? items : criteria,
+              contextKey: keyB,
+            },
+          },
+        });
+      }
+      const status = methods.length === 1 ? initialStatus : "absent";
+      return r.fulfill({
+        json: {
+          evaluation: {
+            jobId,
+            status,
+            contextKey: started ? verifiedKey.repeat(64) : keyA,
+            items: status === "complete" ? items : criteria,
+          },
+        },
+      });
+    });
+    await openPostingEvidenceHarness(page, harness, entry);
+    if (action === "평가 시작") {
+      await expect(card(page).getByRole("meter")).toHaveCount(2);
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    }
+    if (action !== "최초 접수")
+      await card(page).getByRole("button", { name: action }).click();
+    try {
+      await expect.poll(() => accountChecks).toBeGreaterThan(0);
+      await expect(card(page).getByText("평가 대기 중이에요.")).toHaveCount(0);
+      await expect(card(page).getByRole("meter")).toHaveCount(0);
+      await expect(card(page).getByRole("link")).toHaveCount(0);
+    } finally {
+      allowAccount.resolve();
+    }
+    await expect(
+      card(page).getByRole("button", { name: "평가 시작" }),
+    ).toBeVisible();
+    expect(levelChecks).toBe(1);
+    const beforeFocus = methods.slice();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => methods.slice()).toEqual([...beforeFocus, "GET"]);
+    await expect(
+      card(page).getByRole("button", { name: "평가 시작" }),
+    ).toBeVisible();
+    expect(methods.filter((method) => method === "POST")).toHaveLength(1);
+  });
+}
+
+test("정상 미등록 응답이면 자료 등록 안내를 유지한다", async ({ page }) => {
+  await setup(page, { source: "NONE" });
+  await openPostingEvidenceHarness(page, harness, entry);
+  const prompt = page.getByRole("heading", { name: "분석 자료 미등록" });
+  await expect(prompt).toBeVisible();
+  await page.route("**/api/jobs/keywords?*", (r) =>
+    r.fulfill({ json: { keywords: [] } }),
+  );
+  await page.route("**/api/jobs/my-levels?*", (r) =>
+    r.fulfill({
+      status: 400,
+      json: { error: "공고와 분류 버전을 확인해 주세요." },
+    }),
+  );
+  const noVersion = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/jobs/my-levels?") &&
+      response.status() === 400,
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await noVersion;
+  await expect(prompt).toBeVisible();
+  await expect(card(page)).not.toContainText("LV를 불러오지 못");
+});
+
+test("같은 지문의 최초 POST 결과는 재조회 없이 한 번만 표시한다", async ({
+  page,
+}) => {
+  await setup(page);
+  const methods: string[] = [];
+  let levelChecks = 0;
+  await page.route("**/api/jobs/my-levels?*", (r) => {
+    levelChecks++;
+    return r.fallback();
+  });
+  await page.route(endpoint, (r) => {
+    const method = r.request().method();
+    methods.push(method);
+    return r.fulfill({
+      json: {
+        evaluation: {
+          ...(method === "POST"
+            ? completed
+            : { jobId, status: "absent", items: criteria }),
+          contextKey: "a".repeat(64),
+        },
+      },
+    });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(card(page).getByRole("meter")).toHaveCount(2);
+  expect(methods).toEqual(["GET", "POST"]);
+  expect(levelChecks).toBe(1);
 });
