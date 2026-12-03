@@ -45,6 +45,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -530,6 +531,56 @@ def self_check(root, code_dir=HERE):
     return 0
 
 
+# ---------------- 독립 공고 평가 작업자
+def detail_environment(env):
+    allowed = ('LANG', 'LC_ALL', 'LV_DETAIL_ENABLED', 'LV_DETAIL_BUDGET_USD',
+               'LV_DETAIL_WEB_URL', 'ANTHROPIC_API_KEY')
+    return {name: env[name] for name in allowed if name in env}
+
+
+class DetailSupervisor:
+    """긴 계정 분석 중에도 자식의 종료를 거두고 간격을 두어 다시 시작한다."""
+
+    def __init__(self, root, interval=5):
+        self.root = root
+        self.interval = interval
+        self.stopping = threading.Event()
+        self.thread = threading.Thread(target=self._supervise, name='detail-supervisor', daemon=True)
+        self.process = None
+
+    def start(self):
+        self.thread.start()
+
+    def stop(self):
+        self.stopping.set()
+        self.thread.join()
+
+    def _supervise(self):
+        argv = [sys.executable, '-I', '-u', os.path.join(HERE, 'detail_worker.py'),
+                '--supervised', '--data-dir', self.root]
+        try:
+            while not self.stopping.is_set():
+                if self.process is None:
+                    try:
+                        self.process = subprocess.Popen(argv, env=detail_environment(os.environ),
+                                                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                                        stderr=subprocess.DEVNULL)
+                    except OSError:
+                        log.warning('세부 평가 작업자를 띄우지 못함')
+                elif self.process.poll() is not None:
+                    self.process.stdin.close()
+                    self.process = None
+                self.stopping.wait(self.interval)
+        finally:
+            if self.process is not None:
+                self.process.stdin.close()
+                try:
+                    self.process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait()
+
+
 # ---------------- 줄 매핑(머리 설명)
 def start_mapping(root, spawn=subprocess.Popen):
     """시작 매핑: 이 작업자와 같은 python3(판의 venv)로 `worker.py --data-dir root --map-postings` 자식 프로세스를 띄우고
@@ -680,6 +731,7 @@ def _run(args):
         log.error('이 데이터 폴더에서 다른 작업자가 돌고 있어 멈춤: %s', dirs.root)
         return 1
     mapper = None
+    detail = None
     try:
         # s2lib는 이 프로세스에서 처음 쓸 때 LV_S2_HOME 아래 빈 HOME(.emptyhome)을 만든다. 코드 폴더 대신 work 아래에 두고,
         # analyze는 s2 자식 프로세스마다 LV_S2_HOME을 요청 폴더로 따로 준다.
@@ -690,6 +742,9 @@ def _run(args):
         _log_git()
         recover(dirs)
         mapper = _mapper_start(dirs.root, args)   # 기다리지 않고 바로 요청을 처리한다(매핑은 자식 프로세스에서 돈다)
+        if not args.once:
+            detail = DetailSupervisor(dirs.root)
+            detail.start()
         skip = set()   # 처리하다 예외가 난 요청 파일 이름. 이 프로세스가 도는 동안 다시 집지 않는다(머리 설명)
 
         def queued():   # 2단계가 멈출 때. skip을 같이 봐야 건너뛰는 요청 때문에 2단계가 끝없이 멈추지 않는다
@@ -737,6 +792,8 @@ def _run(args):
             else:
                 time.sleep(args.poll)
     finally:
+        if detail is not None:
+            detail.stop()
         _mapper_stop(mapper)
         lock.close()
 

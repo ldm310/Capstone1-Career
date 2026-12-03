@@ -422,6 +422,40 @@ class DeployWorkerTest(unittest.TestCase):
                 self.assertEqual(self.envfile.read_text(), self.env_text(token=TOKEN))
                 self.assertEqual(self.log(), '')
 
+    def test_detail_config_is_independent_and_rolls_back_invalid_values(self):
+        self.assertEqual(self.run_script(sha(1)).returncode, 0)
+        unit = self.unit.read_text()
+        self.assertIn('Environment=LV_DETAIL_ENABLED=off\n', unit)
+        self.assertIn('Environment=LV_DETAIL_BUDGET_USD=0\n', unit)
+        self.assertIn('Environment=LV_DETAIL_WEB_URL=http://127.0.0.1:3001\n', unit)
+        for options in (dict(LV_DETAIL_ENABLED='typo'), dict(LV_DETAIL_BUDGET_USD='-1'),
+                        dict(LV_DETAIL_BUDGET_USD='inf'), dict(LV_DETAIL_BUDGET_USD='0\nother')):
+            self.assertEqual(self.run_script(sha(2), **options).returncode, 2)
+            self.assertEqual(self.unit.read_text(), unit)
+            self.assertEqual(self.current(), sha(1))
+        old = self.envfile.read_text()
+        self.envfile.write_text(old + 'LV_DETAIL_ENABLED=on\nLV_DETAIL_WEB_URL=http://example.invalid\n')
+        self.assertEqual(self.run_script(sha(2), LV_DETAIL_BUDGET_USD='0.25').returncode, 0)
+        self.assertEqual(self.envfile.read_text(), old)
+        self.assertIn('Environment=LV_DETAIL_BUDGET_USD=0.25\n', self.unit.read_text())
+
+    def test_detail_paid_config_requires_sdk_and_key_before_switching_release(self):
+        self.assertEqual(self.run_script(sha(1)).returncode, 0)
+        before = self.log()
+        options = dict(LV_DETAIL_ENABLED='on', LV_DETAIL_BUDGET_USD='0.01')
+        self.assertNotEqual(self.run_script(sha(2), key=KEY, **options).returncode, 0)
+        self.assertEqual(self.current(), sha(1))
+        self.assertEqual(self.log(), before)
+        wheels = Path(self.temp.name).resolve() / 'wheels'
+        src = self.make_source(Path(self.temp.name).resolve() / 'llm', lock=lock_line(build_package(wheels)))
+        options['LV_PIP_FIND_LINKS'] = str(wheels)
+        self.assertNotEqual(self.run_script(sha(3), src=src, **options).returncode, 0)
+        self.assertEqual(self.current(), sha(1))
+        self.assertEqual(self.log(), before)
+        self.assertEqual(self.run_script(sha(3), src=src, key=KEY, **options).returncode, 0)
+        self.assertIn('Environment=LV_DETAIL_ENABLED=on\n', self.unit.read_text())
+        self.assertIn('LV_LLM_ENABLED=off\n', self.envfile.read_text())
+
     def test_an_empty_secret_keeps_that_line_from_the_server_file(self):
         self.envfile.parent.mkdir(parents=True)
         self.envfile.write_text(f'LV_GITHUB_TOKEN={TOKEN}\nANTHROPIC_API_KEY={KEY}\nLV_LLM_ENABLED=on\nLV_EXTRA=1\n')

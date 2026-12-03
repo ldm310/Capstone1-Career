@@ -46,6 +46,14 @@ if [ -n "$key" ] && ! [[ "$key" =~ ^sk-ant-[A-Za-z0-9_-]+$ ]]; then
 fi
 # 스위치는 정확히 on·off(비면 off)만 받는다. 작업자는 on 일 때만 LLM 을 부른다(그 밖은 규칙만)
 case "$llm" in on|off) ;; *) echo "STAGING_LV_LLM 은 on 또는 off 여야 합니다(비우면 off) — 서비스는 그대로" >&2; exit 2 ;; esac
+detail=${LV_DETAIL_ENABLED:-off}
+detail_budget=${LV_DETAIL_BUDGET_USD:-0}
+case "$detail" in on|off) ;; *) echo "세부 평가 스위치 형식 오류 — 서비스는 그대로" >&2; exit 2 ;; esac
+if ! [[ "$detail_budget" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+  echo "세부 평가 승인 예산 형식 오류 — 서비스는 그대로" >&2; exit 2
+fi
+paid_detail=false
+if [[ "$detail" == on && "$detail_budget" =~ [1-9] ]]; then paid_detail=true; fi
 backend_url=http://127.0.0.1:18081   # 작업자가 공고를 읽는 스테이징 백엔드(deploy/backend/staging_config.py 의 BACKEND_URL 과 같은 값)
 
 svc=career-lv-worker-staging
@@ -116,6 +124,10 @@ else
 fi
 [ -z "$vpy" ] || echo "LLM venv: anthropic $("$vpy" -I -c 'import importlib.metadata as m; print(m.version("anthropic"))' 2>/dev/null)"
 
+if $paid_detail && [ -z "$vpy" ]; then
+  echo "세부 평가를 켤 해시 고정 SDK가 없습니다 — 서비스는 그대로" >&2; exit 2
+fi
+
 # 2) 자체 점검(Python ≥3.10·git·데이터 폴더 쓰기) — 실패하면 여기서 멈추고 도는 작업자는 그대로
 #   작업자가 돌 python3(새 판의 venv, 없으면 시스템 python3)로 돈다.
 #   CI 로그에는 stdout(OK 또는 '자체 점검 실패: …' 줄)만 남긴다. stderr(작업자 로그)는 공개되지 않게 서버 파일에만
@@ -152,6 +164,9 @@ Environment=LANG=C.UTF-8
 Environment=GIT_TERMINAL_PROMPT=0
 EnvironmentFile=-$envfile
 Environment=LV_BACKEND_URL=$backend_url
+Environment=LV_DETAIL_ENABLED=$detail
+Environment=LV_DETAIL_BUDGET_USD=$detail_budget
+Environment=LV_DETAIL_WEB_URL=http://127.0.0.1:3001
 ExecStart=$exec_py -I -u $base/current/service/worker.py --data-dir $lvdata
 Restart=on-failure
 RestartSec=10
@@ -190,12 +205,16 @@ write_env() {   # 작업자 환경 파일: 토큰·키(값이 있을 때만), LL
       case "$line" in
         LV_GITHUB_TOKEN=*)   old_t=${line#LV_GITHUB_TOKEN=} ;;
         ANTHROPIC_API_KEY=*) old_k=${line#ANTHROPIC_API_KEY=} ;;
+        LV_DETAIL_ENABLED=*|LV_DETAIL_BUDGET_USD=*|LV_DETAIL_WEB_URL=*) ;;  # 배포가 유닛에서 관리
         LV_LLM_ENABLED=*)    ;;          # 스위치는 아래에서 변수 값으로
         *)                   rest+="$line"$'\n' ;;
       esac
     done < "$envfile" || return 1
   fi
   t=${token:-$old_t}; k=${key:-$old_k}
+  if $paid_detail && [ -z "$k" ]; then
+    echo "세부 평가를 켤 키가 없습니다 — 서비스는 그대로" >&2; exit 2
+  fi
   [ -z "$t" ] || have_t=있음
   [ -z "$k" ] || have_k=있음
   tmp_env=$(umask 077 && mktemp "$data/.lv-worker.env.XXXXXX") || return 1
