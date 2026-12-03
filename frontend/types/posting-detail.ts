@@ -34,6 +34,7 @@ export interface PostingDetailItem extends Pick<
 }
 export interface PostingDetailEvaluation {
   jobId: string;
+  contextKey?: string;
   status: PostingDetailStatus;
   retryable?: boolean;
   analyzedAt?: string;

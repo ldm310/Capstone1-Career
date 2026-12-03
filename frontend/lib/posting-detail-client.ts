@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import {
+  expectedMemberHeader,
+  checkedMemberHeader,
+  memberChangedMessage,
+} from "@/lib/lv-member-condition";
 import type {
   PostingDetailEvaluation,
   PostingDetailItem,
@@ -129,6 +134,7 @@ const loading: DetailView = {
   message: "평가 상태를 확인하고 있어요.",
 };
 type Action = "read" | "start" | "retry";
+export type DetailAdmissionMode = "first" | "recheck" | "read-only";
 
 // 기준과 회원이 있는 비교 화면만 새 평가를 접수한다. 근거 화면은 같은 API를 읽기만 한다.
 export function usePostingDetail(
@@ -137,9 +143,13 @@ export function usePostingDetail(
     criteria,
     memberId,
     verifySession,
+    admissionMode = "first",
+    refreshComparison,
   }: {
     criteria?: PostingFocus[];
     memberId?: string;
+    admissionMode?: DetailAdmissionMode;
+    refreshComparison?: (mode: DetailAdmissionMode) => void;
     verifySession?: (signal: AbortSignal) => Promise<void>;
   } = {},
 ) {
@@ -151,7 +161,7 @@ export function usePostingDetail(
     memberId?: string;
     view: DetailView;
   }>();
-  const visited = useRef(new Set<string>());
+  const submissions = useRef(new Map<string, "unconfirmed" | "confirmed">());
   const act = useRef<(action: Action) => void>(() => {});
   useEffect(() => {
     if (!jobId) return;
@@ -163,21 +173,37 @@ export function usePostingDetail(
     let timer: number | undefined;
     let busy = false;
     let current: DetailView = loading;
+    let context: string | undefined;
     const comparison = !!criteria && !!memberId;
     function publish(next: DetailView) {
       current = next;
       setResult({ generation, jobId: id, criteria, memberId, view: next });
     }
-    async function request(action: Action) {
+    async function request(
+      action: Action,
+      initial = false,
+    ): Promise<DetailView | undefined> {
       const post = action !== "read";
+      const recover = !initial || admissionMode !== "read-only";
+      // POST의 응답을 잃거나 창 복귀로 요청을 취소해도 바로 재전송하지 않는다.
+      if (post && context && !submissions.current.has(context))
+        submissions.current.set(context, "unconfirmed");
+      const headers = new Headers();
+      if (comparison)
+        headers.set(expectedMemberHeader, encodeURIComponent(memberId));
+      if (post) {
+        if (!context) throw new Error();
+        headers.set("Content-Type", "application/json");
+        headers.set("If-Match", '"' + context + '"');
+      }
       const response = await fetch(
         post ? endpoint : endpoint + "?" + new URLSearchParams({ jobId: id }),
         {
           method: post ? "POST" : "GET",
           cache: "no-store",
           signal,
+          headers,
           ...(post && {
-            headers: { "Content-Type": "application/json" },
             body: JSON.stringify(
               action === "retry" ? { jobId: id, retry: true } : { jobId: id },
             ),
@@ -185,47 +211,97 @@ export function usePostingDetail(
         },
       );
       if (!response.ok) {
+        if (comparison && [401, 403, 412].includes(response.status)) {
+          if (!signal.aborted && refreshComparison && recover) {
+            refreshComparison("read-only");
+            return;
+          }
+          return response.status === 412
+            ? { status: "changed", message: memberChangedMessage }
+            : httpError(response.status);
+        }
         const body =
           response.status === 503
             ? await response.json().catch(() => null)
             : null;
-        return { view: httpError(response.status, body?.error) };
+        return httpError(response.status, body?.error);
       }
+      if (comparison && response.headers.get(checkedMemberHeader) !== "1")
+        return {
+          status: "error",
+          message: "현재 회원을 확인하려면 페이지를 새로고침해 주세요.",
+        };
       const { evaluation }: PostingDetailResponse = await response.json();
       if (evaluation?.jobId !== id) throw new Error();
-      return {
-        view: view(evaluation, criteria),
-        analyzedAt: evaluation.analyzedAt,
-      };
+      const next = view(evaluation, criteria);
+      if (!signal.aborted && criteria && memberId) {
+        if (next.status === "changed" && refreshComparison && recover) {
+          refreshComparison("read-only");
+          return;
+        }
+        if (
+          evaluation.contextKey !== undefined &&
+          (typeof evaluation.contextKey !== "string" ||
+            !/^[a-f0-9]{64}$/.test(evaluation.contextKey))
+        )
+          throw new Error();
+        const previousContext = context;
+        context = evaluation.contextKey;
+        if (
+          !context &&
+          (next.status === "absent" ||
+            next.status === "failed" ||
+            (next.status === "blocked" && next.retryable))
+        )
+          return {
+            status: "error",
+            message: "현재 평가 자료를 확인하려면 페이지를 새로고침해 주세요.",
+          };
+        if (
+          context &&
+          ["queued", "running", "complete", "failed", "blocked"].includes(
+            next.status,
+          )
+        )
+          submissions.current.set(context, "confirmed");
+        if (
+          previousContext &&
+          previousContext !== context &&
+          refreshComparison
+        ) {
+          // 새 회원과 출처를 확인하기 전에는 이 응답을 게시하지 않는다.
+          refreshComparison(
+            post || admissionMode === "read-only" ? "read-only" : "first",
+          );
+          return;
+        }
+      }
+      return next;
     }
     async function load(action: Action, initial = false) {
       if (busy || signal.aborted) return;
       busy = true;
       window.clearTimeout(timer);
       try {
-        const [firstReply] = await Promise.all([request(action), sessionCheck]);
-        let reply = firstReply;
-        if (signal.aborted) return;
-        if (initial && criteria && memberId) {
-          const context = JSON.stringify([
-            id,
-            memberId,
-            reply.analyzedAt,
-            criteria.map(({ seq, focus, criterion }) => [
-              seq,
-              focus,
-              criterion,
-            ]),
-          ]);
-          const firstVisit = !visited.current.has(context);
-          visited.current.add(context);
-          if (firstVisit && reply.view.status === "absent") {
-            reply = await request("start");
-            if (signal.aborted) return;
+        let [next] = await Promise.all([
+          request(action, initial),
+          sessionCheck,
+        ]);
+        if (signal.aborted || !next) return;
+        if (initial && next.status === "absent" && context) {
+          const previous = submissions.current.get(context);
+          if (!previous && admissionMode === "read-only")
+            submissions.current.set(context, "unconfirmed");
+          else if (
+            !previous ||
+            (previous === "unconfirmed" && admissionMode === "recheck")
+          ) {
+            next = await request("start");
+            if (signal.aborted || !next) return;
           }
         }
-        publish(reply.view);
-        if (reply.view.status === "queued" || reply.view.status === "running")
+        publish(next);
+        if (next.status === "queued" || next.status === "running")
           timer = window.setTimeout(() => void load("read"), 5000);
       } catch {
         if (!signal.aborted) publish(httpError());
@@ -262,7 +338,15 @@ export function usePostingDetail(
       window.removeEventListener("career:account", refresh);
       window.removeEventListener("focus", refresh);
     };
-  }, [jobId, criteria, memberId, generation, verifySession]);
+  }, [
+    jobId,
+    criteria,
+    memberId,
+    generation,
+    verifySession,
+    admissionMode,
+    refreshComparison,
+  ]);
   return {
     state:
       result &&

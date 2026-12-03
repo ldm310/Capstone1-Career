@@ -110,52 +110,96 @@ function message(code: string | undefined, fallback: string) {
   return code && Object.hasOwn(messages, code) ? messages[code] : fallback;
 }
 
+function changedContext() {
+  return new DetailAdmissionError(
+    412,
+    "평가 기준이나 분석 자료가 바뀌었어요. 현재 상태를 다시 확인해 주세요.",
+  );
+}
+
 export async function postingDetail(
   id: number,
   namespace: string,
   subject: string,
   post: boolean,
   retry: boolean,
+  ifMatch: string | null,
 ): Promise<PostingDetailEvaluation> {
+  if (ifMatch !== null && !/^"[a-f0-9]{64}"$/.test(ifMatch))
+    throw changedContext();
   const jobId = "be:" + id;
   let items: PostingDetailItem[] = [];
   try {
     items = orderedFocus(await readPostingFocus(id));
-    if (!items.length) return { jobId, status: "no_criteria", items };
+    if (!items.length) {
+      if (ifMatch !== null) throw changedContext();
+      return { jobId, status: "no_criteria", items };
+    }
     const input = await readDetailInput(namespace, subject);
-    if (!input) return { jobId, status: "no_analysis", items };
+    if (!input) {
+      if (ifMatch !== null) throw changedContext();
+      return { jobId, status: "no_analysis", items };
+    }
     const ctx = detailContext(input.subjectKey, jobId, items, input.packetJson);
-    const common = { jobId, analyzedAt: input.analyzedAt, items };
+    if (ifMatch !== null && ifMatch !== '"' + ctx.cacheKey + '"')
+      throw changedContext();
     const root = lvDataDir();
     const verify = (json: string) =>
       evaluatedItems(items, input.evidence, json);
     // Share deletion's admission lock. A POST begun before a DELETE can never
     // recreate the subject's personal packet after the deletion commits.
-    const state: QueueState | null = post
-      ? await queueAdmission(root, async () =>
-          (await input.stillCurrent())
-            ? detailQueue(root, ctx, policyVersion, true, retry, verify)
-            : null,
-        )
-      : detailQueue(root, ctx, policyVersion, false, false, verify);
-    if (!state)
-      return { jobId, status: "unavailable", items, message: messages.stale };
-    if (state.status === "complete") {
-      const currentFocus = orderedFocus(await readPostingFocus(id));
-      if (!currentFocus.length)
-        return { jobId, status: "no_criteria", items: [] };
-      if (
-        detailContext(input.subjectKey, jobId, currentFocus, input.packetJson)
-          .focusHash !== ctx.focusHash
-      )
-        return { ...common, status: "absent", items: currentFocus };
-      if (!(await input.stillCurrent()))
+    const state: QueueState =
+      post && ifMatch !== null
+        ? await queueAdmission(root, async () => {
+            const latest = orderedFocus(await readPostingFocus(id));
+            if (
+              JSON.stringify(latest) !== JSON.stringify(items) ||
+              !(await input.stillCurrent())
+            )
+              throw changedContext();
+            return detailQueue(root, ctx, policyVersion, true, retry, verify);
+          })
+        : detailQueue(root, ctx, policyVersion, false, false, verify);
+    const currentFocus = orderedFocus(await readPostingFocus(id));
+    if (JSON.stringify(currentFocus) !== JSON.stringify(items)) {
+      // 입장 후 자료가 변경됐을 수 있으므로 접수 전 거절(412)로 답하지 않는다.
+      if (post)
         return {
           jobId,
           status: "unavailable",
           items: currentFocus,
           message: messages.stale,
         };
+      return {
+        jobId,
+        status: currentFocus.length ? "absent" : "no_criteria",
+        items: currentFocus,
+      };
+    }
+    if (!(await input.stillCurrent()))
+      return { jobId, status: "unavailable", items, message: messages.stale };
+    const common = {
+      jobId,
+      analyzedAt: input.analyzedAt,
+      items,
+      contextKey: ctx.cacheKey,
+    };
+    if (
+      post &&
+      ifMatch === null &&
+      (state.status === "absent" ||
+        (retry &&
+          (state.status === "failed" ||
+            (state.status === "blocked" && state.retryable))))
+    ) {
+      // 구판 화면도 읽을 수 있는 평가 응답으로 새 클라이언트를 불러오도록 안내한다.
+      return {
+        ...common,
+        status: "unavailable",
+        message: "평가를 접수하려면 페이지를 새로고침해 주세요.",
+      };
+    }
+    if (state.status === "complete") {
       return {
         ...common,
         status: "complete",

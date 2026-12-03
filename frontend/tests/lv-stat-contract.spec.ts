@@ -2051,6 +2051,23 @@ test.describe("profile levels", () => {
     });
   });
 
+  test("공고 LV 조회의 기대 회원과 현재 세션이 다르면 점수를 보내지 않는다", async () => {
+    member(subject);
+    await store(v2Profile());
+    const read = (id: string) =>
+      GET(
+        new Request("http://local/api/jobs/my-levels?jobId=be:9101", {
+          headers: { "x-lv-member": id },
+        }),
+      );
+    const mismatch = await read("synthetic-other");
+    expect(mismatch.status).toBe(412);
+    expect((await mismatch.json()).levels).toBeUndefined();
+    const own = await read(subject);
+    expect(own.status).toBe(200);
+    expect(own.headers.get("x-lv-member-checked")).toBe("1");
+    expect((await own.json()).source).toBe("LV_STAT");
+  });
   test("route reads the profile before saved levels", async () => {
     member(subject);
     await store(v2Profile());

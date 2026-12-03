@@ -9,8 +9,13 @@ import {
   branchLabel,
   kindLabel,
   postingEvidenceTechs,
+  postingUsageCategories,
 } from "@/lib/lv-stat/posting-evidence-labels";
-import { memberEvidence } from "@/lib/server/lv-evidence";
+import {
+  memberEvidence,
+  snapshotVariables,
+  verifiedTechniqueParts,
+} from "@/lib/server/lv-evidence";
 import {
   isMissing,
   isRecord,
@@ -151,23 +156,21 @@ function isMemberCheck(component: string, label: string) {
 function codeFacts(p: LvProfileV2) {
   const member = memberEvidence(p),
     facts: Fact[] = [];
-  const snapshot = p.memberEvidence;
-  const variables =
-    isRecord(snapshot) && isRecord(snapshot.variables)
-      ? snapshot.variables
-      : {};
+  const variables = snapshotVariables(p, member.analyzedAt);
+  const measuredTechs = new Set<string>();
+  const incompleteRepos =
+    p.repos.failed > 0 || p.repos.analyzed < p.repos.found;
   let partial =
-    p.phase2 !== "done" ||
-    p.repos.failed > 0 ||
-    p.repos.analyzed < p.repos.found;
+    p.phase2 !== "done" || incompleteRepos || p.aiTool.trace === null;
   function addObserved(fact: Fact, incomplete: boolean) {
     if (incomplete) {
       partial = true;
-      if (fact.value === 0) return;
+      if (fact.value === 0) return false;
       // 같은 고정 표시명을 모델 입력과 사용자의 인용 근거에 함께 쓴다.
       fact.label += " (일부 확인)";
     }
     facts.push(fact);
+    return true;
   }
   function hasUnknown(code: LvCategoryCode, id: string) {
     if (code === "B" && id === "deploy.lv") return p.categories.O.unknown > 0;
@@ -187,6 +190,29 @@ function codeFacts(p: LvProfileV2) {
       return;
     }
     if (!item.included && item.id !== "backend.gate") return;
+    const detail = variables[item.id];
+    const incomplete =
+      hasUnknown(code, item.id) ||
+      (item.id === "ai.techniques" && incompleteRepos);
+    if (item.id === "ai.techniques") {
+      const parts = verifiedTechniqueParts(item, detail);
+      if (parts) {
+        for (const part of parts)
+          addObserved(
+            {
+              kind: "code_metric",
+              category: code,
+              label: part.label + " 수",
+              value: part.count,
+              unit: item.unit,
+              level: part.stage,
+              sources: [], // 총 기법의 저장소 목록은 LLM/ML별 출처를 구분하지 않는다.
+            },
+            incomplete,
+          );
+        return;
+      }
+    }
     addObserved(
       {
         kind: "code_metric",
@@ -197,12 +223,11 @@ function codeFacts(p: LvProfileV2) {
         level: item.level,
         sources: item.sources.map(({ name, href }) => ({ name, href })),
       },
-      hasUnknown(code, item.id),
+      incomplete,
     );
     if (!item.checks?.length) return;
     // memberEvidence binds these checks to this job and measurement. A project
     // can earn check points even when the member's component score is zero.
-    const detail = variables[item.id];
     const score =
       isRecord(detail) && isRecord(detail.score) ? detail.score : null;
     if (score?.ownPointsZero !== false) {
@@ -233,7 +258,7 @@ function codeFacts(p: LvProfileV2) {
           language.items.some(
             (item) => item.value === null || hasUnknown(code, item.id),
           );
-        addObserved(
+        const measured = addObserved(
           {
             kind: "technology",
             category: code,
@@ -245,6 +270,7 @@ function codeFacts(p: LvProfileV2) {
           },
           incomplete,
         );
+        if (measured) measuredTechs.add(language.name);
         for (const item of language.items) addMetric(code, item, language.name);
       }
     } else {
@@ -253,7 +279,7 @@ function codeFacts(p: LvProfileV2) {
     function addLevels(
       entries: Record<string, LvSubLevel>,
       labelOf: (key: string) => string | null,
-      deploymentTechnologies = false,
+      dimension: "technology" | "language" | "group" = "group",
     ) {
       for (const [key, entry] of Object.entries(entries)) {
         const label = labelOf(key);
@@ -268,11 +294,13 @@ function codeFacts(p: LvProfileV2) {
         }
         // Phase 2 explicitly records a measured deployment zero for technology
         // used elsewhere. Empty kind/branch slots carry no such observation.
-        if (entry.repos === 0 && !(deploymentTechnologies && entry.lv === 0)) {
+        const deploymentZero =
+          dimension === "technology" && code === "O" && entry.lv === 0;
+        if (entry.repos === 0 && !deploymentZero) {
           if (entry.unknown > 0) partial = true;
           continue;
         }
-        addObserved(
+        const measured = addObserved(
           {
             kind: "technology",
             category: code,
@@ -284,12 +312,14 @@ function codeFacts(p: LvProfileV2) {
           },
           entry.unknown > 0,
         );
+        if (measured && dimension !== "group" && entry.repos > 0)
+          measuredTechs.add(key);
       }
     }
     addLevels(
       box.byTech,
       (key) => (postingEvidenceTechs.has(key) ? key : null),
-      code === "O",
+      "technology",
     );
     addLevels(box.byKind, (key) =>
       kindLabel(key) === "기타 종류" ? null : kindLabel(key),
@@ -298,9 +328,69 @@ function codeFacts(p: LvProfileV2) {
       branchLabel(key) === "기타 분야" ? null : branchLabel(key),
     );
     if (code !== "L")
-      addLevels(p.categories[code].byLanguage, (key) =>
-        supported.has(key) ? key : null,
+      addLevels(
+        p.categories[code].byLanguage,
+        (key) => (supported.has(key) ? key : null),
+        "language",
       );
+  }
+  if (p.aiTool.prStage > 0)
+    addObserved(
+      {
+        kind: "code_metric",
+        category: "A",
+        label: "AI 코딩 도구 검증 PR 단계",
+        value: p.aiTool.prStage,
+        unit: "단계",
+        level: null,
+        sources: [],
+      },
+      incompleteRepos,
+    );
+  if (p.aiTool.trace === true)
+    addObserved(
+      {
+        kind: "code_metric",
+        category: "A",
+        label: "AI 코딩 도구 흔적 확인",
+        value: 1,
+        unit: "건",
+        level: null,
+        sources: [],
+      },
+      incompleteRepos,
+    );
+  if (p.phase2 === "done" || p.phase2 === "cut") {
+    for (const name of new Set(p.usedTechs)) {
+      if (measuredTechs.has(name)) continue;
+      const codes = supported.has(name)
+        ? ["L" as const]
+        : postingUsageCategories.get(name);
+      if (!codes?.length) continue;
+      // 여러 분야의 기술은 실제 사용 단위가 있는 분야에서 한 번만 전달한다.
+      const category = codes.find((code) => {
+        const entry = p.categories[code].byTech[name];
+        if (!entry) return codes.length === 1;
+        return (
+          validCount(entry.unknown) &&
+          validCount(entry.repos) &&
+          entry.repos > 0
+        );
+      });
+      if (category)
+        addObserved(
+          {
+            kind: "technology",
+            category,
+            label: name + " 사용 관측",
+            value: 1,
+            unit: "건",
+            level: null,
+            sources: [],
+          },
+          p.phase2 === "cut" || incompleteRepos,
+        );
+    }
   }
   return { facts, partial, analyzedAt: member.analyzedAt };
 }

@@ -4,7 +4,10 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { mock } from "node:test";
-import { postingEvidenceTechs } from "@/lib/lv-stat/posting-evidence-labels";
+import {
+  postingEvidenceTechs,
+  postingUsageCategories,
+} from "@/lib/lv-stat/posting-evidence-labels";
 import type { BackendPostingDetail } from "@/lib/server/backend-jobs";
 import type { LvPostingEvidence } from "@/types/lv-posting-evidence";
 import {
@@ -412,8 +415,23 @@ test("기술 정의에 있는 이름은 표시하고 임의의 이름은 공개�
       path.join(process.cwd(), "../lv-stat/service/defs/techs.json"),
       "utf8",
     ),
-  ) as { techs: { name: string }[] };
+  ) as {
+    techs: {
+      name: string;
+      categories: string[];
+      detectable: boolean;
+      kind: string;
+    }[];
+  };
   expect(postingEvidenceTechs).toEqual(new Set(defs.techs.map((t) => t.name)));
+  expect(postingUsageCategories).toEqual(
+    new Map(
+      defs.techs.map((t) => [
+        t.name,
+        t.detectable && t.kind !== "ai_tool" ? t.categories : [],
+      ]),
+    ),
+  );
   const p = v2Profile();
   const keys = [
     ...defs.techs.map((t) => t.name),

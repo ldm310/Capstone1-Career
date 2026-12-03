@@ -1945,7 +1945,10 @@ test.describe("analysis screen", () => {
       calls.versions.push(
         new URL(route.request().url()).searchParams.get("version"),
       );
-      return route.fulfill(current);
+      return route.fulfill({
+        ...current,
+        headers: { "x-lv-member-checked": "1" },
+      });
     });
     await page.route("**/api/lv-stat/analysis", (route) => {
       return route.fulfill(
@@ -2186,9 +2189,10 @@ test.describe("analysis screen", () => {
     await expect(
       page.getByText("공고의 역량 키워드를 불러오지 못했습니다."),
     ).toBeVisible();
+    // 조회 실패는 자료 미등록을 뜻하지 않는다. 오류 안내와 미등록 안내를 함께 보이지 않는다.
     await expect(
       page.getByRole("heading", { name: unregistered, exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
   });
 
   test("on a posting with a classification version, a 400 from my-levels shows the level error", async ({
