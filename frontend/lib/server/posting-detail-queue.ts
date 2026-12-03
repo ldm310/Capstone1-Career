@@ -35,9 +35,16 @@ export type QueueState =
         "absent" | "queued" | "running" | "failed" | "blocked" | "unavailable"
       >;
       error?: string;
+      retryable?: true;
     };
 const unavailable: QueueState = { status: "unavailable" };
 const offline: QueueState = { status: "unavailable", error: "worker_offline" };
+const recoverableBlocks = new Set([
+  "budget_exhausted",
+  "disabled",
+  "no_key",
+  "no_sdk",
+]);
 
 // The worker creates the schema and heartbeat before accepting work. The web
 // never creates a queue on a host without a worker, including on read-only GET.
@@ -138,14 +145,14 @@ function queueState(
     row.status !== "blocked"
   )
     return unavailable;
-  if (
-    row?.status === "blocked" ||
-    (row?.status === "failed" && !(post && retry))
-  )
-    return {
-      status: row.status,
-      error: typeof row.error_code === "string" ? row.error_code : undefined,
-    };
+  const error =
+    typeof row?.error_code === "string" ? row.error_code : undefined;
+  if (row?.status === "failed") {
+    if (error === "input_too_large") return { status: "blocked", error };
+    if (!(post && retry)) return { status: "failed", error };
+  }
+  if (row?.status === "blocked" && !(error && recoverableBlocks.has(error)))
+    return { status: "blocked", error };
   const heartbeat = sql
     .prepare("SELECT enabled,reason,updated_at FROM detail_runtime WHERE id=1")
     .get();
@@ -164,6 +171,8 @@ function queueState(
       error:
         typeof heartbeat.reason === "string" ? heartbeat.reason : "disabled",
     };
+  if (row?.status === "blocked" && !(post && retry))
+    return { status: "blocked", error, retryable: true };
   if (row?.status === "queued" || row?.status === "running")
     return { status: row.status };
   if (!post) return { status: "absent" };
@@ -192,7 +201,7 @@ function queueState(
   if (row)
     sql
       .prepare(
-        "UPDATE detail_jobs SET status='queued',result_json=NULL,error_code=NULL,run_token=NULL,updated_at=? WHERE cache_key=? AND status IN ('failed','complete')",
+        "UPDATE detail_jobs SET status='queued',result_json=NULL,error_code=NULL,run_token=NULL,updated_at=? WHERE cache_key=? AND status IN ('failed','complete','blocked')",
       )
       .run(now, c.cacheKey);
   else

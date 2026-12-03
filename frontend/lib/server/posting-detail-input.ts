@@ -110,6 +110,11 @@ async function rawProfile(file: string) {
 function codeFacts(p: LvProfileV2) {
   const member = memberEvidence(p),
     facts: Fact[] = [];
+  const snapshot = p.memberEvidence;
+  const variables =
+    isRecord(snapshot) && isRecord(snapshot.variables)
+      ? snapshot.variables
+      : {};
   let partial =
     p.phase2 !== "done" ||
     p.repos.failed > 0 ||
@@ -119,7 +124,6 @@ function codeFacts(p: LvProfileV2) {
     item: LvEvidenceItem,
     language?: string,
   ) {
-    if (!item.included && item.id !== "backend.gate") return;
     const cells =
       p.categories[code === "B" && item.id === "database.depth" ? "D" : code]
         .variables;
@@ -128,6 +132,7 @@ function codeFacts(p: LvProfileV2) {
       partial = true;
       return;
     }
+    if (!item.included && item.id !== "backend.gate") return;
     facts.push({
       kind: "code_metric",
       category: code,
@@ -137,7 +142,17 @@ function codeFacts(p: LvProfileV2) {
       level: item.level,
       sources: item.sources.map(({ name, href }) => ({ name, href })),
     });
-    for (const check of item.checks ?? [])
+    if (!item.checks?.length) return;
+    // memberEvidence binds these checks to this job and measurement. A project
+    // can earn check points even when the member's component score is zero.
+    const detail = variables[item.id];
+    const score =
+      isRecord(detail) && isRecord(detail.score) ? detail.score : null;
+    if (score?.ownPointsZero !== false) {
+      if (score?.ownPointsZero !== true) partial = true;
+      return;
+    }
+    for (const check of item.checks)
       facts.push({
         kind: "code_check",
         category: code,
@@ -172,6 +187,7 @@ function codeFacts(p: LvProfileV2) {
     function addLevels(
       entries: Record<string, LvSubLevel>,
       labelOf: (key: string) => string | null,
+      deploymentTechnologies = false,
     ) {
       for (const [key, entry] of Object.entries(entries)) {
         const label = labelOf(key);
@@ -185,8 +201,10 @@ function codeFacts(p: LvProfileV2) {
           partial = true;
           continue;
         }
-        // Unused kind/branch slots are zero placeholders, not observed technology.
-        if (entry.repos === 0) continue;
+        // Phase 2 explicitly records a measured deployment zero for technology
+        // used elsewhere. Empty kind/branch slots carry no such observation.
+        if (entry.repos === 0 && !(deploymentTechnologies && entry.lv === 0))
+          continue;
         facts.push({
           kind: "technology",
           category: code,
@@ -198,8 +216,10 @@ function codeFacts(p: LvProfileV2) {
         });
       }
     }
-    addLevels(box.byTech, (key) =>
-      postingEvidenceTechs.has(key) ? key : null,
+    addLevels(
+      box.byTech,
+      (key) => (postingEvidenceTechs.has(key) ? key : null),
+      code === "O",
     );
     addLevels(box.byKind, (key) =>
       kindLabel(key) === "기타 종류" ? null : kindLabel(key),
@@ -230,6 +250,7 @@ const documentSkills: Record<string, LvCategoryCode[]> = {
   MCP: ["A"],
   SQL: ["L", "D"],
   PyTorch: ["A"],
+  Airflow: ["E"],
   Spark: ["E"],
   AWS: ["O"],
   Kubernetes: ["O"],
@@ -269,18 +290,19 @@ function documentFacts(subject: string) {
       if (
         !isRecord(finding) ||
         typeof finding.skill !== "string" ||
-        !Object.hasOwn(documentSkills, finding.skill) ||
-        !postingEvidenceTechs.has(finding.skill) ||
-        seenSkills.has(finding.skill)
+        !Object.hasOwn(documentSkills, finding.skill)
       )
         continue;
-      seenSkills.add(finding.skill);
+      const label =
+        finding.skill === "Airflow" ? "Apache Airflow" : finding.skill;
+      if (!postingEvidenceTechs.has(label) || seenSkills.has(label)) continue;
+      seenSkills.add(label);
       for (const category of documentSkills[finding.skill]) {
-        const key = category + " " + finding.skill;
+        const key = category + " " + label;
         const fact: Fact = bySkill.get(key) ?? {
           kind: "document_claim",
           category,
-          label: finding.skill,
+          label,
           value: 1,
           unit: "건",
           level: null,

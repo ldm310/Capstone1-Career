@@ -176,6 +176,7 @@ export async function postingDetail(
       return {
         ...common,
         status: state.status,
+        ...(state.retryable ? { retryable: true } : {}),
         message: message(state.error, fallbacks[state.status]),
       };
     return { ...common, status: state.status };

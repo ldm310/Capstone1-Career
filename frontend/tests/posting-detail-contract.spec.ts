@@ -750,3 +750,204 @@ test("큐 손상으로 정리 재시도가 필요해도 원본 프로필과 이�
   await rm(file);
   await deleteAnalysis("staging", subject, p.jobId);
 });
+
+async function packetFor(profile: ReturnType<typeof current>) {
+  await writeProfile(temp, profile);
+  const input = await loadContractModule(
+    "@/lib/server/posting-detail-input",
+  ).readDetailInput("staging", subject);
+  expect(input).not.toBeNull();
+  return JSON.parse(input!.packetJson) as {
+    availability: string;
+    evidence: Omit<PostingDetailEvidence, "sources">[];
+  };
+}
+test("본인 득점의 귀속이 확인된 경우에만 프로젝트 체크를 포함한다", async () => {
+  for (const ownPointsZero of [false, true, null]) {
+    const p = current();
+    const value = ownPointsZero === false ? 0.5 : 0;
+    p.categories.B.variables = {
+      "backend.gate": { value: 1, stage: null, unknown: false },
+      "backend.api": { value, stage: null, unknown: false },
+    };
+    p.memberEvidence = {
+      schema: "lv-stat-member-evidence/1",
+      jobId: p.jobId,
+      analyzedAt: p.analyzedAt,
+      variables: {
+        "backend.api": {
+          aggregation: "score",
+          availability: "available",
+          repositories: [],
+          score: {
+            earned: 1,
+            max: 10,
+            cap: null,
+            ownPointsZero,
+            checks: [
+              {
+                id: "API1",
+                points: 1,
+                repositories: [{ name: "synthetic-one/synthetic-part" }],
+              },
+            ],
+          },
+        },
+      },
+    };
+    const packet = await packetFor(p);
+    expect(packet.evidence).toContainEqual(
+      expect.objectContaining({ kind: "code_metric", label: "API", value }),
+    );
+    expect(
+      packet.evidence
+        .filter((e) => e.kind === "code_check")
+        .map((e) => e.label),
+    ).toEqual(ownPointsZero === false ? ["API 기본 구현"] : []);
+  }
+});
+test("배포 기술의 확인된 0과 미확인 기술·미관찰 갈래를 분리한다", async () => {
+  const p = current();
+  p.categories.O.byTech.Docker = { lv: 0, unknown: 0, repos: 0 };
+  p.categories.O.byTech.AWS = { lv: null, unknown: 0, repos: 0 };
+  p.categories.O.byKind.cloud = { lv: 0, unknown: 0, repos: 0 };
+  p.categories.B.byBranch.batch = { lv: 0, unknown: 0, repos: 0 };
+  const tech = (await packetFor(p)).evidence.filter(
+    (e) => e.kind === "technology",
+  );
+  expect(tech).toContainEqual(
+    expect.objectContaining({
+      category: "O",
+      label: "Docker",
+      value: 0,
+      level: 0,
+    }),
+  );
+  for (const label of ["AWS", "클라우드", "배치 처리"])
+    expect(tech.map((e) => e.label)).not.toContain(label);
+});
+test("회복한 예산·설정 차단은 명시적 재시도에서만 동일 작업을 예약한다", async () => {
+  await post();
+  const blocked = sql.prepare(
+    "UPDATE detail_jobs SET status='blocked', error_code=?",
+  );
+  for (const code of ["budget_exhausted", "disabled", "no_key", "no_sdk"]) {
+    blocked.run(code);
+    sql.exec("UPDATE detail_runtime SET updated_at=0");
+    expect((await request()).body.evaluation.retryable).not.toBe(true);
+    await post(17, true);
+    expect(row().status).toBe("blocked");
+    sql.prepare("UPDATE detail_runtime SET updated_at=?").run(Date.now());
+    for (const response of [await request(), await post()]) {
+      expect(response.body.evaluation.status).toBe("blocked");
+      expect(response.body.evaluation.retryable).toBe(true);
+    }
+    expect((await post(17, true)).body.evaluation.status).toBe("queued");
+    expect(count()).toBe(1);
+  }
+  for (const code of ["input_too_large", "invalid_config", marker]) {
+    blocked.run(code);
+    const got = (await post(17, true)).body.evaluation;
+    expect(got.status).toBe("blocked");
+    expect(got.retryable).not.toBe(true);
+  }
+  sql.exec(
+    "UPDATE detail_jobs SET status='failed',error_code='input_too_large'",
+  );
+  expect((await post(17, true)).body.evaluation.status).toBe("blocked");
+  complete(result("e0001"));
+  expect((await post(17, true)).body.evaluation.status).toBe("complete");
+});
+test("대표 언어와 다른 카테고리가 온전해도 두 번째 언어의 결측을 partial로 기록한다", async () => {
+  const p = current();
+  const metric = (value = 0, stage: number | null = 0) => ({
+    value,
+    stage,
+    unknown: false,
+  });
+  Object.assign(p.categories.L, {
+    languages: { Java: 1, Python: 1 },
+    lv: 1,
+    best: "Python",
+    unknown: 0,
+  });
+  const languages: Record<string, ReturnType<typeof metric>> = {};
+  for (const name of ["Java", "Python"])
+    for (const key of ["prog.commits", "prog.lines", "prog.period"])
+      languages[key + ":" + name] = metric(1, 1);
+  p.categories.L.variables = languages;
+  p.categories.O.variables = {
+    "deploy.repos": metric(),
+    "deploy.period": metric(),
+  };
+  p.categories.B.variables = {
+    "backend.gate": metric(1, null),
+    "backend.api": metric(0, null),
+    "backend.log": metric(0, null),
+    "backend.login": metric(0, null),
+    "backend.was": metric(0, null),
+  };
+  p.categories.D.variables = {
+    "database.depth": metric(),
+    "database.tables": metric(),
+    "database.period": metric(),
+  };
+  p.categories.E.variables = {
+    "dataeng.dags": metric(),
+    "dataeng.period": metric(),
+  };
+  p.categories.F.variables = {
+    api_calls: metric(),
+    data_io: metric(),
+    events: metric(),
+  };
+  p.categories.A.variables = {
+    "ai.integrations": metric(),
+    "ai.techniques": metric(),
+    "ai.features": metric(),
+  };
+  for (const category of Object.values(p.categories)) {
+    category.unknown = 0;
+    category.lv = 0;
+  }
+  p.categories.L.lv = 1;
+  delete p.categories.B.byTech.Redis;
+  expect((await packetFor(p)).availability).toBe("available");
+  delete languages["prog.period:Java"];
+  const packet = await packetFor(p);
+  expect(packet.availability).toBe("partial");
+  const labels = packet.evidence
+    .filter((e) => e.kind === "code_metric")
+    .map((e) => e.label);
+  expect(labels).toContain("Java 커밋 수");
+  expect(labels).not.toContain("Java 활동 기간");
+});
+test("서버 PDF 추출명의 Airflow를 정규 기술 하나로 변환한다", async () => {
+  pdf();
+  const { workspace, saveWorkspace } = loadContractModule("@/lib/server/store");
+  const state = workspace(subject),
+    finding = state.runs[0].findings[0];
+  state.runs[0].findings = ["Airflow", "Airflow", marker].map((skill) => ({
+    ...finding,
+    id: randomUUID(),
+    skill,
+  }));
+  saveWorkspace(subject, state);
+  const claims = (await packetFor(current())).evidence.filter(
+    (e) => e.kind === "document_claim",
+  );
+  expect(claims).toEqual([
+    expect.objectContaining({
+      category: "E",
+      label: "Apache Airflow",
+      value: 1,
+    }),
+  ]);
+  state.runs[0].findings = [{ ...finding, skill: "Apache Airflow" }];
+  saveWorkspace(subject, state);
+  expect(
+    (await packetFor(current())).evidence.filter(
+      (e) => e.kind === "document_claim",
+    ),
+  ).toEqual([]);
+});
