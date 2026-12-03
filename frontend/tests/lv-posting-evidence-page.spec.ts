@@ -597,6 +597,25 @@ test("회원 LV 카드의 역량 근거를 열고 같은 공고의 역량 탭으
   await expect(evidenceLink(page)).toHaveCount(1);
 });
 
+test("작업공간 조회가 실패해도 회원 LV 카드에서 해당 공고의 근거를 연다", async ({
+  page,
+}) => {
+  await mockComparison(page);
+  await page.route("**/api/career", (r) =>
+    r.fulfill({ status: 503, json: {} }),
+  );
+  await read(page);
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(page.getByRole("alert")).toContainText(
+    "내 분석 자료를 불러오지 못했습니다.",
+  );
+  const link = radarCard(page).getByRole("link", { name: "역량 근거" });
+  await expect(link).toHaveAttribute("href", route);
+  await link.click();
+  await expect(page).toHaveURL(route);
+  await expect(detail(page)).toContainText(first.text!);
+});
+
 test("축이 비어도 키보드로 현재 공고의 빈 근거 화면을 연다", async ({
   page,
 }) => {

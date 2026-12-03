@@ -401,12 +401,12 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
   const fromAnalysis = current?.saved?.source === "LV_STAT";
   const radarEvidenceHref =
     fromAnalysis &&
-    current.sourceCount > 0 &&
+    current.saved?.sources.length &&
+    current.saved.sources.every((source) => !source.simulated) &&
     !current.exampleKeywords &&
     !job.dummy &&
     !params.has("demo") &&
-    evidenceJobId(params.getAll("job")) === jobId &&
-    current.saved?.sources.every((source) => !source.simulated)
+    evidenceJobId(params.getAll("job")) === jobId
       ? evidenceHref(jobId)
       : undefined;
   const highlighted = postingHighlight(job, current?.keywords ?? []);
