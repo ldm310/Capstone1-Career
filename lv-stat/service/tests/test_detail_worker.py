@@ -230,6 +230,34 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(self.row(key)['error_code'], 'stale')
         self.assertEqual(self.client.messages.create.call_count, 1)
 
+    def test_pdf_airflow_extractor_name_matches_canonical_claim(self):
+        run = dict(id=RUN, sourceId='document:' + DOC, findings=[{'skill': 'Airflow'}, {'skill': 'unlisted'}])
+        state = dict(documents=[{'id': DOC}], runs=[run])
+        self.career.execute('INSERT INTO documents VALUES(?,?,?)', (DOC, 'member', 'application/pdf'))
+        self.career.execute('INSERT INTO workspaces VALUES(?,?)', ('member', json.dumps(state)))
+        self.career.commit()
+        self.packet['documents'] = [dict(documentId=DOC, runId=RUN)]
+        claim = dict(id='e0002', category='E', kind='document_claim', label='Apache Airflow', value=1,
+                     unit='건', level=None)
+        self.packet['evidence'].append(claim)
+        key = self.enqueue()
+        self.run_one()
+        self.assertEqual(self.row(key)['status'], 'complete')
+        self.client.messages.create.assert_called_once()
+        self.assertEqual(self.focus.call_count, 2)
+        claim['label'] = 'Airflow'
+        key = self.enqueue('be:2')
+        self.run_one()
+        self.assertEqual(self.row(key)['error_code'], 'stale')
+        claim['label'] = 'Apache Airflow'
+        run['findings'] = [{'skill': 'Apache Airflow'}]
+        self.career.execute('UPDATE workspaces SET data=?', (json.dumps(state),))
+        self.career.commit()
+        key = self.enqueue('be:3')
+        self.run_one()
+        self.assertEqual(self.row(key)['error_code'], 'stale')
+        self.assertEqual(len(self.spend()), 1)
+
     def test_first_new_pdf_arriving_during_call_invalidates_result(self):
         def add_document(**unused):
             state = dict(documents=[{'id': DOC}], runs=[dict(id=RUN, sourceId='document:'+DOC,

@@ -24,7 +24,7 @@ def read_regular(path):
 DOCUMENT_CATEGORIES = {
     'REST API': 'B', 'Java': 'L', 'Spring Boot': 'B', 'Node.js': 'B', 'PostgreSQL': 'D', 'Python': 'L',
     'Docker': 'O', 'LangGraph': 'A', 'LangChain': 'A', 'RAG': 'A', 'MCP': 'A', 'SQL': 'LD', 'PyTorch': 'A',
-    'Spark': 'E', 'AWS': 'O', 'Kubernetes': 'O',
+    'Airflow': 'E', 'Spark': 'E', 'AWS': 'O', 'Kubernetes': 'O',
 }
 
 
@@ -56,8 +56,9 @@ def current_documents(path, subject, inputs):
             skills = json.loads(skills_json)
             if skills:
                 refs.add((doc, run))
-            for label in skills:
-                claims.update((category, label) for category in DOCUMENT_CATEGORIES[label])
+            for skill in skills:
+                label = 'Apache Airflow' if skill == 'Airflow' else skill
+                claims.update((category, label) for category in DOCUMENT_CATEGORIES[skill])
     expected_refs = {(d['documentId'], d['runId']) for d in inputs['documents']}
     expected_claims = {(row['category'], row['label']) for row in inputs['evidence'] if row['kind'] == 'document_claim'}
     return refs == expected_refs and claims == expected_claims
