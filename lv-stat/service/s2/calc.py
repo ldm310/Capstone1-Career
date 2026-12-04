@@ -195,7 +195,9 @@ def backend(d, depth, deploy):
     if gate is None:
         return dict(name=NAMES['B'], lv=None, unknown=unknown, note='백엔드 게이트를 판정하지 못함')
     if gate == 0:
-        return dict(name=NAMES['B'], lv=None, unknown=unknown, note='백엔드 게이트를 판정하지 못함(LLM 보충 끔)')
+        policy = d.get('backend_a', {}).get('s5_policy', {}).get('llm')
+        note = '백엔드 게이트를 판정하지 못함' if policy and policy != '끔' else '백엔드 게이트를 판정하지 못함(LLM 보충 끔)'
+        return dict(name=NAMES['B'], lv=None, unknown=unknown, note=note)
     return dict(name=NAMES['B'], lv=r1(mean_known(comps)), unknown=unknown, note=f'백엔드 게이트 통과 레포 {int(gate)}개')
 
 

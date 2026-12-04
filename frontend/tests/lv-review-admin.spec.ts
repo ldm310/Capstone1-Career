@@ -646,3 +646,42 @@ test("재분석 대기 중 다른 근거를 저장하고 활성 판정을 취소
     page.getByRole("status").filter({ hasText: "적용 완료" }),
   ).toHaveCount(4);
 });
+
+test("모델 적용 이력에 LLM 출처를 표시하고 수동 판정만 취소할 수 있다", async ({
+  page,
+}) => {
+  const admin = fx.http.historyPage.events[0];
+  const model = {
+    ...admin,
+    decisionId: "llm-" + "a".repeat(64),
+    source: "llm",
+    action: "apply",
+    state: "applied",
+    canRevoke: false,
+  } as const;
+  const ui = await screen(page, {
+    details: [{ ...front, state: "applied", history: [model] }],
+  });
+  await page.route("**/review/decisions?memberId=*", (r) =>
+    r.fulfill({
+      json: { ...fx.http.historyPage, total: 2, events: [admin, model] },
+    }),
+  );
+  await page.getByRole("button", { name: first.label, exact: true }).click();
+  const event = page.getByRole("listitem").filter({ hasText: "LLM 추출" });
+  await expect(event).toContainText("적용 완료");
+  await expect(event.getByRole("button", { name: "판정 취소" })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "판정 취소", exact: true }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: front.title, exact: true }).click();
+  const detail = page.getByRole("region", { name: "근거 상세" });
+  await expect(detail).toContainText("적용 완료");
+  await detail.getByLabel("판정 결과").selectOption("needs_evidence");
+  await detail.getByRole("button", { name: "판정 저장" }).click();
+  await expect
+    .poll(() => ui.commands)
+    .toMatchObject([
+      { action: "link", itemId: front.itemId, verdict: "needs_evidence" },
+    ]);
+});

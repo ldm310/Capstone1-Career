@@ -21,6 +21,7 @@ import type { LvAnyProfile, LvCategoryCode } from "@/types/lv-stat";
 const missingSources = "저장소별 내역이 보관되지 않았습니다.";
 const missingMetrics = "이 분석에서 상세 측정값이 보관되지 않았습니다.";
 const storedSummary = "저장된 LV와 확인할 수 있는 측정값을 표시합니다.";
+const modelSourceNote = " LLM 추출 근거가 반영되었습니다.";
 const maxRepositories = 40; // 회원 근거 상세에 한 번에 표시하는 저장소 수
 const validNumber = (n: unknown): n is number =>
   typeof n === "number" &&
@@ -105,7 +106,7 @@ function matchesSourceAggregate(
   complete: boolean,
 ) {
   const sum = values.reduce((a, b) => a + b, 0);
-  const highest = Math.max(0, ...values);
+  const highest = values.reduce((max, value) => Math.max(max, value), 0);
   switch (aggregation) {
     case "average":
       if (!complete) return true;
@@ -132,6 +133,7 @@ function readSources(
   item: LvEvidenceItem,
   id: Metric,
   snap: Record<string, unknown>,
+  checkModelSource: boolean,
 ) {
   const { aggregation } = rules[id];
   if (
@@ -144,13 +146,17 @@ function readSources(
   const raw = snap.repositories;
   const sources: LvEvidenceItem["sources"] = [];
   const seen = new Set<string>();
-  for (const row of raw.slice(0, maxRepositories)) {
+  const values: number[] = [];
+  const inspected = checkModelSource ? raw : raw.slice(0, maxRepositories);
+  for (const [i, row] of inspected.entries()) {
     if (!namedCount(row) || seen.has(row.name.toLowerCase())) continue;
     if ((id === "backend.gate" || id === "deploy.repos") && row.value > 1)
       continue;
     if (id === "database.depth" && !stage(row.value)) continue;
     seen.add(row.name.toLowerCase());
-    sources.push({ ...repoLink(row.name), value: row.value, unit: item.unit });
+    values.push(row.value);
+    if (i < maxRepositories)
+      sources.push({ ...repoLink(row.name), value: row.value, unit: item.unit });
   }
   const complete =
     snap.availability === "available" && sources.length === raw.length;
@@ -167,6 +173,12 @@ function readSources(
   item.sourceNote = complete
     ? sourceDescriptions[aggregation]
     : "전체 분석 대상 중 일부 저장소의 내역을 표시합니다.";
+  if (
+    checkModelSource &&
+    values.length === raw.length &&
+    (complete || matchesSourceAggregate(aggregation, values, item.value, true))
+  )
+    item.sourceNote += modelSourceNote;
 }
 
 function techniqueParts(item: LvEvidenceItem, data: unknown) {
@@ -237,6 +249,7 @@ function backendDetails(
   id: keyof typeof checks,
   raw: unknown,
   availability: unknown,
+  checkModelSource: boolean,
 ) {
   if (!isRecord(raw)) return;
   const { earned, max, cap, ownPointsZero } = raw;
@@ -278,6 +291,7 @@ function backendDetails(
   const seen = new Set<string>();
   const selected: NonNullable<LvEvidenceItem["checks"]> = [];
   let partial = availability === "partial" || raw.checks.length > limit;
+  let verifiedModelSources = checkModelSource;
   for (const check of raw.checks.slice(0, limit)) {
     if (
       !isRecord(check) ||
@@ -300,6 +314,14 @@ function backendDetails(
           repositories.set(r.name.toLowerCase(), repoLink(r.name));
       }
       if (repositories.size !== check.repositories.length) partial = true;
+      if (verifiedModelSources) {
+        const names = new Set(repositories.keys());
+        for (const r of check.repositories.slice(maxRepositories)) {
+          if (isRecord(r) && repoName(r.name)) names.add(r.name.toLowerCase());
+        }
+        verifiedModelSources =
+          names.size > 0 && names.size === check.repositories.length;
+      }
     }
     selected.push({
       label: definitions[check.id].label,
@@ -307,11 +329,17 @@ function backendDetails(
       repositories: [...repositories.values()],
     });
   }
-  item.checks =
-    selected.reduce((sum, c) => sum + c.points, 0) <= earned ? selected : [];
+  const total = selected.reduce((sum, c) => sum + c.points, 0);
+  item.checks = total <= earned ? selected : [];
   if (item.checks.some((c) => c.repositories.length))
     item.sourceNote =
       (partial ? "일부 저장소 내역입니다. " : "") + sourceDescriptions.score;
+  if (
+    verifiedModelSources &&
+    selected.length === raw.checks.length &&
+    total === earned
+  )
+    item.sourceNote += modelSourceNote;
 }
 
 function addSnapshot(item: LvEvidenceItem, id: Metric, raw: unknown) {
@@ -324,21 +352,27 @@ function addSnapshot(item: LvEvidenceItem, id: Metric, raw: unknown) {
     !Array.isArray(raw.repositories)
   )
     return;
-  readSources(item, id, raw);
-  if (id === "ai.techniques") {
-    for (const part of techniqueParts(item, raw.parts) ?? [])
-      item.details.push({
-        label: part.label,
-        value: part.count + "개 · " + part.stage + "단계",
-      });
-  }
+  const hasTechniqueParts = id === "ai.techniques" && Object.hasOwn(raw, "parts");
+  const parts = hasTechniqueParts ? techniqueParts(item, raw.parts) : undefined;
+  const checkModelSource =
+    (!hasTechniqueParts || parts !== undefined) &&
+    raw.availability === "available" &&
+    Array.isArray(raw.sources) &&
+    raw.sources.length === 1 &&
+    raw.sources[0] === "llm";
+  readSources(item, id, raw, checkModelSource);
+  for (const part of parts ?? [])
+    item.details.push({
+      label: part.label,
+      value: part.count + "개 · " + part.stage + "단계",
+    });
   if (
     id === "backend.login" ||
     id === "backend.was" ||
     id === "backend.api" ||
     id === "backend.log"
   )
-    backendDetails(item, id, raw.score, raw.availability);
+    backendDetails(item, id, raw.score, raw.availability, checkModelSource);
 }
 
 type Measurement = { item: LvEvidenceItem; valid: boolean; partial: boolean };

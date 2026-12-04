@@ -257,6 +257,7 @@ class DeployWorkerTest(unittest.TestCase):
         주려고 따로 둔다(token= 은 이미 LV_GITHUB_TOKEN 값을 주는 인자 이름이다)."""
         env = {k: v for k, v in os.environ.items()
                if k not in ('LV_GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'LV_ANTHROPIC_API_KEY', 'LV_LLM_ENABLED',
+                            'LV_DETAIL_ENABLED', 'LV_DETAIL_BUDGET_USD', 'LV_GITHUB_LLM_ENABLED', 'LV_GITHUB_LLM_BUDGET_USD',
                             'TARGET', 'DEPLOY_ENV', 'CAREER_ENV')}
         env.update(HOME=str(self.home), PATH=f'{self.bin}:{PATH0}', STUB_DIR=str(self.stub),
                    GITHUB_REF_NAME='develop', LV_UNIT_DIR=str(self.units), LV_CHECK_ROUNDS='2')
@@ -455,6 +456,67 @@ class DeployWorkerTest(unittest.TestCase):
         self.assertEqual(self.run_script(sha(3), src=src, key=KEY, **options).returncode, 0)
         self.assertIn('Environment=LV_DETAIL_ENABLED=on\n', self.unit.read_text())
         self.assertIn('LV_LLM_ENABLED=off\n', self.envfile.read_text())
+
+    def test_github_llm_defaults_to_off_and_rejects_invalid_approval_before_restart(self):
+        r = self.run_script(sha(1), LV_DETAIL_BUDGET_USD='0.25')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        unit = self.unit.read_text()
+        self.assertIn('Environment=LV_GITHUB_LLM_ENABLED=off\n', unit)
+        self.assertIn('Environment=LV_GITHUB_LLM_BUDGET_USD=0\n', unit)
+        before = self.log()
+        for flag, amount in (('yes', '1'), ('on', ''), ('on', '0.000'), ('off', '-2'),
+                             ('on', 'NaN'), ('on', '1e2'), ('on', '1\nEXTRA=1')):
+            with self.subTest(flag=flag, amount=amount):
+                r = self.run_script(sha(2), LV_GITHUB_LLM_ENABLED=flag, LV_GITHUB_LLM_BUDGET_USD=amount)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn('GitHub 보충', r.stderr)
+                self.assertEqual(self.log(), before)
+                self.assertEqual(self.current(), sha(1))
+                self.assertEqual(self.unit.read_text(), unit)
+
+    def test_github_llm_needs_the_shared_sdk_key_and_fixed_model(self):
+        self.assertEqual(self.run_script(sha(1)).returncode, 0)
+        before = self.log()
+        options = dict(LV_GITHUB_LLM_ENABLED='on', LV_GITHUB_LLM_BUDGET_USD='0.015')
+        missing_sdk = self.run_script(sha(2), key=KEY, **options)
+        self.assertEqual(missing_sdk.returncode, 2)
+        self.assertIn('SDK', missing_sdk.stderr)
+        wheels = Path(self.temp.name) / 'wheels'
+        src = self.make_source(Path(self.temp.name) / 'llm', lock=lock_line(build_package(wheels)))
+        model_file = src / 'github_llm_client.py'
+        model_file.write_text("MODEL = 'synthetic-other-model'\n")
+        options.update(src=src, LV_PIP_FIND_LINKS=str(wheels))
+        wrong_model = self.run_script(sha(3), key=KEY, **options)
+        self.assertEqual(wrong_model.returncode, 2)
+        self.assertIn('모델', wrong_model.stderr)
+        model_file.write_text("MODEL = 'claude-haiku-5-5'\n")
+        missing_key = self.run_script(sha(4), **options)
+        self.assertEqual(missing_key.returncode, 2)
+        self.assertIn('키', missing_key.stderr)
+        self.assertEqual(self.log(), before)
+        self.assertEqual(self.current(), sha(1))
+
+        self.envfile.write_text(self.env_text(key=KEY, rest='LV_GITHUB_LLM_ENABLED=off\nLV_GITHUB_LLM_BUDGET_USD=0\n'))
+        r = self.run_script(sha(4), LV_DETAIL_BUDGET_USD='0.25', **options)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('GitHub 보충 on (claude-haiku-5-5)', r.stdout.splitlines())
+        self.assertIn('Anthropic 키 있음', r.stdout)
+        self.assertIn('LLM 스위치: off', r.stdout.splitlines())
+        self.assertEqual(self.envfile.read_text(), self.env_text(key=KEY))
+        unit = self.unit.read_text()
+        for setting in ('LV_GITHUB_LLM_ENABLED=on', 'LV_GITHUB_LLM_BUDGET_USD=0.015',
+                        'LV_DETAIL_ENABLED=off', 'LV_DETAIL_BUDGET_USD=0.25'):
+            self.assertIn(f'Environment={setting}\n', unit)
+        lvdata = self.home / 'career-data-staging/lv-stat'
+        self.assertTrue(self.exec_line().endswith(f'--data-dir {lvdata}'))
+        ledger_dir = lvdata / 'github-llm'
+        self.assertEqual(stat.S_IMODE(ledger_dir.stat().st_mode), 0o700)
+        marker = ledger_dir / 'synthetic-reservation'
+        marker.write_text('held')
+        r = self.run_script(sha(5))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('GitHub 보충 off', r.stdout.splitlines())
+        self.assertEqual(marker.read_text(), 'held')
 
     def test_an_empty_secret_keeps_that_line_from_the_server_file(self):
         self.envfile.parent.mkdir(parents=True)

@@ -209,9 +209,9 @@ def _origins(iid, item, points, excluded):
     if iid == 'LOG6':
         # 이 항목은 긍정 판정이 있어야만 2점이다. 적용한 판정이 여러 레포에 걸치면 긍정 레포를 복구할 수 없다.
         reviewed = item.get('reviewSources')
-        if (isinstance(reviewed, dict) and len(reviewed) == 1 and item.get('state') in ('value_admin', 'value_auto')):
+        if (isinstance(reviewed, dict) and len(reviewed) == 1 and item.get('state') in ('value_admin', 'value_auto', 'value_llm')):
             key, sources = next(iter(reviewed.items()))
-            if key in by and isinstance(sources, list) and sources and all(x in ('admin', 'auto') for x in sources):
+            if key in by and isinstance(sources, list) and sources and all(x in ('admin', 'auto', 'llm') for x in sources):
                 return {key}
         return set()
     keys = set()
@@ -387,7 +387,15 @@ def build_member_evidence(home, profile, pid='P01'):
                     continue
             agg = allowed.get(base)
             if agg:
-                rows[vid] = _project(vid, agg, fin, cells[vid], names)
+                row = _project(vid, agg, fin, cells[vid], names)
+                applications = fin.get('reviewObservation', {}).get('applications', [])
+                recorded = fin['variables'][vid].get('reviewSources') if isinstance(fin['variables'][vid], dict) else None
+                if (isinstance(recorded, list) and 'llm' in recorded) or any(
+                       a.get('source') == 'llm' and a.get('effect') == 'applied'
+                       and (a.get('variableId') == vid or agg == 'score' and a.get('variableId', '').startswith(vid + '.'))
+                       for a in applications):
+                    row['sources'] = ['llm']
+                rows[vid] = row
     if rows:
         return dict(schema=SCHEMA, jobId=profile['jobId'], analyzedAt=profile['analyzedAt'], variables=rows)
     return None

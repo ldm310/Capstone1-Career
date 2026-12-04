@@ -1098,3 +1098,201 @@ test("프로필과 관측이 모두 완료된 뒤 현재 항목과 이력에 실
     ).toBe(visible);
   }
 });
+
+async function modelFixture() {
+  const { fx, owner, ob } = await currentObservation();
+  const item = { ...ob.items[0], ...owner };
+  const app = {
+    decisionId: "llm-" + "a".repeat(64),
+    revision: 1,
+    source: "llm",
+    effect: "applied",
+    itemId: item.itemId,
+    variableId: item.observedVariable,
+    optionId: item.optionId,
+  };
+  const local = path.join(relativeReview, "members", memberId, jobId + ".json");
+  const save = (patch: Record<string, unknown> = {}) =>
+    put(local, { ...ob, items: [item], modelApplications: [app], ...patch });
+  const detail = () => call("items", itemsQuery + "&itemId=" + item.itemId);
+  const history = () => call("decisions", "?memberId=" + memberId);
+  return { fx, owner, ob, item, app, save, detail, history };
+}
+
+test("모델 근거는 원장 없이 실제 적용 이력과 남은 후보 수에 반영한다", async () => {
+  const { item, ob, app, save, detail, history } = await modelFixture();
+  for (const [effect, remaining, state] of [
+    ["applied", false, "applied"],
+    ["applied", true, "open"],
+    ["needsEvidence", false, "needsEvidence"],
+  ] as const) {
+    await save({
+      items: [{ ...item, hasRemainingCandidates: remaining }],
+      modelApplications: [{ ...app, effect }],
+    });
+    const event = {
+      decisionId: app.decisionId,
+      revision: 1,
+      at: ob.analyzedAt,
+      jobId,
+      itemId: item.itemId,
+      category: "F",
+      variableId: "api_calls",
+      source: "llm",
+      action: "apply",
+      state: effect,
+      canRevoke: false,
+    };
+    expect((await detail()).body).toMatchObject({ state, history: [event] });
+    expect((await history()).body.events).toEqual([event]);
+    expect((await call("members")).body.members[0].counts).toMatchObject({
+      open: state === "open" ? 1 : 0,
+      needsEvidence: state === "needsEvidence" ? 1 : 0,
+    });
+  }
+});
+
+test("관리자는 모델 판정을 직접 취소할 수 없고 새 수동 판정의 대기·취소 권한을 유지한다", async () => {
+  const { fx, owner, app, save, detail, history } = await modelFixture();
+  await save();
+  const revoke = {
+    ...owner,
+    requestId: randomUUID(),
+    action: "revoke",
+    decisionId: app.decisionId,
+    expectedRuleRevision: 0,
+  };
+  expect((await call("decisions", "", revoke)).status).toBe(409);
+  expect(
+    (await call("decisions", "", { ...fx.request.command, ...owner })).status,
+  ).toBe(202);
+  const decision = { ...fx.ledger.decisions[0], ...owner };
+  const receipt = {
+    ...fx.ledger.receipts[decision.requestId],
+    ...owner,
+    state: "queued",
+  };
+  await put(path.join(relativeReview, "ledger.json"), {
+    ...fx.ledger,
+    decisions: [decision],
+    receipts: { [decision.requestId]: receipt },
+  });
+  expect((await detail()).body.state).toBe("pending");
+  expect((await history()).body.events).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        decisionId: decision.decisionId,
+        source: "admin",
+        canRevoke: true,
+      }),
+      expect.objectContaining({
+        decisionId: app.decisionId,
+        source: "llm",
+        canRevoke: false,
+      }),
+    ]),
+  );
+  expect(
+    (
+      await call("decisions", "", {
+        ...revoke,
+        requestId: randomUUID(),
+        expectedRuleRevision: fx.ledger.revision,
+        decisionId: decision.decisionId,
+      })
+    ).status,
+  ).toBe(202);
+});
+
+test("모델 적용은 현재 게시된 회원·작업의 완료 관측과 사전 선택지에만 결속한다", async () => {
+  const { ob, item, app, save, history } = await modelFixture();
+  for (const patch of [
+    { applications: [app], modelApplications: undefined },
+    { modelApplications: [{ ...app, effect: "needsEvidence" }, app] },
+    {
+      modelApplications: [{ ...app, itemId: "other-item" }, app],
+      items: [item, { ...item, itemId: "other-item" }],
+    },
+    ...[
+      { source: "admin" },
+      { decisionId: "llm-invalid" },
+      { revision: 2 },
+      { effect: "saved" },
+      { itemId: "other" },
+      { variableId: "data_io" },
+      { optionId: "fe.api_file" },
+    ].map((change) => ({ modelApplications: [{ ...app, ...change }] })),
+    { items: [{ ...item, jobId: randomUUID() }] },
+    { items: [{ ...item, memberId: "b".repeat(32) }] },
+    { items: [{ ...item, hasRemainingCandidates: "false" }] },
+    { items: [{ ...item, scope: "unavailable" }] },
+    { items: [{ ...item, category: "A" }] },
+    { catalogRevision: "stale" },
+    { ruleRevision: ob.ruleRevision + 1 },
+    { analyzedAt: "2026-11-29T00:00:01Z" },
+    { phase2: "running" },
+    { jobId: randomUUID() },
+    { memberId: "b".repeat(32) },
+  ]) {
+    await save(patch);
+    const list = await call("items", itemsQuery);
+    expect(list.status).toBe(200);
+    expect(list.body.items?.[0]?.state, JSON.stringify(patch)).not.toBe(
+      "applied",
+    );
+    expect((await history()).body.events, JSON.stringify(patch)).toEqual([]);
+  }
+  await save();
+  const profile = await publish({
+    analyzedAt: ob.analyzedAt,
+    ruleRevision: ob.ruleRevision,
+  });
+  await put("profiles/" + memberId + ".json", {
+    ...profile,
+    ruleRevision: ob.ruleRevision,
+    analyzedAt: ob.analyzedAt,
+    phase2: "running",
+  });
+  expect((await call("items", itemsQuery)).body.items[0].state).toBe("open");
+  expect((await history()).body.events).toEqual([]);
+});
+
+test("1판 프로필의 완료 관측은 관리자 적용 이력만 표시한다", async () => {
+  const { fx, owner, ob, item, save, detail, history } = await modelFixture();
+  const profile = await publish();
+  await put("profiles/" + memberId + ".json", {
+    ...profile,
+    schema: "lv-stat-profile/1",
+    phase2: "done",
+    analyzedAt: ob.analyzedAt,
+    ruleRevision: ob.ruleRevision,
+  });
+  const adminItem = { ...item, itemId: "admin-item" };
+  const decision = {
+    ...fx.ledger.decisions[0],
+    ...owner,
+    itemId: adminItem.itemId,
+  };
+  await put(path.join(relativeReview, "ledger.json"), {
+    ...fx.ledger,
+    decisions: [decision],
+    receipts: {},
+  });
+  await save({
+    items: [item, adminItem],
+    applications: [
+      { ...fx.applications[0], source: "admin", itemId: adminItem.itemId },
+    ],
+  });
+  expect((await detail()).body).toMatchObject({ state: "open", history: [] });
+  expect((await call("items", itemsQuery)).body.items).toEqual([
+    expect.objectContaining({ itemId: item.itemId, state: "open" }),
+    expect.objectContaining({ itemId: adminItem.itemId, state: "applied" }),
+  ]);
+  expect((await history()).body.events).toEqual([
+    expect.objectContaining({
+      source: "admin",
+      decisionId: decision.decisionId,
+    }),
+  ]);
+});

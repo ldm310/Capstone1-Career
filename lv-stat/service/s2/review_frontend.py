@@ -257,7 +257,7 @@ def _selected(target, decision, project):
     """재결속이 선택한 단위가 이 실행의 추출기에서 확인한 종류·의미·키와 일치해야 한다."""
     template = target["template"]
     if (OPTIONS.get(template) != target["var"] or decision.get("variableId") != target["var"]
-            or decision.get("optionId") != template or decision.get("source") not in ("admin", "auto")):
+            or decision.get("optionId") != template or decision.get("source") not in ("admin", "auto", "llm")):
         return None
     facts, units = decision.get("localFactIds"), decision.get("localUnits")
     known = target.get("reviewUnits") or {}
@@ -345,6 +345,8 @@ def _apply_units(final, target, decision, selected):
     if decision["source"] not in sources:
         sources.append(decision["source"])
         sources.sort()
+    if record["value"] is not None and decision["verdict"] == "accept":
+        record["state"] = "value_llm" if sources == ["llm"] else "value_review"
 
 
 def apply(final, accepted):

@@ -30,7 +30,7 @@ def proof(anchors, references, exhaustive=True):
 def selected(target, decision, projects):
     """bind에서 검증한 사실 중 이 추출기가 실제로 낸 현재 개인의 앵커만 찾는다."""
     if (decision.get("optionId") != target["template"] or decision.get("variableId") != target["var"]
-            or decision.get("source") not in ("admin", "auto")):
+            or decision.get("source") not in ("admin", "auto", "llm")):
         return {}
     review = target.get("review") or {}
     if not review.get("individual") or review.get("truncated") or review.get("dynamic"):
@@ -131,7 +131,7 @@ def settle(data, var, value, sources):
     rec["value"] = None if n and not value else value
     if sources.get(var):
         rec["reviewSources"] = sorted(sources[var])
-        rec["state"] = "value_review" if rec["value"] is not None else None
+        rec["state"] = ("value_llm" if sources[var] == {"llm"} else "value_review") if rec["value"] is not None else None
     elif rec["value"] is None:
         rec["state"] = None
     elif rec["state"] in (None, "value_llm", "unknown_failed"):

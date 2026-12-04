@@ -7,14 +7,14 @@
 - 언제: develop에 합쳐진 커밋이 `lv-stat/service/`·`deploy/lv-stat/`·`.github/workflows/cd.yml`을 바꾸면 CD의 `staging-lv-worker` 잡이 EC2 러너(`career-ec2`)에서 `deploy_worker.sh`를 부른다. 문서(`lv-stat/docs/`·`CLAUDE.md` 등)만 바뀌면 작업자를 다시 켜지 않는다(하던 분석이 끊기지 않게). main에서는 잡이 돌지 않고, 스크립트도 `GITHUB_REF_NAME`이 develop이 아니면 멈춘다.
 - 서비스: systemd `career-lv-worker-staging`(러너와 같은 ubuntu 계정, 실패하면 다시 켬)
 - 코드: `~/lv-stat/staging/releases/<커밋>/service`, 지금 판은 `~/lv-stat/staging/current`. 최근 5개 판만 남긴다. 지금 판과 바로 전 판은 그보다 오래돼도 남긴다. 실패한 판(자체 점검 실패·되돌림)은 표시를 지워 5판 자리를 차지하지 않고 다음 성공한 배포가 지운다. 같은 커밋을 다시 배포하면 새로 복사한다.
-- LLM venv: 판마다 `~/lv-stat/staging/releases/<커밋>/venv`를 만든다. 줄 분류 LLM 모듈이 쓰는 `anthropic`과 그 의존 꾸러미만 판의 `service/requirements-llm.lock`(해시 고정)으로 설치한다(`pip --require-hashes --only-binary=:all: --no-deps`: 해시가 맞는 wheel만 받고, 설치 중에 꾸러미 코드가 돌지 않는다). 설치한 뒤 `import anthropic`까지 되면 다 만든 표시 `venv/.lv-ready`를 둔다. 작업자(systemd `ExecStart`)와 자체 점검은 그 venv의 python3로 돈다. venv가 없으면(lock이 없거나 만들지 못함) 시스템 python3로 돌고, `anthropic`을 불러오지 못하므로 줄 분류는 LLM 없이 규칙만 쓴다(원인 `no_sdk`). pip 출력은 CI 로그에 남기지 않고 EC2의 `~/lv-stat/staging/venv-build.log`(소유자만 읽음, 만들 때마다 새로 씀)에만 둔다. CI 로그에는 `LLM venv: anthropic <판>` 또는 경고(`LLM venv 를 만들지 못해 …`·`requirements-llm.lock 이 없어 …`) 한 줄만 남는다.
-  - EC2 조건: venv를 만들려면 서버 python3에 `python3-venv`(ensurepip)가 있어야 한다. 2026-11-28 CD 로그가 `서버: Python 3.12.3`이므로 꾸러미는 `python3.12-venv`다. 없으면 CI 로그에 경고가 남고 LLM 없이 돈다. 설치는 사용자가 EC2에서 `sudo apt-get install -y python3.12-venv`로 한다(Claude는 EC2에 들어가지 않는다). 설치한 뒤의 작업자 배포는 같은 커밋이어도 venv를 다시 만들어 본다.
-- 데이터: `~/career-data-staging/lv-stat/`(jobs·profiles·work, 0700)
+- LLM venv: 판마다 `~/lv-stat/staging/releases/<커밋>/venv`를 만든다. 작업자의 LLM 기능이 함께 쓰는 `anthropic`과 그 의존 꾸러미만 판의 `service/requirements-llm.lock`(해시 고정)으로 설치한다(`pip --require-hashes --only-binary=:all: --no-deps`: 해시가 맞는 wheel만 받고, 설치 중에 꾸러미 코드가 돌지 않는다). 설치한 뒤 `import anthropic`까지 되면 다 만든 표시 `venv/.lv-ready`를 둔다. 작업자(systemd `ExecStart`)와 자체 점검은 그 venv의 python3로 돈다. venv가 없으면(lock이 없거나 만들지 못함) 시스템 python3로 돌고, `anthropic`을 불러오지 못하므로 줄 분류는 LLM 없이 규칙만 쓴다(원인 `no_sdk`). pip 출력은 CI 로그에 남기지 않고 EC2의 `~/lv-stat/staging/venv-build.log`(소유자만 읽음, 만들 때마다 새로 씀)에만 둔다. CI 로그에는 `LLM venv: anthropic <판>` 또는 경고(`LLM venv 를 만들지 못해 …`·`requirements-llm.lock 이 없어 …`) 한 줄만 남는다.
+  - EC2 조건: venv를 만들려면 서버 python3에 `python3-venv`(ensurepip)가 있어야 한다. 2026-11-28 CD 로그가 `서버: Python 3.12.3`이므로 꾸러미는 `python3.12-venv`다. SDK가 없으면 GitHub 보충이나 유료 세부 평가를 켜는 배포는 멈춘다. 두 기능이 꺼져 있으면 규칙 작업자를 배포한다. 설치는 사용자가 EC2에서 `sudo apt-get install -y python3.12-venv`로 한다(Claude는 EC2에 들어가지 않는다). 설치한 뒤의 작업자 배포는 같은 커밋이어도 venv를 다시 만들어 본다.
+- 데이터: `~/career-data-staging/lv-stat/`(jobs·profiles·work와 GitHub 보충 누계 장부, 0700)
 - 작업자 환경 파일(토큰·키·LLM 스위치, 소유자만 읽음): `~/career-data-staging/lv-worker.env`. 배포가 `LV_GITHUB_TOKEN=`(있을 때)·`ANTHROPIC_API_KEY=`(있을 때)·`LV_LLM_ENABLED=on|off`(늘)·그 밖의 줄(그대로) 차례로 쓰고, systemd가 작업자 환경에 넣는다. 백엔드 주소 `LV_BACKEND_URL=http://127.0.0.1:18081`은 서비스 파일(`Environment=`)이 준다.
 - 자원 한도(「Claude 임시값」, 실제 분석으로 맞출 값): `Nice=10`, `IOSchedulingClass=idle`, `CPUQuota=100%`, `MemoryHigh=400M`, `MemoryMax=512M`. 같은 EC2의 운영 웹과 스테이징 웹·백엔드보다 우선순위를 낮췄다.
 - 메모리 한도의 까닭: 첫 배포 로그(`메모리(MB)` 줄)에서 서버 메모리 1905MB 중 사용 가능이 751MB였다. 운영 웹·스테이징 웹·백엔드가 같은 서버를 쓰므로 작업자가 그 남은 메모리를 다 쓰지 않게 묶는다. `MemoryHigh`를 넘으면 커널이 메모리를 거둬 느려지고, `MemoryMax`를 넘으면 그 프로세스가 죽는다. `OOMPolicy=continue`라 메모리 한도로 자식(색인·git) 하나가 죽어도 작업자는 계속 돌고 전체 계정의 필수 단계가 실패하면 그 요청을 실패로 닫는다. 다만 커널은 한도를 넘긴 묶음에서 메모리를 가장 많이 쓰는 프로세스를 고르므로 작업자 자신이 죽을 수도 있다. 그러면 systemd가 10초 뒤 다시 켜고(`Restart=on-failure`. `OOMPolicy=continue`라 상태는 `Result=signal`·`ExecMainStatus=9`(SIGKILL)이고, journal에 `A process of this unit has been killed by the OOM killer.` 줄이 남는다), 전체 계정 요청은 검증한 중간 자료에서 재개한다. 같은 지점에서 세 번 연속 비정상 종료된 요청은 실패로 닫고 다음 회원 요청으로 진행한다.
 - 디스크: 작업자는 받기 전마다, 받기·색인 중에도 남은 공간을 본다. 2GiB(「Claude 임시값」) 밑이면 전체 계정 요청을 실패로 닫는다(CONTRACT.md '작업자 실행'). 받기 전 점검이 받기를 멈추면 작업자 로그(journal)에 경고 한 줄(레포 수(전체·받음·받기 실패·받지 않음), 남은 공간 MiB. 경로·레포 이름은 없음)도 남긴다. 첫 배포 로그의 `디스크(HOME)` 줄은 `전체 19G, 남음 8.2G`여서 2GiB는 그대로 둔다. 배포 로그의 이 줄과 작업자 로그의 경고를 보고 다시 정한다.
-- 배포 순서: 판 복사 → LLM venv(같은 커밋이면 다 만든 venv를 다시 쓰고, 못 만들었던 것은 다시 만들어 본다. 못 만들어도 배포는 venv 없이 계속한다) → `worker.py --self-check`(새 판의 venv python3로, venv가 없으면 시스템 python3로. Python 3.10 이상·git·데이터 폴더 쓰기·Linguist 자료 세 파일·서비스 폴더 모든 `.py`의 문법(메모리에서 compile)) → 작업자 환경 파일 → `current` 교체 → 서비스 다시 켜기 → 10초 동안 active인지, 그 사이 systemd가 다시 켠 적(`NRestarts` 증가)이 없는지 확인한다. 자체 점검에 실패하면 도는 작업자를 건드리지 않는다. 다시 켠 뒤 멈추면 이전 판, 서비스 설정, 작업자 환경 파일로 자동으로 되돌리고 잡은 실패로 끝난다. 같은 커밋으로 다시 돌리면 판과 다 만든 venv는 그대로 두고 서비스만 다시 켠다.
+- 배포 순서: 판 복사 → LLM venv(같은 커밋이면 다 만든 venv를 다시 쓰고, 못 만들었던 것은 다시 만들어 본다. SDK가 필요한 유료 기능을 켰으면 venv가 필수다) → `worker.py --self-check`(새 판의 venv python3로, venv가 없으면 시스템 python3로. Python 3.10 이상·git·데이터 폴더 쓰기·Linguist 자료 세 파일·서비스 폴더 모든 `.py`의 문법(메모리에서 compile)) → 작업자 환경 파일 → `current` 교체 → 서비스 다시 켜기 → 10초 동안 active인지, 그 사이 systemd가 다시 켠 적(`NRestarts` 증가)이 없는지 확인한다. 자체 점검에 실패하면 도는 작업자를 건드리지 않는다. 다시 켠 뒤 멈추면 이전 판, 서비스 설정, 작업자 환경 파일로 자동으로 되돌리고 잡은 실패로 끝난다. 같은 커밋으로 다시 돌리면 판과 다 만든 venv는 그대로 두고 서비스만 다시 켠다.
 - CI 로그: 팀 레포가 공개라 Actions 로그도 공개된다. 그래서 스크립트는 작업자 로그(분석한 계정·레포 이름이 들어 있음)와 git 판을 CI 로그에 남기지 않는다. 되돌릴 때는 systemd 상태 값(`ActiveState`·`Result`·`ExecMainStatus` 등)만 남긴다. 원인은 EC2에서 `journalctl -u career-lv-worker-staging -n 50`으로 본다. 자체 점검은 결과(`OK` 또는 `자체 점검 실패: …` 줄)만 CI 로그에 남기고, 작업자 로그(stderr)는 EC2의 `~/lv-stat/staging/self-check.log`(소유자만 읽음, 배포마다 새로 씀)에 둔다. git 판은 자체 점검이 찍지 않고 작업자 시작 로그(journal)에만 남는다.
 
 ## GitHub 토큰 (Secret `STAGING_LV_GITHUB_TOKEN`)
@@ -32,7 +32,7 @@ gh secret set STAGING_LV_GITHUB_TOKEN --repo ldm310/Capstone1-Career
 
 ## Anthropic 키 (Secret `STAGING_LV_ANTHROPIC_API_KEY`)
 
-공고 줄을 카테고리·변수에 잇는 줄 분류 LLM이 쓰는 키다([설계 5.2](../../lv-stat/docs/superpowers/specs/2026-11-28-lv-posting-mapping-design.md)). 키가 없거나 LLM 스위치가 꺼져 있으면 작업자는 규칙만 쓴다. 사용자가 할 일은 둘이다.
+공고 줄 분류, 공고 세부 평가, GitHub 분석 보충이 같은 키와 해시 고정 SDK를 사용한다. 각 기능의 스위치와 누계 상한은 독립적이다. 다음은 공고 줄 분류를 처음 설정하는 절차다([설계 5.2](../../lv-stat/docs/superpowers/specs/2026-11-28-lv-posting-mapping-design.md)).
 
 1. Anthropic Console에 이 일 전용 워크스페이스를 만들고, 지출 한도 $10과 자동 충전 꺼짐을 확인한다.
 2. 그 키를 Secret으로 넣는다. 명령을 실행하면 값을 묻는다. 그때 붙여 넣는다(값은 명령줄, 채팅, 파일에 적지 않는다).
@@ -41,10 +41,10 @@ gh secret set STAGING_LV_GITHUB_TOKEN --repo ldm310/Capstone1-Career
 gh secret set STAGING_LV_ANTHROPIC_API_KEY --repo ldm310/Capstone1-Career
 ```
 
-- 다음 작업자 배포 때 서버 파일에 `ANTHROPIC_API_KEY=` 줄로 들어간다. 바로 넣으려면 아래 '작업자 다시 배포'를 한다. 키를 미리 넣어도 LLM 스위치가 `on`이 아니면 LLM을 부르지 않는다.
+- 다음 작업자 배포 때 서버 파일에 `ANTHROPIC_API_KEY=` 줄로 들어간다. 바로 넣으려면 아래 '작업자 다시 배포'를 한다. 공고 줄 분류는 줄 분류 스위치가 `on`일 때만 이 키를 쓴다.
 - Secret이 비어 있으면 서버 파일의 키 줄을 그대로 둔다. 스크립트는 키 값을 출력하지 않고 자식 프로세스에도 넘기지 않는다. 형식이 `sk-ant-`로 시작하고 영문·숫자·`-`·`_`로만 된 값이 아니면 아무것도 바꾸지 않고 멈춘다.
-- 그만 쓰기: 먼저 LLM 스위치를 끈다(아래). 키까지 치우려면 Secret을 지우고(`gh secret delete STAGING_LV_ANTHROPIC_API_KEY --repo ldm310/Capstone1-Career`), EC2에서 `sed -i '/^ANTHROPIC_API_KEY=/d' ~/career-data-staging/lv-worker.env && sudo systemctl restart career-lv-worker-staging`를 실행한 뒤, Console에서 키를 폐기한다.
-- 워크스페이스 지출 한도가 첫 번째 안전장치이고, 서버의 누계 상한 $10이 두 번째 안전장치다. Claude는 키를 보지 않는다.
+- 공고 줄 분류만 중단할 때는 아래 줄 분류 스위치를 끈다. 공유 키를 폐기하려면 먼저 세 기능의 스위치를 모두 끄고 작업자를 다시 배포한다. 이후 Secret을 지우고, EC2에서 `sed -i '/^ANTHROPIC_API_KEY=/d' ~/career-data-staging/lv-worker.env && sudo systemctl restart career-lv-worker-staging`를 실행한 뒤 Console에서 키를 폐기한다.
+- 워크스페이스 지출 한도는 키를 공유하는 기능 전체에 적용된다. 서버의 공고 줄 분류 누계 상한은 $10이다.
 
 ## LLM 스위치 (변수 `STAGING_LV_LLM`)
 
@@ -58,6 +58,14 @@ gh variable set STAGING_LV_LLM --body off --repo ldm310/Capstone1-Career     # �
 - 바꾼 뒤 아래 '작업자 다시 배포'를 한다. 배포가 환경 파일의 `LV_LLM_ENABLED`를 그 값으로 바꾸고 작업자를 다시 켠다. 배포 로그의 `LLM 스위치: on` 또는 `LLM 스위치: off` 줄로 확인한다. 이 줄은 성공한 배포만 맨 끝 결과 줄 바로 앞에 한 번 찍는다.
 - 작업자는 스위치가 `on`이고 키가 있을 때만 LLM을 부르고(LLM venv와 누계 상한도 맞아야 함), 아니면 규칙만 쓴다. 스위치가 `on`인데 키가 없으면 배포 로그에 `::warning::LLM 스위치가 on 인데 Anthropic 키가 없습니다 — 줄 분류는 규칙만(no_key)`이 남는다.
 - 스위치는 서비스 파일에 넣지 않고 환경 파일에만 둔다. 서버 파일에서 손으로 바꾼 값은 다음 배포가 변수 값으로 덮는다.
+
+## GitHub 분석 보충
+
+Actions 변수 `STAGING_LV_GITHUB_LLM`은 `on` 또는 `off`이며 기본값은 `off`다. `STAGING_LV_GITHUB_LLM_BUDGET_USD`에는 전체 계정에 승인한 누계 금액을 USD 십진수로 넣는다. 기본값은 0이며 `on`에는 양수가 필요하다. 승인 후 예산을 먼저 설정하고 스위치를 켠 뒤 develop의 작업자를 배포한다.
+
+배포는 `LV_GITHUB_LLM_ENABLED`와 `LV_GITHUB_LLM_BUDGET_USD`를 작업자 유닛에 설정한다. 켤 때 공유 키와 SDK, 배포할 클라이언트의 고정 모델을 확인한다. 재시작이 성공하면 CD 로그에 `GitHub 보충 on (claude-haiku-5-5)` 또는 `GitHub 보충 off`가 표시된다. 키는 존재 여부만 기록한다.
+
+작업자는 `~/career-data-staging/lv-stat/github-llm/`의 영구 SQLite 장부에서 확정 비용과 응답 미확인 예약금을 함께 계산한다. 재배포와 재시작 뒤에도 누계는 이어진다. 보충을 끌 때는 `STAGING_LV_GITHUB_LLM`을 `off`로 바꾸고 다시 배포한다.
 
 ## 작업자 다시 배포(배포 잡 다시 돌리기)
 

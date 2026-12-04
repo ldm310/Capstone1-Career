@@ -137,7 +137,12 @@
   - `skipped`: 1단계만 돌렸거나, 꼬리표나 값싼 계산이 실패했으면 1단계 값이 남는다. 복구할 중간 상태가 없거나 구판 2단계를 자르는 데 실패했으면 그때까지 프로필에 기록한 기술별 칸이 남는다.
 - `usedTechs`(내 줄에서 쓴 기술의 정규 이름)·`detectable`(카테고리마다 작업자가 잴 수 있는 이름)은 2단계 꼬리표가 채운다. 1단계와 `skipped`에서는 `[]`·`{}`다. 1단계는 내 줄의 의존성·import를 아직 읽지 않았기 때문이다.
 - `aiTool`: `prStage`는 검증된 AI PR 수의 단계(0~5 정수, 값이 없으면 0)다. `trace`는 AI 도구 흔적이 있으면 `true`, 없으면 `false`, 작업자가 확인하지 못했으면 `null`이다.
-- `memberEvidence`는 새 2판 분석에서 선택적으로 보관하는 회원 근거다. 1단계의 관리자 보정이 끝난 final을 프로필 측정값과 대조해 쓰며 2단계에도 같은 분석의 내역을 보존한다.
+- `githubSupplement`는 GitHub Haiku 보충을 켠 분석에서 보관한다. `status`에는 완료(`complete`), 일부 미확정(`partial`), 설정·SDK 누락(`invalid_budget`, `no_key`, `no_sdk`) 또는 중단(`interrupted`)을 기록한다. `calls`는 이번 실행의 새 요청 수, `reused`는 기존 장부 항목을 다시 확인한 횟수다. `candidates`는 관측 대상 수, `accepted`는 검증한 판정 수, `applied`는 1단계 집계기가 실제 반영한 대상 수다. `reasons`는 고정된 원인 코드별 건수다. 현재 단위에 결속되지 않았거나 집계기가 추가 근거를 요구한 모델 판정은 `application_needs_evidence`, 반영 후 후보가 남은 대상은 `remaining_candidates`로 센다. 프로필 라벨에는 반영한 판정 수를 표시한다.
+- 작업자는 관리자 직접·공통 결정을 우선 적용하고 남은 본인 근거에 고정 모델 `claude-haiku-5-5`를 사용한다. 스위치 `LV_GITHUB_LLM_ENABLED=on`, 양수 `LV_GITHUB_LLM_BUDGET_USD`, 키와 SDK가 필요하다. 비용 장부는 작업 폴더 밖 `github-llm/github-llm.sqlite3`에 두며, 같은 범위·근거·요청의 확정 결과는 재사용한다. 응답 미확인 예약은 상한액으로 유지한다.
+- 작업 폴더의 `github-llm-verdicts.json`은 고정 출처와 정규화 판정을 결속한다. 기술별 계산은 이 파일과 전체 관측으로 현재 부분집합의 단위를 다시 검사한다. 2단계 체크포인트가 파일의 내용을 검증한다.
+- 관리자 관측의 `applications`와 관리자 명령 원장은 기존 보정 전용이다. `modelApplications`는 2단계가 끝난 관측에 게시한다. 원소는 `itemId`, `decisionId`(`llm-`과 SHA-256 해시), `revision`(1), `source`(`llm`), `effect`(`applied` 또는 `needsEvidence`), `variableId`, `optionId`를 담는다. `scopeModelApplications`의 원소는 `scopeKey`를 더한다. 부분 반영 항목은 `hasRemainingCandidates`로 남고 관리자는 직접 보정할 수 있다. 모델 이력의 `canRevoke`는 false다.
+- `memberEvidence`는 새 2판 분석에서 선택적으로 보관하는 회원 근거다. 1단계의 규칙·관리자·모델 판정을 반영한 final을 프로필 측정값과 대조해 쓰며 2단계에도 같은 분석의 내역을 보존한다.
+  - 현재 변수에 모델 판정을 실제 적용한 경우 `variables[변수].sources`에 `["llm"]`을 기록한다.
   - 최상위에는 `schema`(`lv-stat-member-evidence/1`), 해당 프로필의 `jobId`·`analyzedAt`, 허용 변수 id를 키로 하는 `variables`가 있다. 작업과 시각이 모두 같은 프로필에서 읽는다.
   - 변수마다 `aggregation`(`sum|union|period|average|maximum|score|gate`), `availability`(`available|partial|unavailable`), `repositories`(`[{name,value}]`)를 쓴다. 이름은 공개로 확인된 양의 GitHub 저장소 ID와 같은 메타데이터에 있던 정식 이름이다. 날짜 구간·고유 단위·평균은 저장소 관측값을 전체 집계 방식으로 검산한다. 확인한 0과 보관되지 않은 자료를 구분한다.
   - AI 기법의 선택적 `parts`는 `{llm,ml}` 개수다. 백엔드 네 점수 성분에는 선택된 B안의 `score`를 보관할 수 있다. `earned`·`max`는 득점과 유효 만점, `cap`은 적용 상한 또는 null, `ownPointsZero`는 생산자가 확인한 본인 점수 0 여부 또는 null이다. 점수가 있는 하위 항목은 `checks: [{id,points,repositories:[{name}]}]`에 둔다. 항목 id는 SEC1~7·WAS1~5·API1~9·LOG1~6에 한정하며 각 항목에 근거가 확인된 저장소만 연결한다.
