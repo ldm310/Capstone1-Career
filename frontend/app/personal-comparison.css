@@ -128,6 +128,11 @@
 .posting-radar-evidence {
   align-self: flex-end;
   margin-top: auto;
+  cursor: pointer;
+}
+.posting-radar-evidence[aria-expanded="true"] {
+  background: #edf5fa;
+  border-color: #9bb9ce;
 }
 .posting-competency-heading,
 .posting-focus-heading {
@@ -261,19 +266,27 @@
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.posting-focus-evidence {
+.posting-inline-evidence {
   grid-column: 1 / -1;
   min-width: 0;
+  scroll-margin-top: 112px;
   padding: clamp(16px, 2.5vw, 30px);
   border: 1px solid #dce6ef;
   border-radius: 14px;
   background: #fff;
 }
-.posting-focus-evidence h3 {
+.posting-inline-evidence > h3 {
   margin: 0 0 14px;
   color: #203e54;
   font-size: 19px;
   font-weight: 680;
+}
+.posting-inline-evidence > .member-evidence {
+  padding: 0;
+  border: 0;
+}
+.posting-focus-evidence > h4 {
+  margin: 24px 0 12px;
 }
 .posting-focus-evidence-grid {
   display: grid;

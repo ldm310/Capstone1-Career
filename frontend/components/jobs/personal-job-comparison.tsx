@@ -10,14 +10,9 @@ import {
 import { usePathname, useSearchParams } from "next/navigation";
 import {
   usePostingDetail,
-  coverageLabel,
   type DetailAdmissionMode,
 } from "@/lib/posting-detail-client";
-import {
-  detailEvidenceHref,
-  evidenceHref,
-  evidenceJobId,
-} from "@/lib/lv-evidence-navigation";
+import { evidenceJobId } from "@/lib/lv-evidence-navigation";
 import { signInUrl } from "@/lib/login-destination";
 import { currentFindings } from "@/lib/workspace-selectors";
 import {
@@ -487,13 +482,12 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
     !job.dummy &&
     !params.has("demo") &&
     evidenceJobId(params.getAll("job")) === jobId;
-  const radarEvidenceHref =
+  const hasRadarEvidence = Boolean(
     realPosting &&
     fromAnalysis &&
     current.saved?.sources.length &&
-    current.saved.sources.every((source) => !source.simulated)
-      ? evidenceHref(jobId)
-      : undefined;
+    current.saved.sources.every((source) => !source.simulated),
+  );
   const needsCodeAnalysis =
     realPosting &&
     current?.memberId &&
@@ -503,7 +497,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
     !current.levelError &&
     !current.saved?.sources.some((source) => source.simulated);
   const detailJobId =
-    radarEvidenceHref && current?.memberId && current.focus?.length
+    hasRadarEvidence && current?.memberId && current.focus?.length
       ? jobId
       : undefined;
   const detail = usePostingDetail(detailJobId, {
@@ -527,7 +521,6 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
         companyQuote,
         postingQuote,
         score: item?.score,
-        verdict: item && coverageLabel[item.coverage],
       };
     },
   );
@@ -556,7 +549,8 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
       ) : (
         <>
           <PostingCompetencies
-            radarEvidenceHref={radarEvidenceHref}
+            key={`${jobId}:${current.memberId ?? "visitor"}`}
+            radarEvidenceJobId={hasRadarEvidence ? jobId : undefined}
             radar={
               current.saved ? (
                 <SavedLevelRadar
@@ -588,9 +582,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
             items={
               detailJobId && detail.state.status === "no_criteria" ? [] : bars
             }
-            detailEvidenceHref={
-              completed ? detailEvidenceHref(jobId) : undefined
-            }
+            scoredItems={completed}
             evaluationStatus={
               detailReadError ? (
                 <div className="posting-detail-status">

@@ -486,36 +486,49 @@ for (const width of [1440, 390, 320]) {
   );
 }
 
-const evidenceLink = (page: Page) =>
-  page.getByRole("link", { name: "역량 근거", exact: true });
+const evidenceButton = (page: Page) =>
+  page.getByRole("button", { name: "기본 역량 근거", exact: true });
 const radarCard = (page: Page) =>
   page.locator(".posting-competency-card").filter({
     has: page.getByRole("heading", { name: "공고별 LV 비교" }),
   });
 
-test("회원 LV 카드의 역량 근거를 열고 같은 공고의 역량 탭으로 복귀한다", async ({
+test("공고에서 두 종류의 근거를 교체해 보고 다른 공고의 근거도 연다", async ({
   page,
 }) => {
   await mockComparison(page);
   await read(page);
+  await read(page, other);
   await openPostingEvidenceHarness(page, harness, entry);
-  const link = radarCard(page).getByRole("link", { name: "역량 근거" });
-  await expect(link).toHaveAttribute("href", route);
-  await link.click();
-  await expect(page).toHaveURL(route);
-  await expect(detail(page)).toContainText(first.text!);
-  await page.getByRole("link", { name: "비교 화면으로" }).click();
+  const basic = evidenceButton(page);
+  const specific = page.getByRole("button", { name: "공고별 세부 역량 근거" });
+  await expect(basic).toHaveAttribute("aria-expanded", "false");
+  await expect(specific).toHaveAttribute("aria-expanded", "false");
+  await expect(
+    page.getByRole("region", { name: "공고별 세부 역량 근거" }),
+  ).toHaveCount(0);
+  await basic.click();
+  await expect(basic).toHaveAttribute("aria-expanded", "true");
   await expect(page).toHaveURL(entry);
-  await expect(link).toHaveAttribute("href", route);
+  await expect(detail(page)).toContainText(first.text!);
+  await specific.click();
+  await expect(basic).toHaveAttribute("aria-expanded", "false");
+  await expect(specific).toHaveAttribute("aria-expanded", "true");
+  await expect(detail(page)).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "공고별 세부 역량 근거" }),
+  ).toContainText("합성 세부 역량 1");
+  await expect(page).toHaveURL(entry);
+  await specific.click();
+  await expect(specific).toHaveAttribute("aria-expanded", "false");
   await page.evaluate(() => {
     history.pushState(null, "", "?job=be%3A74&view=stats");
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
-  await expect(link).toHaveAttribute(
-    "href",
-    "/comparison/evidence?job=be%3A74",
-  );
-  await expect(evidenceLink(page)).toHaveCount(1);
+  await expect(basic).toHaveCount(1);
+  await basic.click();
+  await expect(detail(page)).toContainText(other.categories[0].items[0].text!);
+  await expect(page).toHaveURL("/jobs?job=be%3A74&view=stats");
 });
 
 test("작업공간 조회가 실패해도 회원 LV 카드에서 해당 공고의 근거를 연다", async ({
@@ -530,10 +543,8 @@ test("작업공간 조회가 실패해도 회원 LV 카드에서 해당 공고�
   await expect(page.getByRole("alert")).toContainText(
     "내 분석 자료를 불러오지 못했습니다.",
   );
-  const link = radarCard(page).getByRole("link", { name: "역량 근거" });
-  await expect(link).toHaveAttribute("href", route);
-  await link.click();
-  await expect(page).toHaveURL(route);
+  await evidenceButton(page).click();
+  await expect(page).toHaveURL(entry);
   await expect(detail(page)).toContainText(first.text!);
 });
 
@@ -544,12 +555,11 @@ test("축이 비어도 키보드로 현재 공고의 빈 근거 화면을 연다
   await read(page, { ...evidence, status: "no_scores", categories: [] });
   await openPostingEvidenceHarness(page, harness, entry);
   await expect(page.getByText(/현재 표시할 카테고리/)).toBeVisible();
-  const link = evidenceLink(page);
-  await expect(link).toHaveAttribute("href", route);
-  await link.focus();
-  await expect(link).toBeFocused();
+  const button = evidenceButton(page);
+  await button.focus();
+  await expect(button).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(route);
+  await expect(page).toHaveURL(entry);
   await expect(page.getByText(/계산할 수 있는.*점수/)).toBeVisible();
 });
 
@@ -561,17 +571,21 @@ for (const width of [1440, 375]) {
     await mockComparison(page);
     await openPostingEvidenceHarness(page, harness, entry);
     const card = radarCard(page);
-    const link = evidenceLink(page);
+    const button = evidenceButton(page);
     const details = page.getByRole("region", { name: "공고별 세부 역량" });
-    await expect(card.getByRole("link", { name: "역량 근거" })).toBeVisible();
-    await expect(details.getByRole("link")).toHaveCount(0);
+    await expect(
+      card.getByRole("button", { name: "기본 역량 근거" }),
+    ).toBeVisible();
+    await expect(
+      details.getByRole("button", { name: "공고별 세부 역량 근거" }),
+    ).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     const left = (await card.boundingBox())!;
-    const button = (await link.boundingBox())!;
+    const control = (await button.boundingBox())!;
     const right = (await details.boundingBox())!;
     for (const gap of [
-      left.x + left.width - (button.x + button.width),
-      left.y + left.height - (button.y + button.height),
+      left.x + left.width - (control.x + control.width),
+      left.y + left.height - (control.y + control.height),
     ]) {
       expect(gap).toBeGreaterThan(0);
       expect(gap).toBeLessThanOrEqual(32);
@@ -607,12 +621,12 @@ for (const [name, fixture, address, member, ready] of [
   ["비회원", {}, entry, false, "개인 역량 분석"],
   ["체험", {}, "/experience?view=stats", false, "기본 역량"],
 ] as const) {
-  test(`${name} 화면에는 공고별 역량 근거 링크가 없다`, async ({ page }) => {
+  test(`${name} 화면에는 개인 기본 역량 근거 버튼이 없다`, async ({ page }) => {
     await mockComparison(page, fixture);
     await openPostingEvidenceHarness(page, harness, address, member);
     await expect(
       page.getByRole("heading", { name: ready, exact: true }),
     ).toBeVisible();
-    await expect(evidenceLink(page)).toHaveCount(0);
+    await expect(evidenceButton(page)).toHaveCount(0);
   });
 }

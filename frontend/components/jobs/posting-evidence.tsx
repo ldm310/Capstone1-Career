@@ -287,7 +287,13 @@ function ErrorMessage({
   );
 }
 
-export function PostingEvidence({ jobId }: { jobId: string }) {
+export function PostingEvidence({
+  jobId,
+  embedded = false,
+}: {
+  jobId: string;
+  embedded?: boolean;
+}) {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [selection, setSelection] = useState<Selection>({});
   const [attempt, setAttempt] = useState(0);
@@ -388,7 +394,7 @@ export function PostingEvidence({ jobId }: { jobId: string }) {
       </div>
     );
   const { evidence } = state;
-  const personal = (
+  const personal = !embedded && (
     <Link href={analysisEvidenceHref} data-focus-key="personal">
       내 전체 역량 근거
     </Link>
@@ -413,7 +419,7 @@ export function PostingEvidence({ jobId }: { jobId: string }) {
         selection={selection}
         onSelect={setSelection}
       />
-      <footer className="evidence-meta">{personal}</footer>
+      {personal && <footer className="evidence-meta">{personal}</footer>}
     </div>
   );
 }

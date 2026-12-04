@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type Ref,
 } from "react";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
 import { detailEvidenceHref } from "@/lib/lv-evidence-navigation";
@@ -204,24 +205,45 @@ export function PostingDetailEvidence({
         )}
       </div>
     );
-  const item = state.items.find((i) => i.seq === selected) ?? state.items[0];
+  return (
+    <PostingDetailEvidenceResult
+      items={state.items}
+      selected={selected}
+      onSelect={select}
+      choicesRef={choices}
+    />
+  );
+}
+
+export function PostingDetailEvidenceResult({
+  items,
+  selected,
+  onSelect,
+  choicesRef,
+}: {
+  items: ScoredItem[];
+  selected?: number;
+  onSelect: (seq: number) => void;
+  choicesRef?: Ref<HTMLDivElement>;
+}) {
+  const item = items.find((i) => i.seq === selected) ?? items[0];
   return (
     <div className="member-evidence posting-evidence">
       <div className="evidence-columns">
         <div
-          ref={choices}
+          ref={choicesRef}
           className="evidence-metrics posting-requirements"
           role="group"
           aria-label="세부 역량 선택"
         >
-          {state.items.map((row) => (
+          {items.map((row) => (
             <button
               type="button"
               key={row.seq}
               data-seq={row.seq}
               aria-pressed={row.seq === item.seq}
               aria-controls="detail-criterion"
-              onClick={() => select(row.seq)}
+              onClick={() => onSelect(row.seq)}
             >
               <strong>{row.focus}</strong>
               <span className="evidence-measure">{row.score}점</span>

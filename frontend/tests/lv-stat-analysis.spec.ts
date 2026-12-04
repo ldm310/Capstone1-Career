@@ -1975,7 +1975,7 @@ test.describe("analysis screen", () => {
       page.getByRole("img", { name: "기본 역량 7각형" }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("link", { name: "역량 근거", exact: true }),
+      page.getByRole("button", { name: "기본 역량 근거", exact: true }),
     ).toHaveCount(0);
     await expect(radar.locator("[data-analysis-axis]")).toHaveCount(4);
     const highlight = radar.locator("[data-highlighted='true']");

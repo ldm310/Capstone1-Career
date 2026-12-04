@@ -1,5 +1,13 @@
-import type { CSSProperties, ReactNode } from "react";
-import { LinkButton } from "@/components/shared/primitives";
+"use client";
+
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import {
   BasicLvSummary,
   type CategoryScore,
@@ -8,12 +16,16 @@ import { visibleSkillCategories } from "@/lib/skill-categories";
 import type { PostingKeyword } from "@/lib/job-evidence";
 import type { LvCategoryCode } from "@/types/lv-stat";
 import type { PostingFocus, PublicJob } from "@/types/public-job";
+import type { ScoredItem } from "@/lib/posting-detail-client";
+import { PostingEvidence } from "./posting-evidence";
+import { PostingDetailEvidenceResult } from "./posting-detail-evidence";
 
 type FocusBar = PostingFocus & {
   score?: number;
-  verdict?: string;
   evaluationEvidence?: { project: string; path: string; observation: string };
 };
+
+type EvidencePanel = "basic" | "detail";
 
 export function postingHighlight(job: PublicJob, keywords: PostingKeyword[]) {
   const fallback = job.category === "data" ? "E" : "B";
@@ -70,31 +82,67 @@ export function PostingBasicRadar({
 
 export function PostingCompetencies({
   radar,
-  radarEvidenceHref,
-  detailEvidenceHref,
+  radarEvidenceJobId,
+  scoredItems,
   evaluationStatus,
   items,
   example,
 }: {
   radar: ReactNode;
-  radarEvidenceHref?: string;
-  detailEvidenceHref?: string;
+  radarEvidenceJobId?: string;
+  scoredItems?: ScoredItem[];
   evaluationStatus?: ReactNode;
   items: FocusBar[];
   example?: boolean;
 }) {
+  const [selection, setSelection] = useState<EvidencePanel | null>(null);
+  const [scoredSelection, setScoredSelection] = useState<number>();
+  const panelId = useId();
+  const panel = useRef<HTMLElement>(null);
+  const canShowDetail = items.length > 0;
+  const hasScores = Boolean(scoredItems?.length);
+  const reasons = hasScores
+    ? items.filter(({ reason, companyQuote, postingQuote }) =>
+        Boolean(reason || companyQuote || postingQuote),
+      )
+    : items;
+  const openPanel =
+    selection === "basic" && radarEvidenceJobId
+      ? "basic"
+      : selection === "detail" && canShowDetail
+        ? "detail"
+        : null;
+
+  function toggleEvidence(next: EvidencePanel) {
+    setSelection(openPanel === next ? null : next);
+  }
+
+  useEffect(() => {
+    if (!openPanel || !panel.current) return;
+    panel.current.focus({ preventScroll: true });
+    panel.current.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+      block: "start",
+    });
+  }, [openPanel]);
+
   return (
     <div className="posting-competencies">
       <div className="posting-competency-card posting-radar-card">
         {radar}
-        {radarEvidenceHref && (
-          <LinkButton
-            href={radarEvidenceHref}
-            className="posting-radar-evidence"
-            secondary
+        {radarEvidenceJobId && (
+          <button
+            type="button"
+            className="cta cta-secondary posting-radar-evidence"
+            aria-label="기본 역량 근거"
+            aria-controls={panelId}
+            aria-expanded={openPanel === "basic"}
+            onClick={() => toggleEvidence("basic")}
           >
             역량 근거
-          </LinkButton>
+          </button>
         )}
       </div>
       <section
@@ -163,86 +211,122 @@ export function PostingCompetencies({
           )
         )}
         {evaluationStatus}
-        {detailEvidenceHref && (
-          <LinkButton
-            href={detailEvidenceHref}
-            className="posting-radar-evidence"
-            secondary
+        {canShowDetail && (
+          <button
+            type="button"
+            className="cta cta-secondary posting-radar-evidence"
+            aria-label="공고별 세부 역량 근거"
+            aria-controls={panelId}
+            aria-expanded={openPanel === "detail"}
+            onClick={() => toggleEvidence("detail")}
           >
             역량 근거
-          </LinkButton>
+          </button>
         )}
       </section>
-      {items.length > 0 && (
-        <section className="posting-focus-evidence" aria-label="판단 근거">
-          <h3>판단 근거</h3>
-          <div className="posting-focus-evidence-grid">
-            {items.map(
-              ({
-                seq,
-                focus,
-                reason,
-                companyQuote,
-                postingQuote,
-                evaluationEvidence,
-                verdict,
-              }) => (
-                <article key={seq}>
-                  <details open>
-                    <summary>
-                      <h4>{focus}</h4>
-                    </summary>
-                    <dl>
-                      {[
-                        ["선정 이유", reason],
-                        ["회사 근거", companyQuote],
-                        ["공고 원문", postingQuote],
-                      ].map(
-                        ([label, text]) =>
-                          text && (
-                            <div key={label}>
-                              <dt>{label}</dt>
-                              <dd>{text}</dd>
-                            </div>
-                          ),
-                      )}
-                      <div>
-                        <dt>
-                          {example ? "개인 평가 근거 예시" : "개인 평가 근거"}
-                        </dt>
-                        <dd>
-                          {evaluationEvidence ? (
-                            <div className="posting-evidence-project">
-                              <div className="posting-evidence-project-row">
-                                <span className="posting-evidence-badge">
-                                  PROJECT
-                                </span>
-                                <strong>{evaluationEvidence.project}</strong>
+      <section
+        id={panelId}
+        ref={panel}
+        className="posting-inline-evidence"
+        aria-labelledby={`${panelId}-title`}
+        hidden={!openPanel}
+        tabIndex={-1}
+      >
+        {openPanel && (
+          <h3 id={`${panelId}-title`}>
+            {openPanel === "basic" ? "기본 역량 근거" : "공고별 세부 역량 근거"}
+          </h3>
+        )}
+        {openPanel === "basic" && radarEvidenceJobId && (
+          <PostingEvidence
+            key={radarEvidenceJobId}
+            jobId={radarEvidenceJobId}
+            embedded
+          />
+        )}
+        {openPanel === "detail" && scoredItems?.length ? (
+          <PostingDetailEvidenceResult
+            items={scoredItems}
+            selected={scoredSelection}
+            onSelect={setScoredSelection}
+          />
+        ) : null}
+        {openPanel === "detail" && reasons.length > 0 && (
+          <div className="posting-focus-evidence">
+            {hasScores && <h4>세부 역량 선정 근거</h4>}
+            <div className="posting-focus-evidence-grid">
+              {reasons.map(
+                ({
+                  seq,
+                  focus,
+                  reason,
+                  companyQuote,
+                  postingQuote,
+                  evaluationEvidence,
+                }) => (
+                  <article key={seq}>
+                    <details open>
+                      <summary>
+                        <h4>{focus}</h4>
+                      </summary>
+                      <dl>
+                        {[
+                          ["선정 이유", reason],
+                          ["회사 근거", companyQuote],
+                          ["공고 원문", postingQuote],
+                        ].map(
+                          ([label, text]) =>
+                            text && (
+                              <div key={label}>
+                                <dt>{label}</dt>
+                                <dd>{text}</dd>
                               </div>
-                              <div className="posting-evidence-path">
-                                <span aria-hidden="true">↳</span>
-                                <code>{evaluationEvidence.path}</code>
-                              </div>
-                              <div className="posting-evidence-project-row">
-                                <span className="posting-evidence-badge is-reason">
-                                  근거
-                                </span>
-                                <p>{evaluationEvidence.observation}</p>
-                              </div>
-                            </div>
-                          ) : (
-                            (verdict ?? "개인 평가가 완료되면 표시됩니다.")
-                          )}
-                        </dd>
-                      </div>
-                    </dl>
-                  </details>
-                </article>
-              ),
-            )}
+                            ),
+                        )}
+                        {!hasScores && (
+                          <div>
+                            <dt>
+                              {example
+                                ? "개인 평가 근거 예시"
+                                : "개인 평가 근거"}
+                            </dt>
+                            <dd>
+                              {evaluationEvidence ? (
+                                <div className="posting-evidence-project">
+                                  <div className="posting-evidence-project-row">
+                                    <span className="posting-evidence-badge">
+                                      PROJECT
+                                    </span>
+                                    <strong>
+                                      {evaluationEvidence.project}
+                                    </strong>
+                                  </div>
+                                  <div className="posting-evidence-path">
+                                    <span aria-hidden="true">↳</span>
+                                    <code>{evaluationEvidence.path}</code>
+                                  </div>
+                                  <div className="posting-evidence-project-row">
+                                    <span className="posting-evidence-badge is-reason">
+                                      근거
+                                    </span>
+                                    <p>{evaluationEvidence.observation}</p>
+                                  </div>
+                                </div>
+                              ) : (
+                                "개인 평가가 완료되면 표시됩니다."
+                              )}
+                            </dd>
+                          </div>
+                        )}
+                      </dl>
+                    </details>
+                  </article>
+                ),
+              )}
+            </div>
           </div>
-        </section>
-      )}
+        )}
+      </section>
     </div>
   );
 }

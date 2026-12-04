@@ -186,19 +186,12 @@
 .feature-site .job-detail-page .study-detail-tabs {
   margin: 28px 0;
 }
-.feature-site .job-summary-actions {
-  align-items: center;
-  gap: 12px;
-}
 .feature-site .job-summary .job-save {
   display: inline-flex;
   width: auto;
   min-height: 44px;
   padding: 10px 14px;
   gap: 8px;
-}
-.feature-site .job-summary .job-apply {
-  align-items: center;
 }
 .feature-site .job-summary .job-dday {
   align-self: center;
