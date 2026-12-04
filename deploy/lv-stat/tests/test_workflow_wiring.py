@@ -112,6 +112,16 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertIn("github.ref_name == 'develop'", job)
         self.assertNotIn('\n    name:', job)   # R29: 다시 돌리기는 잡 이름 staging-lv-worker 로 잡을 찾는다
 
+    def test_only_the_staging_worker_receives_github_analysis_llm_configuration(self):
+        job = job_block(self.cd, 'staging-lv-worker')
+        for setting, variable in (('LV_GITHUB_LLM_ENABLED', 'STAGING_LV_GITHUB_LLM'),
+                                  ('LV_GITHUB_LLM_BUDGET_USD', 'STAGING_LV_GITHUB_LLM_BUDGET_USD'),
+                                  ('LV_DETAIL_ENABLED', 'STAGING_LV_DETAIL'),
+                                  ('LV_DETAIL_BUDGET_USD', 'STAGING_LV_DETAIL_BUDGET_USD')):
+            binding = f'{setting}: ${{{{ vars.{variable} }}}}'
+            self.assertIn(binding, job)
+            self.assertEqual(self.cd.count(f'vars.{variable} }}}}'), 1)
+
     def test_the_deploy_everything_list_still_deploys_every_part(self):
         every = fallback(self.step)
         for name in ('job_skill', 'web', 'staging_backend', 'lv_worker'):

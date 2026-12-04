@@ -3,7 +3,7 @@
 #   부르는 곳: .github/workflows/cd.yml 의 staging-lv-worker 잡(EC2 러너 career-ec2, develop 만).
 #   스테이징 전용 — 운영(main·3000번·~/career-data)·웹·백엔드 서비스는 건드리지 않는다.
 #   판     ~/lv-stat/staging/releases/<커밋>/service   (current → 지금 판)
-#   venv   ~/lv-stat/staging/releases/<커밋>/venv      (줄 분류 LLM 의 anthropic 만, service/requirements-llm.lock 으로 해시 고정,
+#   venv   ~/lv-stat/staging/releases/<커밋>/venv      (LLM 기능이 공유하는 anthropic SDK, service/requirements-llm.lock 으로 해시 고정,
 #          다 만든 표시 venv/.lv-ready. 작업자·자체 점검은 이 python3 로 돈다. 없으면 시스템 python3 로 LLM 없이 규칙만.
 #          pip 기록은 ~/lv-stat/staging/venv-build.log 에만(소유자만 읽음))
 #   데이터 ~/career-data-staging/lv-stat               (웹 CAREER_DATA_DIR 아래, lv-stat/service/CONTRACT.md)
@@ -33,7 +33,7 @@ src=${2:?lv-stat/service 폴더}
 unset token key t k old_t old_k rest line
 # 비밀은 셸 변수로만 들고 자식 프로세스(cp·git·sudo·python)에는 넘기지 않는다. LLM 스위치(비밀 아님)도 같이 걷는다
 token=${LV_GITHUB_TOKEN:-}; key=${LV_ANTHROPIC_API_KEY:-}; llm=${LV_LLM_ENABLED:-off}
-unset LV_GITHUB_TOKEN LV_ANTHROPIC_API_KEY LV_LLM_ENABLED
+unset LV_GITHUB_TOKEN LV_ANTHROPIC_API_KEY ANTHROPIC_API_KEY LV_LLM_ENABLED
 token=${token#"${token%%[![:space:]]*}"}   # 앞뒤 공백·줄바꿈만 걷어 냄(붙여 넣기 실수)
 token=${token%"${token##*[![:space:]]}"}
 if [ -n "$token" ] && ! [[ "$token" =~ ^[A-Za-z0-9_]+$ ]]; then
@@ -54,6 +54,13 @@ if ! [[ "$detail_budget" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
 fi
 paid_detail=false
 if [[ "$detail" == on && "$detail_budget" =~ [1-9] ]]; then paid_detail=true; fi
+github_llm=${LV_GITHUB_LLM_ENABLED:-off}
+github_budget=${LV_GITHUB_LLM_BUDGET_USD:-0}
+unset LV_GITHUB_LLM_ENABLED LV_GITHUB_LLM_BUDGET_USD
+case "$github_llm" in on|off) ;; *) echo "GitHub 보충 스위치는 on 또는 off여야 합니다" >&2; exit 2 ;; esac
+if ! [[ "$github_budget" =~ ^[0-9]+([.][0-9]+)?$ ]] || [[ "$github_llm" == on && ! "$github_budget" =~ [1-9] ]]; then
+  echo "GitHub 보충 예산은 음이 아닌 10진수이고 on일 때는 양수여야 합니다" >&2; exit 2
+fi
 backend_url=http://127.0.0.1:18081   # 작업자가 공고를 읽는 스테이징 백엔드(deploy/backend/staging_config.py 의 BACKEND_URL 과 같은 값)
 
 svc=career-lv-worker-staging
@@ -127,6 +134,23 @@ fi
 if $paid_detail && [ -z "$vpy" ]; then
   echo "세부 평가를 켤 해시 고정 SDK가 없습니다 — 서비스는 그대로" >&2; exit 2
 fi
+if [ "$github_llm" = on ]; then
+  [ -n "$vpy" ] || { echo "GitHub 보충을 켤 해시 고정 SDK가 없습니다" >&2; exit 2; }
+  github_model=claude-haiku-5-5
+  if ! "$vpy" -I - "$rel/service" "$github_model" >/dev/null 2>&1 <<'PY'
+import sys
+import anthropic
+sys.path.insert(0, sys.argv[1])
+from github_llm_client import MODEL
+sys.exit(MODEL != sys.argv[2])
+PY
+  then
+    echo "GitHub 보충 모델 또는 SDK를 확인하지 못했습니다" >&2; exit 2
+  fi
+  ledger_dir=$lvdata/github-llm
+  [ ! -L "$ledger_dir" ] || { echo "GitHub 보충 장부 폴더가 심볼릭 링크입니다" >&2; exit 2; }
+  (umask 077 && mkdir -p "$ledger_dir") && chmod 700 "$ledger_dir" || exit 2
+fi
 
 # 2) 자체 점검(Python ≥3.10·git·데이터 폴더 쓰기) — 실패하면 여기서 멈추고 도는 작업자는 그대로
 #   작업자가 돌 python3(새 판의 venv, 없으면 시스템 python3)로 돈다.
@@ -167,6 +191,8 @@ Environment=LV_BACKEND_URL=$backend_url
 Environment=LV_DETAIL_ENABLED=$detail
 Environment=LV_DETAIL_BUDGET_USD=$detail_budget
 Environment=LV_DETAIL_WEB_URL=http://127.0.0.1:3001
+Environment=LV_GITHUB_LLM_ENABLED=$github_llm
+Environment=LV_GITHUB_LLM_BUDGET_USD=$github_budget
 ExecStart=$exec_py -I -u $base/current/service/worker.py --data-dir $lvdata
 Restart=on-failure
 RestartSec=10
@@ -202,6 +228,8 @@ write_env() {   # 작업자 환경 파일: 토큰·키(값이 있을 때만), LL
   if [ -f "$envfile" ]; then
     chmod 600 "$envfile" || return 1     # 손으로 만든 파일도 소유자만(되돌리기 사본 .prev 도 이 권한을 받음)
     while IFS= read -r line || [ -n "$line" ]; do
+      # EnvironmentFile이 유닛 설정보다 우선하므로 예전 GitHub 보충 설정은 지운다.
+      if [[ "$line" =~ ^[[:blank:]]*LV_GITHUB_LLM_(ENABLED|BUDGET_USD)[[:blank:]]*= ]]; then continue; fi
       case "$line" in
         LV_GITHUB_TOKEN=*)   old_t=${line#LV_GITHUB_TOKEN=} ;;
         ANTHROPIC_API_KEY=*) old_k=${line#ANTHROPIC_API_KEY=} ;;
@@ -214,6 +242,9 @@ write_env() {   # 작업자 환경 파일: 토큰·키(값이 있을 때만), LL
   t=${token:-$old_t}; k=${key:-$old_k}
   if $paid_detail && [ -z "$k" ]; then
     echo "세부 평가를 켤 키가 없습니다 — 서비스는 그대로" >&2; exit 2
+  fi
+  if [[ "$github_llm" == on && -z "$k" ]]; then
+    echo "GitHub 보충을 켤 Anthropic 키가 없습니다" >&2; exit 2
   fi
   [ -z "$t" ] || have_t=있음
   [ -z "$k" ] || have_k=있음
@@ -317,6 +348,7 @@ for d in "$base"/releases/.new-*; do [ ! -d "$d" ] || rm -rf "$d"; done   # 끊�
 
 # 이제 도는 작업자의 환경 파일 스위치 값(검사를 지난 on·off). 다시 돌린 배포 잡이 변수 값을 받았는지 이 줄로 본다.
 #   키는 어느 줄에도 찍지 않고, 실패한 배포(2·1로 끝남)는 여기까지 오지 않는다
+if [ "$github_llm" = on ]; then echo "GitHub 보충 on ($github_model)"; else echo "GitHub 보충 off"; fi
 echo "LLM 스위치: $llm"
 if [ "$prev_rel" = "$rel" ]; then
   echo "$svc 같은 판(${sha:0:7})으로 다시 켰습니다"
