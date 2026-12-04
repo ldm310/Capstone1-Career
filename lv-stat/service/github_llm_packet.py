@@ -100,7 +100,7 @@ _METERS = {"backend_a": "cat_backend_a", "backend_b": "cat_backend_b", "deploy":
 def _definition(module, oid):
     if oid in ("fe.api_url", "fe.api_file"):
         return ("화면에서 실제 전송한 HTTP와 외부 REST 요청은 메서드·정규 경로로, BaaS 요청은 "
-                "SDK·대상·동작으로 구분한다. 정적 파일은 제외한다.")
+                "SDK·대상·동작으로 구분한다. 정적 파일은 제외한다. 외부 경로가 가려져 해당 사실에 pathAlias가 있으면 그 별칭을 routes.path로 쓴다.")
     meter = import_module(_METERS[module])
     definition = meter.S5_TEMPLATES[oid]["system"]
     # 구판 공통 접두어의 응답/인용 형식은 현행 구조화 응답과 다르다. 항목별 측정 기준만 쓴다.
@@ -207,6 +207,7 @@ class Packet:
     _target: dict
     _ids: dict
     _files: tuple
+    _paths: dict
 
     def decode(self, text):
         try:
@@ -223,6 +224,12 @@ class Packet:
             selected = [self._ids[f] for f in selected]
             _require(isinstance(ans["semantic"], dict), "invalid_semantic")
             semantic = review_evidence._replace_anchors(ans["semantic"], self._ids)
+            for row in semantic.get("routes", ()):
+                fid = row["anchorFactId"]
+                if fid in self._paths:
+                    alias, path = self._paths[fid]
+                    _require(row.get("path") == alias)
+                    row["path"] = path
             cat, _, option = _option(self._item)
             item = self._item
             # requestId는 validate_link의 형식 검사에만 사용한다. 어떤 관리자 요청도 발급하지 않는다.
@@ -253,7 +260,7 @@ class Packet:
 
 def build_packet(home, person, category, data, item, target, *, extension=0):
     try:
-        item, files, refs = material(home,person,category,data,item,target,extension)
+        item, files, refs, external_paths = material(home,person,category,data,item,target,extension)
         cat, var, opt = _option(item)
         kinds = set(opt["requiredFactKinds"]) | {"scope_coverage","counterexample"}
         for extra in opt.get("conditionalFactKinds", {}).values():
@@ -269,6 +276,12 @@ def build_packet(home, person, category, data, item, target, *, extension=0):
                 local_by_alias[alias] = local[f["id"]]
             facts[alias] = dict(kind=f["kind"], relation=relations.setdefault(f["relation"],"R"+str(len(relations)+1)),
                                 source=refs[f["id"]])
+        path_bindings = {}
+        for alias, fid in ids.items():
+            if fid in external_paths:
+                path_alias = f"P{len(path_bindings)+1}"
+                facts[alias]["pathAlias"] = path_alias
+                path_bindings[fid] = (path_alias, external_paths[fid])
         _require(facts and local_by_alias and files, "insufficient_evidence")
         criteria = dict(variable=var["label"], description=var["description"], unit=var["unit"], dedupe=var["dedupe"],
                         option=opt["label"], definition=_definition(category, opt["id"]),
@@ -280,7 +293,7 @@ def build_packet(home, person, category, data, item, target, *, extension=0):
                        cat["catalogRevision"],target,request.digest])
         local_target = {k: target[k] for k in ("target_id", "repo", "var", "template", "unit", "key",
                                                 "review", "reviewUnits", "rule_result") if k in target}
-        return Packet(request, key, item, _binding_data(data, target), deepcopy(local_target), ids, tuple(files))
+        return Packet(request, key, item, _binding_data(data, target), deepcopy(local_target), ids, tuple(files), path_bindings)
     except GithubLLMError:
         raise
     except review_evidence._Missing as exc:

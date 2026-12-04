@@ -191,7 +191,10 @@ class PacketTests(PacketFixture):
         from test_review_frontend import BAAS, ROUTE
 
         home = Path(build_person(str(self.home), [("sample", [(OWN, "synthetic", {
-            "package.json":'{"dependencies":{"react":"18"}}', "web/Select.js":ROUTE, "web/Service.astro":BAAS
+            "package.json":'{"dependencies":{"react":"18"}}', "web/Select.js":ROUTE, "web/Service.astro":BAAS,
+            "web/Remote.js":"const address = ['https://example.invalid/synthetic-route?view=synthetic-query'][0];\nfetch(address);\n",
+            "web/Remote.astro":"<script>\nfetch('https://example.invalid/synthetic-route?hide=synthetic-query');\n"
+                               "fetch('https://example.invalid/anonymized-route');\n</script>\n"
         }, "2026-01-01")])]))
         people = json.loads((home/"people.json").read_text())
         meta, = people[0]["repos"]
@@ -212,3 +215,26 @@ class PacketTests(PacketFixture):
                 packet = build_packet(home,person,"fe",data,item,target)
                 choice = packet.decode(answer("accept",["E1"],value))["choice"]
                 self.assertEqual(choice["localUnits"],item["localUnits"])
+
+        # URL 전체가 가려져도 고정한 실제 요청 단위의 경로를 해당 사실의 별칭으로 고를 수 있다.
+        from github_llm_client import GithubLLMError
+        for path, expected in [("web/Remote.js", ["/synthetic-route"]),
+                               ("web/Remote.astro", ["/synthetic-route","/anonymized-route"])]:
+            with self.subTest(path=path):
+                item, = [it for it in items if it["optionId"] in ("fe.api_url","fe.api_file")
+                         and any(r["path"] == path for r in it["sourceRefs"])]
+                target, = [t for t in data["s5_targets"] if t["target_id"] == item["targetId"]]
+                packet = build_packet(home,person,"fe",data,item,target)
+                wire = json.dumps(packet.request.kwargs)
+                for hidden in ["example.invalid","synthetic-query",*expected]:
+                    self.assertNotIn(hidden,wire)
+                sent = json.loads(packet.request.kwargs["messages"][0]["content"])
+                aliases = {a:f.get("pathAlias") for a,f in sent["facts"].items() if f["kind"] == "request"}
+                self.assertEqual(len(set(aliases.values())),len(expected))
+                self.assertTrue(all(aliases.values()), "실제로 보낸 사실마다 경로 별칭 필요")
+                routes = [dict(anchorFactId=a, path=p, method="GET") for a,p in aliases.items()]
+                choice = packet.decode(answer("accept",list(aliases),{"routes":routes}))["choice"]
+                self.assertCountEqual([r["path"] for r in choice["semantic"]["routes"]],expected)
+                routes[0]["path"] = routes[-1]["path"] if len(routes)>1 else "invented"
+                with self.assertRaises(GithubLLMError):
+                    packet.decode(answer("accept",list(aliases),{"routes":routes}))

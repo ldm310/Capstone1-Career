@@ -17,6 +17,9 @@ CREDENTIAL = re.compile(
     r"\b(?:[\w-]*(?:password|passwd|secret|credential|token|api[-_]?key|private[-_]?key|access[-_]?key)"
     r"[\w-]*|authorization|pwd)[\x22\x27]?\s*[:=]\s*[^\s,)}]|"
     r"(?:--(?:password|passwd|secret|token|api[-_]?key|auth-token)|curl\s+-u)\s+\S", re.I)
+KUBE_SECRET = re.compile(r"""(?ix)\b(?:kind["']?\s*:\s*(?:!!str\s+)?["']?Secret(?:List)?\b|stringData["']?\s*:)""")
+IDENTITY_FIELD = re.compile(r"""(?ix)\b(?:authors?|co[_-]?authors?|maintainers?|contributors?|"""
+                            r"""repository|repo(?:sitory)?[_-]?url|owner|login)(?:\\)*["']?\s*:\s*""")
 LOCATOR = re.compile(
     r"(?:[a-z][a-z0-9+.\-]{1,18}://|git@|(?:github|gitlab|bitbucket)\.(?:com|org)[:/]|"
     r"/(?:Users|home)/)[^\s\x22\x27<>()\x60]+|"
@@ -59,12 +62,56 @@ def _scrubber(person, aliases):
                                   for n in sorted(tokens, key=lambda n: (-len(n), n))), re.I)
 
     def scrub(line):
-        if SIGNATURE.match(line):
+        if SIGNATURE.match(line) or IDENTITY_FIELD.search(line):
             return "[identity]"
         line = REPOSITORY.sub(r"\1[repository]", line)
         line = LOCATOR.sub("[redacted]", line)
         return pattern.sub(lambda m: by_name.get(m[0].casefold(), "[redacted]"), line)
     return scrub
+
+
+def _external_paths(reader, target, item):
+    """실제 FE 추출기가 읽은 본인 선언·호출에서 같은 프로젝트 요청 키를 복원한다."""
+    if target["template"] not in ("fe.api_url", "fe.api_file"):
+        return {}
+    from cat_fe import norm_path
+    from review_contract import _route
+    from review_frontend import CONSTANT, FETCH, _request
+
+    facts = {f["id"]: f for f in item["facts"]}
+    references = {r["id"]: r for r in item["sourceRefs"]}
+    bound = {}
+    for unit in item["localUnits"]:
+        fid = unit["factId"]
+        actual = (target.get("reviewUnits") or {}).get(unit["unitId"], {})
+        if facts[fid]["kind"] != "request" or actual.get("form") != "routes":
+            continue
+        # URL 상수의 선언은 요청 자체와 같은 relation의 별도 사실일 수 있다.
+        candidates = set()
+        for f in facts.values():
+            if f["relation"] != facts[fid]["relation"] or f["kind"] not in ("request","definition"):
+                continue
+            for ref_id in f["sourceRefIds"]:
+                ref = references[ref_id]
+                _, lines, _ = reader.file(ref["path"])
+                for line in lines[ref["start"]-1:ref["end"]]:
+                    code = line.decode().strip()
+                    if match := FETCH.fullmatch(code):
+                        method, url = (match["method"] or "GET").upper(), match["url"][1:-1]
+                    elif match := CONSTANT.fullmatch(code):
+                        method, url = "GET", (match[2] or match[3])[1:-1]
+                    else:
+                        continue
+                    if not url.startswith(("https://", "http://")):
+                        continue
+                    candidate = _request(unit["project"], method, url, set())
+                    _, route = norm_path(url)
+                    if (candidate and candidate.get("key") == actual.get("key") and _route(route)
+                            and candidate.get("semanticDigest") == actual.get("semanticDigest")):
+                        candidates.add(route)
+        if len(candidates) == 1:
+            bound[fid] = candidates.pop()
+    return bound
 
 
 def material(home, person, module, data, item, target, extension):
@@ -126,8 +173,14 @@ def material(home, person, module, data, item, target, extension):
         record, lines, _ = reader.file(path)
         commits.add(record["commit"])
         source = b"".join(lines).decode()
-        if CREDENTIAL.search(source):
+        if CREDENTIAL.search(source) or KUBE_SECRET.search(source):
             _error("sensitive_source")
+        # 여러 줄에 걸친 작성자·레포 객체/배열/블록은 줄 단위로 안전하게 가릴 수 없다.
+        for line in source.splitlines():
+            for match in IDENTITY_FIELD.finditer(line):
+                tail = line[match.end():].lstrip()
+                if not tail or tail[0] in "{[|>":
+                    _error("sensitive_source")
         # 색인 범위가 없는 파일은 참고 자료로도 유료 요청에 포함하지 않는다.
         ranges = record.get("my_ranges")
         if not isinstance(ranges, list) or not all(isinstance(r,list) and len(r) == 2 and
@@ -153,4 +206,4 @@ def material(home, person, module, data, item, target, extension):
     by_ref = {r["id"]:r for r in refs}
     return current, {k:v for k,v in gathered.items() if v}, {
         f["id"]:[[aliases[r["path"]], r["start"], r["end"]] for ref_id in f["sourceRefIds"]
-                 for r in [by_ref[ref_id]]] for f in current["facts"]}
+                 for r in [by_ref[ref_id]]] for f in current["facts"]}, _external_paths(reader, target, current)

@@ -57,6 +57,17 @@ class PacketFixture(unittest.TestCase):
         return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(self.directory), *args],
                               check=True, capture_output=True, env=env).stdout.decode().strip()
 
+    def replace_source(self, path, source):
+        (self.directory / path).write_text(source)
+        self.git("add", path)
+        self.git("commit", "-qm", "synthetic source")
+        self.path = path
+        sha = self.git("rev-parse", "HEAD")
+        self.repo.refs[0]["sha"] = sha
+        self.file.update(path=path, commit=sha, sha=self.git("rev-parse", "HEAD:" + path),
+                         size=len(source.encode()), my_ranges=[[1,len(source.splitlines())]])
+        self.repo._path_maps.clear()
+
     def candidate(self, module="fe", var="api_calls", template="fe.api_url", kinds=("request",), *, role=None):
         sites = [dict(kind=kind, role=(role or kind) if i == 0 else kind, path=self.path, start=i+1,
                       end=i+1, unitId="unit"+str(i+1)) for i, kind in enumerate(kinds)]
@@ -158,3 +169,25 @@ class MaterialTests(PacketFixture):
         for line in ("// Author: Synthetic Contributor", "# Signed-off-by: Synthetic Contributor",
                      "/* Copyright 2026 Synthetic Contributor */"):
             self.assertNotIn("Synthetic Contributor", scrub(line))
+
+    def test_kubernetes_secret_anywhere_blocks_the_entire_generic_manifest(self):
+        from github_llm_client import GithubLLMError
+        for kind in ["kind: Secret", '"kind": "Secret"', "kind: 'SecretList'"]:
+            with self.subTest(kind=kind):
+                self.replace_source("resource.yaml", "apiVersion: v1\nkind: ConfigMap\n---\n"
+                                    + kind + "\nstringData:\n  signing-material: synthetic-short\n")
+                data, target = self.candidate()
+                with self.assertRaisesRegex(GithubLLMError, "^sensitive_source$"):
+                    self.build(data,target)
+
+    def test_inline_author_and_repository_fields_never_reach_request(self):
+        source = """const marker = 'safe';
+const meta = '{"author":"Synthetic Person","repository":"other-team/other-repo"}';
+"""
+        self.replace_source(self.path, source)
+        data,target = self.candidate()
+        wire = json.dumps(self.build(data,target).request.kwargs, ensure_ascii=False)
+        self.assertIn("const marker", wire)
+        self.assertNotIn("Synthetic Person", wire)
+        self.assertNotIn("other-team", wire)
+        self.assertNotIn("other-repo", wire)
