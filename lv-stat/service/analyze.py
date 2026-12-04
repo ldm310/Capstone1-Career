@@ -40,6 +40,7 @@ import ghapi as G  # noqa: E402
 import techtags  # noqa: E402  BRANCH_KEYS만 쓴다(맨 위가 순수: s2lib를 부르지 않는다)
 import defs  # noqa: E402  서비스 폴더의 defs.py(defs/ 폴더에는 __init__.py가 없어 이 모듈을 집는다)
 import lines  # noqa: E402  write_json(같은 폴더 임시 파일 → fsync → os.replace)만 쓴다
+import github_supplement  # noqa: E402
 import review_pipeline  # noqa: E402
 import member_evidence  # noqa: E402
 import repo_discovery  # noqa: E402
@@ -621,6 +622,8 @@ def phase2_source_digest(home, profile):
     paths = [Path('people.json'), person_path]
     if 'ruleRevision' in profile:
         paths.extend([Path(review_pipeline.SNAPSHOT), Path(review_pipeline.OBSERVATION)])
+    if (root / github_supplement.VERDICTS).exists():
+        paths.append(Path(github_supplement.VERDICTS))
     for key in keys:
         if not (root / 'repos' / key / '.git' / 'objects').is_dir():
             raise UserError(message)
@@ -736,7 +739,7 @@ def _rate_poll(home, progress, done, total):
 
 
 # ---------------- 계정 하나
-def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, defs_path=None):
+def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, defs_path=None, *, store_root=None):
     """기본 계정 작업(deadline=None)은 중단 뒤 재개할 수 있다. 명시적 epoch 마감은 기존 단계별 분석에 쓴다."""
     job_id = str(job.get('id') or '')
     if not UUID.fullmatch(job_id):
@@ -774,11 +777,16 @@ def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, de
             analyzed, index_failed = _index(home, login, entries, t0 + work * INDEX_SHARE, progress, notes)
         covered = _rules(home, None if full else deadline - 2 * FINISH_S, progress, notes)
         _drop_broken_vars(home, covered, notes)
+        supplement = None
+        if snapshot is not None and store_root is not None:
+            supplement = github_supplement.run(home, os.environ, progress, store_root=store_root)
         progress('계산', None, None)
         categories, variables, ai_tool = _finish(home, deadline, notes)
         profile = profile_v2(job, login, dict(found=len(repos), analyzed=analyzed, failed=clone_failed + index_failed,
                                               notes=notes),
                              categories, variables, ai_tool, D, 'running' if phase2 else 'skipped')
+        if supplement and supplement['status'] != 'disabled':
+            profile['githubSupplement'] = supplement
         try:
             evidence = member_evidence.build_member_evidence(home, profile, PID)
             if evidence is not None:
@@ -790,7 +798,12 @@ def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, de
         if snapshot is not None:
             profile['ruleRevision'] = snapshot['ruleRevision']
             failed = {key for key, extractor in VARS_OF.items() if extractor in covered}
-            profile['_reviewObservation'] = review_pipeline.collect(home, profile, snapshot, failed)
+            observation = review_pipeline.collect(home, profile, snapshot, failed)
+            profile['_reviewObservation'] = observation
+            if 'githubSupplement' in profile:
+                applied = sum(a['effect'] == 'applied' for a in observation['phase1ModelApplications'])
+                supplement['applied'] = applied
+                profile['labels'][1] = f'Haiku 보충 {applied}건 반영' if applied else 'Haiku 보충 반영 없음'
         if phase2:
             _write_phase2(home, job, profile, full=full)
             keep = True                      # 2단계가 이어 쓴다(지우는 것은 2단계)

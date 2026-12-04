@@ -63,7 +63,7 @@ def _answer(t, a, data):
     vid, template = t["var"], t["template"]
     option = _options().get((vid, template))
     if (not option or t.get("trace") == "no_trace" or a.get("variableId") != vid or a.get("optionId") != template
-            or a.get("source") not in ("admin", "auto") or a.get("verdict") == "needs_evidence"
+            or a.get("source") not in ("admin", "auto", "llm") or a.get("verdict") == "needs_evidence"
             or a.get("verdict") not in option["verdicts"]):
         return None
     facts, local = a.get("localFactIds"), a.get("localUnits")
@@ -112,6 +112,10 @@ def answers(data, accepted):
     return result
 
 
+def _source(sources):
+    return next(source for source in ("admin", "auto", "llm") if source in sources)
+
+
 def finish(data, out, accepted, used):
     targets = {t["target_id"]: t for t in out.get("s5_targets", ())}
     repo_sources = defaultdict(lambda: defaultdict(set))
@@ -129,17 +133,17 @@ def finish(data, out, accepted, used):
     for vid, by in repo_sources.items():
         v = out["variables"][vid]
         v["reviewSources"] = {rk: sorted(sources) for rk, sources in by.items()}
-        src = "admin" if any("admin" in sources for sources in by.values()) else "auto"
+        src = _source(set().union(*by.values()))
         if v.get("state") == "value_llm" or (v.get("value") is not None and not str(v.get("state")).startswith("unknown")):
             v["state"] = "value_" + src
         parent = vid.rpartition(".")[0]
         if parent in out["variables"] and out["variables"][parent].get("value") is not None:
             p = out["variables"][parent]
-            p["state"] = "value_admin" if src == "admin" or p["state"] == "value_admin" else "value_auto"
+            p["state"] = "value_" + _source({src, str(p["state"]).removeprefix("value_")})
         for rk, sources in by.items():
             item = v.get("by_repo", {}).get(rk)
             if isinstance(item, dict) and item.get("state") == "value_llm":
-                item["state"] = "value_" + ("admin" if "admin" in sources else "auto")
+                item["state"] = "value_" + _source(sources)
     out["reviewApplications"] = applications
     out["s5_targets"] = [t for t in out.get("s5_targets", ()) if t["target_id"] not in used]
     st = out.setdefault("stats", {})

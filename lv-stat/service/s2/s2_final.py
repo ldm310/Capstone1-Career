@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""lv-stat 스테이징 마무리: 추출기 결과(vars-*.json)를 LLM 답 없이 카테고리 모듈의 finalize로 마무리한다.
-2단계 S5 실행기(s2_s5.py)의 final 단계를 스테이징 서비스로 옮김(2026-11-27). LLM 보충은 끈다.
+"""lv-stat 스테이징 마무리. 추출 결과에 현재 범위의 검증된 판정을 반영한다.
+2단계 S5 실행기(s2_s5.py)의 final 단계를 스테이징 서비스로 옮김(2026-11-27).
 
 usage: python3 -I s2_final.py P01 [P02 ...]  → out/<pid>/final-<cat>.json (vars-<cat>.json마다)
 - 모듈마다 finalize(person, data, {})를 부른다(답 없음). 흔적 있는 대상은 답이 없으니 모듈이 '대기'로 둔다.
@@ -72,6 +72,11 @@ def final(pid):
             fin = (review.finalize(key, mod, original) if review is not None else mod.finalize(person, original, {}))
             drop_no_trace(fin)
             if review is not None:
+                if review.supplement is not None:
+                    policy['llm'] = 'Haiku 보충 반영 없음'
+                if any(a['source'] == 'llm' and a['effect'] == 'applied'
+                       for a in fin['reviewObservation']['applications']):
+                    policy['llm'] = 'Haiku 반영'
                 policy['pending'] = len(fin.get('s5_targets') or [])
             fin['s5_policy'] = policy
             text = json.dumps(fin, ensure_ascii=False, indent=1)

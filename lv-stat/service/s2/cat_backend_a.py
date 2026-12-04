@@ -1438,7 +1438,7 @@ def combine(pid, raw, answers, pw_mode='keep', ai_plan='B'):
                                 a['cls'] = 'llm_pw' if v.get('shape') == 'password_only' else 'llm_no'
                             else:
                                 a['cls'] = 'llm_unknown'
-                            if an.get('source') in ('admin', 'auto'):
+                            if an.get('source') in ('admin', 'auto', 'llm'):
                                 a['source'] = an['source']
                                 a['cls'] = {'llm_ex': 'ex_review', 'llm_yes': 'num',
                                             'llm_pw': 'pw_only', 'llm_no': 'den'}[a['cls']]
@@ -1704,7 +1704,7 @@ def build(person, raw, info, gate_targets, answers):
     all_apis = [a for rk, per in items['SEC4'].items() for a in per.get('apis', [])] if items.get('SEC4') else []
     s4k = sec4_score(all_apis, 'keep')
     s4d = sec4_score(all_apis, 'drop')
-    reviewed = any(a.get('source') in ('admin', 'auto') for a in answers.values())
+    reviewed = any(a.get('source') in ('admin', 'auto', 'llm') for a in answers.values())
     if items.get('SEC4'):
         st = 'value_llm' if any(a['cls'].startswith('llm_') for a in all_apis) else 'value_rule'
         if s4k['den'] == 0 and s4k['pending'] == 0:

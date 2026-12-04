@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+from github_llm_verdict import VERDICTS, bind_models
 from lines import write_json
-from review_evidence import CATEGORIES, bind, bind_subset, observe
+from review_evidence import CATEGORIES, _digest, bind, bind_subset, observe
 
 SNAPSHOT = "review-snapshot.json"
 OBSERVATION = "review-observation.json"
@@ -23,9 +24,21 @@ def load(path):
 class Finalizer:
     """실제 추출 통과마다 현재 사람의 원자료를 다시 읽고 적용 전 근거를 보관한다."""
 
-    def __init__(self, home, person, snapshot):
+    def __init__(self, home, person, snapshot, resolve=None):
         self.person = person
         self.snapshot = snapshot
+        self.resolve = resolve
+        self.records = {}
+        self.supplement = None
+        if resolve is None:
+            try:
+                verdicts = load(Path(home) / VERDICTS)
+            except (ValueError, OSError):
+                verdicts = None
+            if (isinstance(verdicts, dict) and verdicts.get("snapshotDigest") == _digest(snapshot)
+                    and isinstance(verdicts.get("records"), dict)):
+                self.supplement = verdicts.get("summary")
+                self.records = verdicts["records"]
         people = load(Path(home) / "people.json")
         metadata = next(row for row in people if row["pid"] == "P01")
         self.index = {k: snapshot[k] for k in ("jobId", "memberId", "accountKey")}
@@ -43,19 +56,27 @@ class Finalizer:
             self.full_items = [i for i in original["items"] if "context" in i]
         self.backend_a = None
 
-    def _bind(self, key, data):
+    def _bind(self, key, data, *, gates_only=False):
         items = observe(self.person, key, data, self.index)
         decisions = self.snapshot["decisions"]
         accepted = (bind(items, decisions) if self.full_items is None else
                     bind_subset(items, self.full_items, decisions))
+        pending = [i for i in items if i["targetId"] not in accepted
+                   and (not gates_only or i["observedVariable"] == "backend.gate")]
+        if self.resolve is not None:
+            accepted.update(self.resolve(key, data, pending, accepted))
+        elif self.records:
+            accepted.update(bind_models(pending, self.records, self.full_items))
         return items, accepted
 
     def finalize(self, key, module, data):
         if key == "backend_b" and self.backend_a is not None:
             data = module.prepare_review_gate(self.person, data, self.backend_a)
-        items, accepted = self._bind(key, data)
-        if key == "backend_a" and accepted:
-            data = module.prepare_review_gate(self.person, data, accepted)
+        scanning_gate = key == "backend_a" and self.resolve is not None
+        items, accepted = self._bind(key, data, gates_only=scanning_gate)
+        if key == "backend_a" and (scanning_gate or accepted):
+            if accepted:
+                data = module.prepare_review_gate(self.person, data, accepted)
             items, accepted = self._bind(key, data)
         final = module.apply_reviews(self.person, data, accepted)
         if key == "backend_a":
@@ -72,6 +93,8 @@ class Finalizer:
             if app["effect"] == "applied" and tid in remaining:
                 item["hasRemainingCandidates"] = True
             row = dict(itemId=item["itemId"], **{k: app[k] for k in ("decisionId", "revision", "source", "effect")})
+            if app["source"] == "llm":
+                row.update(variableId=item["observedVariable"], optionId=item["optionId"])
             if self.full_items is not None and "fullItemId" in accepted[tid]:
                 row["fullItemId"] = accepted[tid]["fullItemId"]
             applications.append(row)
@@ -133,7 +156,8 @@ def collect(home, profile, snapshot, failed_extractors):
     observation = {k: snapshot[k] for k in ("jobId", "memberId", "catalogRevision", "ruleRevision")}
     observation.update(schema="lv-review-observation/1", analyzedAt=profile["analyzedAt"], phase2=profile["phase2"],
                        summary=[dict(category=c, unknown=v["unknown"]) for c, v in profile["categories"].items()],
-                       items=items, phase1Applications=applications, applications=[])
+                       items=items, phase1Applications=[a for a in applications if a["source"] != "llm"], applications=[],
+                       phase1ModelApplications=[a for a in applications if a["source"] == "llm"], modelApplications=[])
     write_json(Path(home) / OBSERVATION, observation)
     return observation
 
@@ -158,7 +182,7 @@ def scope_result(home, pid, units):
         record = load(Path(home) / "out" / pid / ("final-" + module + ".json"))
         for app in record["reviewObservation"]["applications"]:
             if "fullItemId" in app:
-                row = {k: app[k] for k in ("decisionId", "revision", "source", "effect")}
+                row = {k: v for k, v in app.items() if k not in ("itemId", "fullItemId")}
                 applied.append(dict(row, itemId=app["fullItemId"]))
     return dict(units=sorted(units), applications=applied)
 
@@ -171,7 +195,7 @@ def publish_phase2(home, profile_path, profile, state, issues, tags, completed):
     if (not observation or profile.get("ruleRevision") != snapshot["ruleRevision"]
             or observation["analyzedAt"] != profile["analyzedAt"] or profile["jobId"] != snapshot["jobId"]):
         raise ValueError("게시한 프로필과 고정 관측이 다름")
-    candidates = observation["phase1Applications"]
+    candidates = observation["phase1Applications"] + observation.get("phase1ModelApplications", [])
     observation.update(phase2=state, applications=[dict(a) for a in candidates] if state == "done" else [],
                        scopeApplications=[])
     by_id = {i["itemId"]: i for i in observation["items"]}
@@ -205,6 +229,10 @@ def publish_phase2(home, profile_path, profile, state, issues, tags, completed):
                     affected = any(u["repo"] in {s.split("/", 1)[0] for s in scope} for u in original["localUnits"])
                 if affected:
                     app["effect"] = "needsEvidence"
+    for all_rows, model_rows in (("applications", "modelApplications"), ("scopeApplications", "scopeModelApplications")):
+        rows = observation[all_rows]
+        observation[model_rows] = [a for a in rows if a["source"] == "llm"]
+        observation[all_rows] = [a for a in rows if a["source"] != "llm"]
     observation["items"] = list(by_id.values())
     if profile_path is None:
         # 계정 전체 작업은 프로필과 최종 관측을 모두 완성한 뒤 작업자가 게시한다.

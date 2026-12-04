@@ -38,6 +38,7 @@ import fcntl
 import logging
 import math
 import os
+from pathlib import Path
 import platform
 import re
 import shutil
@@ -308,7 +309,8 @@ def _calculate(dirs, home, request, deadline, progress, analyze_fn):
     profile = phase2._profile_of(draft_path, request['id'], state) if private(state) else None
     if profile is None:
         if analyze_fn is None:
-            profile = A.analyze(request, dirs.work, deadline, progress, phase2=True)
+            profile = A.analyze(request, dirs.work, deadline, progress, phase2=True,
+                                store_root=Path(dirs.root) / 'github-llm')
         else:
             profile = analyze_fn(request, dirs.work, deadline, progress)
         state = read_json(state_path) if full else None

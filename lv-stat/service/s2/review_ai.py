@@ -369,7 +369,7 @@ def reviewed(data, accepted, finalize, person, limits, is_example):
     for t in targets:
         tid, vid = t["target_id"], "ai." + t["var"]
         choice = accepted.get(tid)
-        if not isinstance(choice, dict) or choice.get("source") not in ("admin", "auto"):
+        if not isinstance(choice, dict) or choice.get("source") not in ("admin", "auto", "llm"):
             pending.append(t)
             continue
         rec = variables.get(vid)
@@ -381,8 +381,12 @@ def reviewed(data, accepted, finalize, person, limits, is_example):
         known_pairs = (t.get("review") or {}).get("pairs", {})
         if not applied or (rows and known_pairs.keys() - accepted_units):
             pending.append(t)
-        if applied and rows:
-            rec["state"] = "value_rule"
+        if applied:
+            sources = rec.setdefault("reviewSources", [])
+            if choice["source"] not in sources:
+                sources.append(choice["source"])
+            if rows:
+                rec["state"] = "value_llm" if set(sources) == {"llm"} else "value_rule"
     out["s5_targets"] = pending
     waiting = Counter("ai." + t["var"] for t in pending)
     omitted = stats.get("reviewOmitted")

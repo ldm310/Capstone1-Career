@@ -51,7 +51,8 @@ def _match(regex, value):
 
 
 def safe_path(path):
-    if not isinstance(path, str) or not 1 <= len(path) <= 480:
+    from github_llm_material import protected_path
+    if not isinstance(path, str) or not 1 <= len(path) <= 480 or protected_path(path):
         return False
     parts = path.split("/")
     if any(p in ("", ".", "..") or not _match(PATH_PART, p) or BLOCK_PATH.search(p)

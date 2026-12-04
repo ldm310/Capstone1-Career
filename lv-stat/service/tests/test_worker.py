@@ -962,7 +962,7 @@ class Phase2ScheduleTest(Base):
         return label
 
     def fake_analyze(self, request, work_root, deadline, progress, **kw):
-        self.assertEqual(kw, {"phase2": True})
+        self.assertEqual(kw, {"phase2": True, "store_root": worker.Path(self.root) / "github-llm"})
         label = self.label[request["id"]]
         self.step("1:" + label)
         home = os.path.join(work_root, request["id"])

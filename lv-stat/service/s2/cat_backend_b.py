@@ -2312,7 +2312,8 @@ def compute(data, answers, reviewing=False):
                 v['value'], v['state'] = 0, 'value_rule'
             continue
         num, den, unc, wait = _ratio_eval(v['_units'], answers)
-        llm = sum(1 for u in v['_units'] if u.get('llm'))
+        llm = sum(1 for u in v['_units'] if u.get('llm') or
+                  (u.get('source') == 'llm' and u['rule'] in ('pass', 'fail')))
         v['ratio'].update(num=num, den=den, unknown_failed=unc, waiting=wait, from_llm=llm, near_edge=den > 2 and abs(num * 2 - den) <= 2)
         p = half_pass(num, den)
         if den == 0 and not wait:
