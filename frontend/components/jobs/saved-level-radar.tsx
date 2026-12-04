@@ -3,6 +3,7 @@ import {
   visibleSkillCategories as skillCategories,
   hasVisibleSkillCategory,
 } from "@/lib/skill-categories";
+import { formatPostingLv, postingLv, postingLvMax } from "@/lib/job-evidence";
 import type { DisplayPostingRow, PublicPostingLevels } from "@/types/lv-public";
 import type { LvCategoryCode } from "@/types/lv-stat";
 import type { LvReference } from "@/types/posting-level";
@@ -10,9 +11,11 @@ import { RadarAxisHighlight, RadarPoint } from "./radar-point";
 
 // 2판 답의 파란 선: 그 공고에 지원한 다른 회원(3명 이상)의 축마다 평균(약속 C5). 3명이 안 되면 답에 없다.
 const competitorLabel = "경쟁자 평균";
-const noCompetitors = "경쟁자가 3명 이상이면 비교선이 보입니다";
+const noCompetitors =
+  "평가 가능한 지원자가 3명 이상이면 경쟁자 평균이 표시됩니다.";
+const lvTicks = [1, 2, 3, 4, postingLvMax];
 
-// 레이더 축 하나: 카테고리와 내 값·비교 값(0~100).
+// 레이더 축 하나: 카테고리와 내 LV, 비교 LV (0–5).
 type Axis = (typeof skillCategories)[number] & {
   mine: number | null;
   lines: number;
@@ -28,12 +31,13 @@ function answerAxes(
     const code = category.code as LvCategoryCode;
     const axis = lineAxes[code];
     if (!axis) return [];
+    const average = reference?.axes[code];
     return [
       {
         ...category,
-        mine: axis.score,
+        mine: postingLv(axis.score),
         lines: axis.lines,
-        reference: reference?.axes[code] ?? null,
+        reference: average == null ? null : postingLv(average),
       },
     ];
   });
@@ -55,12 +59,16 @@ function rowAxes(levels: DisplayPostingRow[]): Axis[] {
     return [
       {
         ...category,
-        mine: items.reduce((sum, row) => sum + row.score, 0) / items.length,
+        mine: postingLv(
+          items.reduce((sum, row) => sum + row.score, 0) / items.length,
+        ),
         lines: items.length,
         reference:
           references.length === items.length
-            ? references.reduce((sum, row) => sum + row.referenceScore!, 0) /
-              references.length
+            ? postingLv(
+                references.reduce((sum, row) => sum + row.referenceScore!, 0) /
+                  references.length,
+              )
             : null,
       },
     ];
@@ -122,7 +130,7 @@ export function SavedLevelRadar({
           <p>
             {pending
               ? "공고에서 요구하는 역량"
-              : "카테고리별 역량 문장 LV 평균, 0–100"}
+              : "카테고리별 역량 문장 LV 평균, 0–5"}
           </p>
         )}
       </div>
@@ -174,7 +182,7 @@ export function SavedLevelRadar({
   const polygon = (value: (axis: (typeof axes)[number]) => number) =>
     axes
       .map((axis, index) => {
-        const p = point(index, (value(axis) / 100) * 118);
+        const p = point(index, (value(axis) / postingLvMax) * 118);
         return `${p.x},${p.y}`;
       })
       .join(" ");
@@ -182,7 +190,7 @@ export function SavedLevelRadar({
     .map((axis) =>
       axis.mine === null
         ? axis.name
-        : `${axis.name}: 내 LV ${axis.mine.toFixed(1)}${hasReference ? `, ${referenceLabel} LV ${axis.reference!.toFixed(1)}` : ""}`,
+        : `${axis.name}: 내 LV ${formatPostingLv(axis.mine)}${hasReference ? `, ${referenceLabel} LV ${formatPostingLv(axis.reference!)}` : ""}`,
     )
     .join(". ");
   return (
@@ -214,12 +222,12 @@ export function SavedLevelRadar({
         >
           <title>공고별 LV 비교</title>
           <desc>{description}</desc>
-          {[20, 40, 60, 80, 100]
+          {lvTicks
             .map((tick) => (
               <polygon
                 key={tick}
                 points={polygon(() => tick)}
-                fill={tick === 100 ? "#f7f9ff" : "none"}
+                fill={tick === postingLvMax ? "#f7f9ff" : "none"}
                 stroke="#dce4ef"
               />
             ))
@@ -265,11 +273,11 @@ export function SavedLevelRadar({
               </g>
             );
           })}
-          {[20, 40, 60, 80, 100].map((tick) => (
+          {lvTicks.map((tick) => (
             <text
               key={tick}
               x="266"
-              y={203 - (tick / 100) * 118}
+              y={203 - (tick / postingLvMax) * 118}
               fontSize="9"
               fill="#536278"
             >
@@ -315,7 +323,7 @@ export function SavedLevelRadar({
                 ? []
                 : [{ kind: "mine", score: axis.mine, color: "#479b45" }]),
             ].map((series) => {
-              const p = point(index, (series.score / 100) * 118);
+              const p = point(index, (series.score / postingLvMax) * 118);
               return (
                 <RadarPoint
                   key={`${axis.code}-${series.kind}`}
@@ -332,22 +340,51 @@ export function SavedLevelRadar({
           )}
         </svg>
       ) : (
-        <p className="personal-comparison-note">
-          {axes.map((axis, index) => (
-            <span
+        <ul className="saved-level-bars" aria-label="카테고리별 LV">
+          {axes.map((axis) => (
+            <li
               key={axis.code}
               data-analysis-axis={axis.code}
               data-highlighted={primary?.code === axis.code || undefined}
             >
-              {index > 0 && ",  "}
-              {axis.name}
-              {axis.mine !== null && ` LV ${axis.mine.toFixed(1)}`}
-              {lineAxes &&
-                hasReference &&
-                ` (${competitorLabel} ${axis.reference!.toFixed(1)})`}
-            </span>
+              <h5>{axis.name}</h5>
+              {axis.mine === null && (
+                <p className="saved-level-hint">평가 대기</p>
+              )}
+              {[
+                { kind: "mine", label: "내 LV", score: axis.mine },
+                ...(hasReference
+                  ? [
+                      {
+                        kind: "reference",
+                        label: referenceLabel,
+                        score: axis.reference,
+                      },
+                    ]
+                  : []),
+              ].map(({ kind, label, score }) =>
+                score === null ? null : (
+                  <div className="saved-level-bar-row" key={kind}>
+                    <span aria-hidden="true">{label}</span>
+                    <div
+                      className={`saved-level-meter ${kind}`}
+                      role="meter"
+                      aria-label={`${axis.name} ${label}`}
+                      aria-valuemin={0}
+                      aria-valuemax={postingLvMax}
+                      aria-valuenow={score}
+                    >
+                      <span
+                        style={{ width: `${(score / postingLvMax) * 100}%` }}
+                      />
+                    </div>
+                    <strong aria-hidden="true">{formatPostingLv(score)}</strong>
+                  </div>
+                ),
+              )}
+            </li>
           ))}
-        </p>
+        </ul>
       )}
       {primary && (
         <div className="posting-competency-highlight">

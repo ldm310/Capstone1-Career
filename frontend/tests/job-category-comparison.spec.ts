@@ -46,8 +46,20 @@ async function account(
   await page.route("**/api/growth", (route) =>
     route.fulfill({ json: { growth: { reviews: [], tasks: [] } } }),
   );
+  await page.route("**/api/jobs/keywords?**", (route) =>
+    route.fulfill({
+      json: {
+        source: "EXAMPLE",
+        version: examples.version,
+        keywords: examples.examples,
+      },
+    }),
+  );
+  await page.route("**/api/jobs/focus?**", (route) =>
+    route.fulfill({ json: { items: [] } }),
+  );
   await page.route("**/api/jobs/my-levels?**", (route) =>
-    route.fulfill({ status: 503, json: { error: "Not configured" } }),
+    route.fulfill({ status: 503, json: { error: "사용자 LV 저장소 미연결" } }),
   );
 }
 
@@ -157,10 +169,10 @@ test("exact confirmed sentence LV is visible on a chart point", async ({
   );
   await page.goto(analysis);
   const point = page.locator(
-    '.radar-point[aria-label="데이터베이스: 내 LV 72"]',
+    '.radar-point[aria-label="데이터베이스: 내 LV 3.6"]',
   );
   await point.focus();
-  await expect(point.getByRole("tooltip")).toContainText("내 LV 72");
+  await expect(point.getByRole("tooltip")).toContainText("내 LV 3.6");
   await point.press("Escape");
   await expect(point.getByRole("tooltip")).toHaveCount(0);
 });

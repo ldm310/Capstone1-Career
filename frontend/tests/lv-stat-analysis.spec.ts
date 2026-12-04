@@ -1986,8 +1986,10 @@ test.describe("analysis screen", () => {
       "infinite",
     );
     const description =
-      "프로그래밍 언어 활용: 내 LV 40.0, 경쟁자 평균 LV 50.0. 백엔드 개발: 내 LV 30.0, 경쟁자 평균 LV 45.0. " +
-      "데이터베이스: 내 LV 60.0, 경쟁자 평균 LV 41.0. 인프라·배포·운영: 내 LV 20.0, 경쟁자 평균 LV 30.0";
+      "프로그래밍 언어 활용: 내 LV 2.0, 경쟁자 평균 LV 2.5. 백엔드 개발: 내 LV 1.5, 경쟁자 평균 LV 2.25. " +
+      "데이터베이스: 내 LV 3.0, 경쟁자 평균 LV 2.05. 인프라·배포·운영: 내 LV 1.0, 경쟁자 평균 LV 1.5";
+    await expect(card).toContainText("0–5");
+    await expect(radar.locator(":scope > text")).toHaveText(["1", "2", "3", "4", "5"]);
     await expect(radar).toHaveAttribute("aria-label", description);
     await expect(radar.locator("desc")).toHaveText(description);
     for (const series of ["mine", "reference"])
@@ -1999,7 +2001,7 @@ test.describe("analysis screen", () => {
     // 파란 선의 점 이름(점에 마우스를 올리거나 선택하면 보이는 글).
     await expect(
       radar.locator(
-        '.radar-point[aria-label="데이터베이스: 경쟁자 평균 LV 41"]',
+        '.radar-point[aria-label="데이터베이스: 경쟁자 평균 LV 2.05"]',
       ),
     ).toHaveCount(1);
     await expect(card.locator(".saved-level-legend span")).toHaveText([
@@ -2009,7 +2011,7 @@ test.describe("analysis screen", () => {
     await expect(card).not.toContainText(internalDetails);
     await expect(card).not.toContainText("(더미)");
     await expect(card).not.toContainText(
-      "경쟁자가 3명 이상이면 비교선이 보입니다",
+      "평가 가능한 지원자가 3명 이상이면 경쟁자 평균이 표시됩니다.",
     );
     expect(calls.versions).toEqual([examples.version]);
   });
@@ -2075,7 +2077,9 @@ test.describe("analysis screen", () => {
         '[data-series="reference"], [data-series-point="reference"]',
       ),
     ).toHaveCount(0);
-    await expect(card).toContainText("경쟁자가 3명 이상이면 비교선이 보입니다");
+    await expect(card).toContainText(
+      "평가 가능한 지원자가 3명 이상이면 경쟁자 평균이 표시됩니다.",
+    );
     await expect(card.locator(".saved-level-legend")).not.toContainText(
       "경쟁자",
     );
@@ -2242,32 +2246,65 @@ test.describe("analysis screen", () => {
     );
   });
 
-  test("an analysis that scores only two categories shows both sets of scores in text", async ({
+  test("an analysis with two categories shows comparison bars and keeps the user's bars when no average is available", async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 390, height: 950 });
     const sentences = [
       { id: "synthetic-l", text: "합성 문장 하나", codes: ["L"] },
       { id: "synthetic-b", text: "합성 문장 둘", codes: ["B"] },
     ];
-    await analyzedMemberOn(page, sentences, {
+    const result = lvAnswer({
+      axes: {
+        L: { score: 50, lines: 1, unknownLines: 0 },
+        B: { score: 40, lines: 1, unknownLines: 0 },
+      },
+      unknownAxes: {},
+      reference: { kind: "APPLIED_MEMBERS", count: 3, axes: { L: 55, B: 45 } },
+    });
+    const { answer } = await analyzedMemberOn(page, sentences, {
       status: 200,
-      json: lvAnswer({
-        axes: {
-          L: { score: 50, lines: 1, unknownLines: 0 },
-          B: { score: 40, lines: 1, unknownLines: 0 },
-        },
-        unknownAxes: {},
-        reference: { kind: "APPLIED_MEMBERS", count: 3, axes: { L: 55, B: 45 } },
-      }),
+      json: result,
     });
     await page.goto(postingStats);
     const card = page.locator(".saved-level-radar");
-    await expect(card).toContainText(
-      "프로그래밍 언어 활용 LV 50.0 (경쟁자 평균 55.0), 백엔드 개발 LV 40.0 (경쟁자 평균 45.0)",
-    );
+    const meter = (name: string) =>
+      card.getByRole("meter", { name, exact: true });
+    for (const [name, value] of [
+      ["프로그래밍 언어 활용 내 LV", "2.5"],
+      ["프로그래밍 언어 활용 경쟁자 평균", "2.75"],
+      ["백엔드 개발 내 LV", "2"],
+      ["백엔드 개발 경쟁자 평균", "2.25"],
+    ]) {
+      await expect(meter(name)).toHaveAttribute("aria-valuemax", "5");
+      await expect(meter(name)).toHaveAttribute("aria-valuenow", value);
+    }
+    await expect(
+      card.getByText("경쟁자 평균(3명)", { exact: true }),
+    ).toBeVisible();
     await expect(card).not.toContainText(internalDetails);
     await expect(card).not.toContainText("(더미)");
     await expect(page.getByTestId("saved-level-radar")).toHaveCount(0);
     await expect(page.getByText(unregistered)).toHaveCount(0);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+
+    answer({ status: 200, json: { ...result, reference: null } });
+    await page.reload();
+    await expect(meter("프로그래밍 언어 활용 내 LV")).toHaveAttribute(
+      "aria-valuenow",
+      "2.5",
+    );
+    await expect(meter("백엔드 개발 내 LV")).toHaveAttribute(
+      "aria-valuenow",
+      "2",
+    );
+    await expect(card.getByRole("meter", { name: /경쟁자 평균/ })).toHaveCount(
+      0,
+    );
+    await expect(card).toContainText(
+      "평가 가능한 지원자가 3명 이상이면 경쟁자 평균이 표시됩니다.",
+    );
   });
 });

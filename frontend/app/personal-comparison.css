@@ -507,6 +507,66 @@
 .saved-level-legend .mine {
   background: #479b45;
 }
+.saved-level-bars {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0;
+  padding: 0;
+  list-style: none;
+}
+.saved-level-bars li {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid #dce6ef;
+  border-radius: 10px;
+  background: #fff;
+}
+.saved-level-bars li[data-highlighted="true"] {
+  border-color: #a8cedf;
+  background: #edf7fb;
+}
+.saved-level-bars h5 {
+  margin: 0 0 8px;
+  color: #274d66;
+  font-size: 14px;
+  font-weight: 650;
+}
+.saved-level-bar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 6.5rem) minmax(0, 1fr) 4.5ch;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #43566d;
+}
+.saved-level-bar-row + .saved-level-bar-row {
+  margin-top: 6px;
+}
+.saved-level-bar-row strong {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.saved-level-meter {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #dce8ef;
+}
+.saved-level-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #479b45;
+}
+.saved-level-meter.reference > span {
+  background: #3973eb;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .saved-level-meter > span {
+    transform-origin: left center;
+    animation: posting-bar-in 550ms ease-out both;
+  }
+}
 .saved-level-labels {
   margin: 4px 0 0;
   font-size: 13px;
