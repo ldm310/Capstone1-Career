@@ -112,15 +112,14 @@ test("unscored findings remain evidence coverage and the long keyword list is re
 }) => {
   await account(page, true, myWorkspace);
   await page.goto(analysis);
-  await expect(page.locator(".personal-comparison-footer")).toContainText(
-    "자료 추가",
-  );
-  await expect(page.locator(".personal-comparison-footer")).not.toContainText(
-    "분석 자료 1개",
-  );
   await expect(page.locator(".personal-radar-card")).toContainText(
     "LV, 합격 점수가 아닙니다",
   );
+  await expect(
+    page
+      .locator(".personal-job-comparison")
+      .getByRole("link", { name: "자료 추가", exact: true }),
+  ).toHaveCount(0);
   await expect(
     page.locator(
       ".personal-keyword-list, .personal-keyword-level, .personal-keyword-evidence",

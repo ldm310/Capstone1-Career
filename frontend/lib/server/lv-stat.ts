@@ -123,7 +123,8 @@ export async function isRemovedAnalysisProfile(
   subject: string,
   jobId: string,
 ) {
-  return (await readRemoval(ns, subject))?.profileId === jobId;
+  const removal = await readRemoval(ns, subject);
+  return removal?.profileId === jobId || removal?.jobId === jobId;
 }
 
 // The worker only reads job files with UUID names. Write job and deletion
@@ -198,7 +199,7 @@ export async function createJob(request: {
         (await readProfile(namespace, subjectId))
       )
         throw new LvStatError(
-          "등록 상태가 바뀌었어요. 현재 분석이 끝난 뒤 다시 시도해 주세요.",
+          "등록 상태가 바뀌었어요. 화면을 확인하고 다시 시도해 주세요.",
           409,
         );
       const job: LvJob = { ...current, login, input };
@@ -301,20 +302,6 @@ export async function deleteAnalysis(
     );
     const job = mostRecentJob(jobs, Number.NEGATIVE_INFINITY);
     const profile = await readProfile(namespace, subjectId);
-    if (
-      jobs.some(
-        (request) =>
-          request.status === "running" ||
-          (request.status === "queued" &&
-            (request.id !== analysisId || request.startedAt || profile)),
-      ) ||
-      (profile?.schema === "lv-stat-profile/2" && profile.phase2 === "running")
-    )
-      throw new LvStatError(
-        "분석이 끝난 뒤 GitHub 링크를 삭제할 수 있어요.",
-        409,
-      );
-
     const selected = job?.id ?? profile?.jobId;
     let removal = previous;
     if (selected === analysisId) {
@@ -344,7 +331,10 @@ export async function deleteAnalysis(
     await rm(profileFile(namespace, subjectId), { force: true });
     if (removal.jobId)
       await rm(path.join(jobsDir(), `${removal.jobId}.json`), { force: true });
-    purgeDetailJobs(lvDataDir(), profileKey(namespace, subjectId));
+    // The detail queue requires POSIX ownership and modes. Windows still
+    // removes the profile, which makes its detail results unreachable.
+    if (process.getuid)
+      purgeDetailJobs(lvDataDir(), profileKey(namespace, subjectId));
   });
 }
 

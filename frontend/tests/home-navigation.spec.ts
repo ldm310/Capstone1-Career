@@ -102,6 +102,38 @@ test("clouds share a 5 second clock across intro and home and support pause", as
   await expect(home).not.toHaveAttribute("data-cloud-index", paused!);
 });
 
+test("jobs and analysis use the home cloud photo as a page backdrop", async ({
+  page,
+}) => {
+  await mockPublicJobs(page);
+  await page.goto("/#market-preview");
+  const homeCloud = await page
+    .locator(".home-sky-photo .is-active")
+    .evaluate((slide) => getComputedStyle(slide).backgroundImage);
+  expect(homeCloud).toContain("/images/career-sky.jpg");
+
+  for (const [path, width] of [
+    ["/jobs", 1440],
+    ["/jobs?job=fixture-0&view=stats", 1440],
+    ["/analysis", 390],
+    ["/comparison", 390],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(path);
+    const shell = page.locator(".feature-site");
+    await expect(shell).toBeVisible();
+    const backdrop = await shell.evaluate((element) => {
+      const style = getComputedStyle(element, "::before");
+      return { photo: style.backgroundImage, position: style.position };
+    });
+    expect(backdrop.photo).toContain(homeCloud);
+    expect(backdrop.position).toBe("fixed");
+    await expect(
+      page.getByRole("dialog", { name: "Career 시작 화면" }),
+    ).toHaveCount(0);
+  }
+});
+
 test("reduced motion starts paused and failed cloud images keep original fallback", async ({
   page,
 }) => {

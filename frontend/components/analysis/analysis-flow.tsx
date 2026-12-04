@@ -59,25 +59,26 @@ export function AnalysisFlow({
   const heading = useRef<HTMLHeadingElement>(null);
   const done = sources.filter((source) => source.state === "done").length;
   const completedPdfs = done || savedPdfCount;
-  const useDefaultView = preferSavedResult && view === null;
-  const checkingSavedResult =
-    useDefaultView &&
+  const checkingSavedAnalysis =
+    preferSavedResult &&
+    view !== "progress" &&
     (access === "checking" || (access === "member" && github.checking));
-  const hasSavedResult =
-    Boolean(github.result && !github.busy) || savedPdfCount > 0;
   const progressView =
     view === "progress" ||
-    checkingSavedResult ||
-    (useDefaultView &&
+    checkingSavedAnalysis ||
+    (preferSavedResult &&
       access === "member" &&
       sources.length === 0 &&
-      hasSavedResult);
+      (github.busy ||
+        github.result !== null ||
+        github.failedJob !== null ||
+        savedPdfCount > 0));
 
   useEffect(() => {
-    if (progressView && !checkingSavedResult) heading.current?.focus();
-  }, [progressView, checkingSavedResult]);
+    if (progressView && !checkingSavedAnalysis) heading.current?.focus();
+  }, [progressView, checkingSavedAnalysis]);
 
-  function openView(nextView: "progress" | "input" | null) {
+  function openView(nextView: "progress" | null) {
     // Keep selected File objects and the GitHub polling state across the view change.
     const destination = new URL(window.location.href);
     if (destination.searchParams.get("view") === nextView) return;
@@ -198,7 +199,7 @@ export function AnalysisFlow({
     const member = access === "member";
     const pdfComplete = completedPdfs > 0 && done === sources.length;
     const working =
-      checkingSavedResult ||
+      checkingSavedAnalysis ||
       access === "checking" ||
       (member &&
         (busy || github.busy || (github.checking && sources.length === 0)));
@@ -215,7 +216,7 @@ export function AnalysisFlow({
     const failed =
       !working && !showLogin && Boolean(error || githubFailure || githubError);
     let title = "분석할 자료를 선택해 주세요";
-    if (checkingSavedResult) title = "분석 상태 확인 중";
+    if (checkingSavedAnalysis) title = "분석 상태 확인 중";
     else if (working) title = "분석 진행 중";
     else if (showLogin) title = "분석 결과를 보려면 로그인해 주세요";
     else if (failed) {
@@ -271,7 +272,7 @@ export function AnalysisFlow({
               </p>
             )}
             {member &&
-              !checkingSavedResult &&
+              !checkingSavedAnalysis &&
               !github.busy &&
               !github.result &&
               !busy &&
@@ -336,13 +337,18 @@ export function AnalysisFlow({
               <Link className="analysis-primary analysis-home-link" href="/">
                 홈 화면 가기
               </Link>
+            ) : preferSavedResult ? (
+              <Link
+                className="analysis-primary analysis-home-link"
+                href="/analysis"
+              >
+                자료 입력으로
+              </Link>
             ) : (
               <button
                 type="button"
                 className="analysis-primary analysis-home-link"
-                onClick={() =>
-                  openView(preferSavedResult && hasSavedResult ? "input" : null)
-                }
+                onClick={() => openView(null)}
               >
                 자료 입력으로
               </button>

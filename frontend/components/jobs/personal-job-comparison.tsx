@@ -640,11 +640,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
               <p>GitHub 링크 또는 PDF 이력서를 등록해 주세요.</p>
               <Link href="/analysis">자료 등록, 분석</Link>
             </div>
-          ) : (
-            <div className="personal-comparison-footer">
-              <Link href="/analysis">자료 추가</Link>
-            </div>
-          )}
+          ) : null}
           {current.keywordError && !fromAnalysis && (
             <p className="personal-comparison-note" role="status">
               {current.keywordError} <button onClick={retry}>다시 확인</button>

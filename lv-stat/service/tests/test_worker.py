@@ -364,6 +364,49 @@ class QueueTest(Base):
 
 
 class ProcessTest(Base):
+    def test_canceled_running_job_cannot_publish_or_recreate_its_request(self):
+        job = new_job()
+        name = self.put(job)
+        home = os.path.join(self.dirs.work, job['id'])
+        os.mkdir(home)
+
+        def analyze(request, *_):
+            deleted = os.path.join(self.root, 'deleted')
+            os.mkdir(deleted)
+            worker.write_json(os.path.join(deleted, KEY_USER_1 + '.json'), {
+                'through': int(worker._created(job) * 1000),
+                'jobId': job['id'], 'analysisId': job['id'], 'profileId': None,
+            })
+            os.remove(os.path.join(self.dirs.jobs, name))
+            return fake_profile(request)
+
+        worker.process(self.dirs, name, job, 20, analyze_fn=analyze)
+        self.assertFalse(os.path.exists(home))
+        self.assertFalse(os.path.exists(os.path.join(self.dirs.jobs, name)))
+        self.assertEqual(os.listdir(self.dirs.profiles), [])
+
+    def test_cancel_interrupts_wait_without_publishing(self):
+        job = new_job()
+        name = self.put(job)
+        returned = []
+
+        def waiting(request, *_args, **_kwargs):
+            deleted = os.path.join(self.root, 'deleted')
+            os.mkdir(deleted)
+            worker.write_json(os.path.join(deleted, KEY_USER_1 + '.json'), {
+                'through': int(worker._created(job) * 1000),
+                'jobId': job['id'], 'analysisId': job['id'], 'profileId': None,
+            })
+            time.sleep(0.25)
+            returned.append(True)
+            return fake_profile(request)
+
+        with mock.patch.object(worker.A, 'analyze', waiting), mock.patch.object(worker, 'POLL_S', 0.05):
+            worker.process(self.dirs, name, job)
+        self.assertEqual(returned, [])
+        self.assertEqual(os.listdir(self.dirs.jobs), [])
+        self.assertEqual(os.listdir(self.dirs.profiles), [])
+
     def test_explicit_worker_deadline_refuses_partial_publication(self):
         job = new_job()
         name = self.put(job)
@@ -958,8 +1001,18 @@ class Phase2ScheduleTest(Base):
         label = self.label[os.path.basename(home)]
         self.assertEqual(os.path.dirname(home), self.dirs.work)
         self.assertEqual(profile_path, self.profile_path(label))
-        self.assertIs(write_json, worker.write_json)
+        self.assertTrue(callable(write_json))
         return label
+
+    def test_legacy_phase2_does_not_restore_deleted_profile(self):
+        job = self.jobs("A")["A"]
+        profile_path = self.profile_path("A")
+        profile = dict(fake_profile(job), phase2='running')
+        worker.write_json(profile_path, profile)
+        writer = worker._phase2_writer(self.dirs, job['id'], profile_path)
+        os.remove(profile_path)
+        writer(profile_path, dict(profile, phase2='done'))
+        self.assertFalse(os.path.exists(profile_path))
 
     def fake_analyze(self, request, work_root, deadline, progress, **kw):
         self.assertEqual(kw, {"phase2": True})

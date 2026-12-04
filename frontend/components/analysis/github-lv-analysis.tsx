@@ -255,6 +255,7 @@ export function useGithubLvAnalysis() {
   });
   const [retryRead, setRetryRead] = useState(false);
   const [draftUrl, setUrl] = useState<string | null>(null);
+  const [editingLogin, setEditingLogin] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
   const [removing, setRemoving] = useState(false);
@@ -276,11 +277,7 @@ export function useGithubLvAnalysis() {
   const busy = sending || running || awaitingJob || settling || computing;
   const analysisId = job?.id ?? profile?.jobId;
   const canRemove =
-    state.signedIn === true &&
-    !!analysisId &&
-    !sending &&
-    (!busy || editableQueue) &&
-    !(profile?.schema === "lv-stat-profile/2" && profile.phase2 === "running");
+    state.signedIn === true && !!analysisId && !sending;
   // 처음 한 번 바로 읽고, 그 뒤로는 대기·진행 중이거나 결과를 기다릴 때만 5초마다, 2판 결과의 기술별 계산을 기다릴 때만
   // 30초마다 읽는다. 끝·실패면 멈추고, 화면을 떠나면 잡아 둔 읽기와 보낸 요청을 모두 거둔다.
   useEffect(() => {
@@ -363,6 +360,7 @@ export function useGithubLvAnalysis() {
       const job = (reply?.body as { job?: LvJob } | null)?.job;
       if (reply?.status === 202 && job && canTrackJob(job)) {
         setUrl(null);
+        setEditingLogin(null);
         setState((current) => ({
           ...current,
           job,
@@ -425,7 +423,8 @@ export function useGithubLvAnalysis() {
     const login = job?.login ?? profile?.login;
     const link = login ? `${login} 계정의 GitHub 링크` : "등록한 GitHub 링크";
     const result = profile ? "와 현재 GitHub 분석 결과" : "";
-    if (!window.confirm(`${link}${result}를 삭제할까요?`)) return false;
+    const stop = running || computing ? "진행 중인 분석을 취소하고 " : "";
+    if (!window.confirm(`${stop}${link}${result}를 삭제할까요?`)) return false;
     lock.current = true;
     setRemoving(true);
     setRemoveError("");
@@ -442,6 +441,7 @@ export function useGithubLvAnalysis() {
         !reply.body.profile
       ) {
         setUrl(null);
+        setEditingLogin(null);
         setSendError("");
         setState((current) => ({
           ...current,
@@ -472,6 +472,8 @@ export function useGithubLvAnalysis() {
   }
 
   const registeredLogin = job?.login ?? profile?.login;
+  const registeredLoginKey = registeredLogin?.toLowerCase();
+  const editingRegistration = editingLogin === registeredLoginKey;
   const registeredUrl = registeredLogin
     ? `https://github.com/${registeredLogin}`
     : "";
@@ -480,7 +482,7 @@ export function useGithubLvAnalysis() {
   const changed = Boolean(
     registeredLogin &&
     (enteredLogin
-      ? enteredLogin.toLowerCase() !== registeredLogin.toLowerCase()
+      ? enteredLogin.toLowerCase() !== registeredLoginKey
       : url.trim() !== registeredUrl),
   );
   async function submit() {
@@ -490,9 +492,14 @@ export function useGithubLvAnalysis() {
       return;
     }
     const switching =
-      registeredLogin &&
-      account.login.toLowerCase() !== registeredLogin.toLowerCase();
-    if (switching && !editableQueue && canRemove && !(await remove())) return;
+      registeredLoginKey && account.login.toLowerCase() !== registeredLoginKey;
+    if (editingRegistration && !switching) {
+      setUrl(null);
+      setEditingLogin(null);
+      setSendError("");
+      return;
+    }
+    if (switching && !editableQueue && !(await remove())) return;
     await send(account.url, switching && editableQueue ? job.id : undefined);
   }
   const failed = job?.status === "failed";
@@ -546,6 +553,8 @@ export function useGithubLvAnalysis() {
     result,
     url,
     changed,
+    editingRegistration,
+    editRegistration: () => setEditingLogin(registeredLoginKey ?? null),
     editableQueue,
     submit,
     setUrl,
@@ -564,6 +573,7 @@ export function GithubLvAnalysis({
   analysis: ReturnType<typeof useGithubLvAnalysis>;
 }) {
   const titleId = useId();
+  const limitId = useId();
   const urlInput = useRef<HTMLInputElement>(null);
   if (!analysis.visible) return null;
   const {
@@ -578,11 +588,15 @@ export function GithubLvAnalysis({
     failedJob,
     result,
   } = analysis;
+  const updatingRegistration = analysis.editingRegistration || analysis.changed;
   const registrationComplete =
-    analysis.running && analysis.registered && !analysis.changed;
+    analysis.running && analysis.registered && !updatingRegistration;
   return (
     <section className="github-lv-analysis" aria-labelledby={titleId}>
-      <h2 id={titleId}>GitHub 계정 분석</h2>
+      <h2 id={titleId}>GitHub 계정 등록</h2>
+      <p id={limitId} className="github-lv-guide">
+        GitHub 계정은 1개만 등록할 수 있어요.
+      </p>
       <p className="github-lv-guide">
         GitHub에서 확인되는 모든 공개 프로젝트에서 본인이 기여한 코드를
         분석해요. 분석이 끝나면 공고별 LV와 역량 근거를 확인할 수 있어요.
@@ -614,6 +628,7 @@ export function GithubLvAnalysis({
             type="url"
             autoComplete="url"
             aria-label="GitHub 개인 계정 URL"
+            aria-describedby={limitId}
             value={url}
             onChange={(event) => analysis.setUrl(event.target.value)}
             onPaste={(event) => {
@@ -626,7 +641,6 @@ export function GithubLvAnalysis({
             }}
             placeholder="https://github.com/아이디"
             disabled={sending || analysis.removing}
-            readOnly={analysis.running && !analysis.editableQueue}
           />
           <button
             type="submit"
@@ -637,13 +651,12 @@ export function GithubLvAnalysis({
               !url.trim() ||
               sending ||
               analysis.removing ||
-              (analysis.busy &&
-                !(analysis.editableQueue && analysis.changed)) ||
-              (Boolean(failedJob) && !analysis.changed)
+              (analysis.busy && !(analysis.canRemove && updatingRegistration)) ||
+              (Boolean(failedJob) && !updatingRegistration)
             }
           >
-            {analysis.changed
-              ? "GitHub 변경"
+            {updatingRegistration
+              ? "등록하기"
               : registrationComplete
                 ? "등록 완료"
                 : result
@@ -652,28 +665,29 @@ export function GithubLvAnalysis({
                     ? "다시 시도"
                     : "GitHub 등록"}
           </button>
+          {signedIn && (analysis.registered || failedJob) && (
+            <div className="github-lv-registration-actions">
+              <button
+                type="button"
+                disabled={!analysis.canRemove || analysis.removing}
+                onClick={() => {
+                  analysis.editRegistration();
+                  urlInput.current?.focus();
+                  urlInput.current?.select();
+                }}
+              >
+                수정
+              </button>
+              <button
+                type="button"
+                disabled={!analysis.canRemove || analysis.removing}
+                onClick={() => void analysis.remove()}
+              >
+                {analysis.removing ? "삭제 중" : "삭제"}
+              </button>
+            </div>
+          )}
         </form>
-      )}
-      {signedIn && (analysis.registered || failedJob) && (
-        <div className="github-lv-registration-actions">
-          <button
-            type="button"
-            disabled={!analysis.canRemove || analysis.removing}
-            onClick={() => {
-              urlInput.current?.focus();
-              urlInput.current?.select();
-            }}
-          >
-            수정하기
-          </button>
-          <button
-            type="button"
-            disabled={!analysis.canRemove || analysis.removing}
-            onClick={() => void analysis.remove()}
-          >
-            {analysis.removing ? "삭제 중" : "삭제하기"}
-          </button>
-        </div>
       )}
       {problem && (
         <p className="github-lv-error" role="alert">

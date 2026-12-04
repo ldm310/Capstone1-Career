@@ -38,6 +38,7 @@ import fcntl
 import logging
 import math
 import os
+from pathlib import Path
 import platform
 import re
 import shutil
@@ -158,6 +159,17 @@ class ClaimFailed(Exception):
     """The worker could not start one request."""
 
 
+class AnalysisCanceled(BaseException):
+    """Abort the current analysis, including nested subprocess waits."""
+
+
+def _canceled(dirs, job):
+    if review_queue.timestamp(job.get('createdAt')) is None:
+        return False
+    namespace, subject = job['namespace'], job['subjectId']
+    return not review_queue.member_jobs(dirs, [job], review_queue.digest(namespace), profile_key(namespace, subject))
+
+
 def _claim_next(dirs, skip):
     # Use the same lock as the web editor and read the request while holding it.
     with review_queue.admission(dirs.root):
@@ -165,10 +177,7 @@ def _claim_next(dirs, skip):
             name, job = found
             try:
                 if valid_job(job) and name == job['id'] + '.json' and LOGIN.fullmatch(job['login']):
-                    namespace, subject = job['namespace'], job['subjectId']
-                    if (review_queue.timestamp(job.get('createdAt')) is not None
-                            and not review_queue.member_jobs(dirs, [job], review_queue.digest(namespace),
-                                                             profile_key(namespace, subject))):
+                    if _canceled(dirs, job):
                         skip.add(name)
                         continue
                     job['fullAccount'] = True
@@ -206,13 +215,16 @@ def recover(dirs):
     keep = set()
     for name, job in list_jobs(dirs):
         matches = valid_job(job) and name == job['id'] + '.json'
-        resumable = matches and job.get('fullAccount') is True
-        if resumable and job.get('status') == 'queued':
-            keep.add(job['id'])
-        if job.get('status') != 'running':
-            continue
         path = os.path.join(dirs.jobs, name)
+        resumable = matches and job.get('fullAccount') is True
         try:
+            if matches and job.get('status') in review_queue.ACTIVE and _canceled(dirs, job):
+                Path(path).unlink(missing_ok=True)
+                continue
+            if resumable and job.get('status') == 'queued':
+                keep.add(job['id'])
+            if job.get('status') != 'running':
+                continue
             if matches and review_store.published_before_crash(dirs, job):
                 _done(path, job)
             elif resumable:
@@ -238,25 +250,26 @@ def recover(dirs):
         if isinstance(profile, dict) and profile.get('phase2') == 'running':
             try:
                 job_id = profile.get('jobId')
+                writer = _phase2_writer(dirs, job_id, path)
                 if isinstance(job_id, str) and job_id in keep:
                     # 전체 계정의 진행 중 초안은 작업 폴더에서 재개한다. 구판 복구로 그 자료를 소비하지 않는다.
-                    write_json(path, dict(profile, phase2='skipped'))
+                    writer(path, dict(profile, phase2='skipped'))
                     continue
                 if isinstance(job_id, str) and JOB_ID.fullmatch(job_id):
                     home = os.path.join(dirs.work, job_id)
                     try:
                         A.check_work_home(dirs.work, job_id)
                     except UserError:
-                        write_json(path, dict(profile, phase2='skipped'))
+                        writer(path, dict(profile, phase2='skipped'))
                         continue
                     state = A._load_json(os.path.join(home, A.PHASE2_STATE))
                     if (phase2._is_state(state) and state.get('jobId') == job_id
                             and _profile_path(dirs, state) == path and phase2._profile_of(path, job_id, state)):
                         keep.add(job_id)
                         continue
-                    if phase2.recover_review(home, path, write_json) == 'skipped':
+                    if phase2.recover_review(home, path, writer) == 'skipped':
                         continue
-                write_json(path, dict(profile, phase2='skipped'))
+                writer(path, dict(profile, phase2='skipped'))
             except Exception as e:
                 log.error('2단계 상태 %s을 닫지 못함: %s', name, _reason(e))
     for entry in os.listdir(dirs.work):
@@ -271,17 +284,22 @@ def recover(dirs):
 
 # ---------------- 요청 하나
 @contextmanager
-def _worker_deadline(deadline):
-    """명시적 작업자 마감에서 자식 프로세스도 정리한다. 기본 실행에는 타이머가 없다."""
-    if deadline is None:
+def _worker_deadline(deadline, check=None):
+    """취소나 명시적인 마감을 확인해 호출 한도 대기와 자식 프로세스도 중단한다."""
+    if deadline is None and check is None:
         yield
         return
 
     def expire(signum, frame):
-        left = deadline - time.time()
-        if left <= 0:
-            raise UserError('설정한 시간 안에 계정 분석을 마치지 못했습니다. 다시 요청해 주세요.')
-        signal.setitimer(signal.ITIMER_REAL, min(60, left))
+        if check is not None:
+            check()
+        interval = POLL_S if check is not None else 60
+        if deadline is not None:
+            left = deadline - time.time()
+            if left <= 0:
+                raise UserError('설정한 시간 안에 계정 분석을 마치지 못했습니다. 다시 요청해 주세요.')
+            interval = min(interval, left)
+        signal.setitimer(signal.ITIMER_REAL, interval)
 
     previous = signal.signal(signal.SIGALRM, expire)
     try:
@@ -354,7 +372,15 @@ def process(dirs, name, job, max_minutes=None, analyze_fn=None):
         job['fullAccount'] = True
     job.update(status='running', stage='레포 찾기', progress=None)
     job['startedAt'] = job.get('startedAt') or now_iso()
-    write_json(path, job)
+
+    def check():
+        if _canceled(dirs, job):
+            raise AnalysisCanceled()
+
+    def save_job():
+        with review_queue.admission(dirs.root, timeout=2):
+            check()
+            write_json(path, job)
 
     def progress(stage, done, total):
         if full and stage in PROGRESS_STAGES:
@@ -364,7 +390,7 @@ def process(dirs, name, job, max_minutes=None, analyze_fn=None):
                 job.update(furthestProgress=point, stalledRestarts=0)
         job['stage'] = stage
         job['progress'] = None if done is None or total is None else {'done': done, 'total': total}
-        write_json(path, job)
+        save_job()
 
     request = {k: job[k] for k in ('id', 'namespace', 'subjectId', 'login', 'input', 'createdAt') if k in job}
     t0 = time.time()
@@ -373,41 +399,59 @@ def process(dirs, name, job, max_minutes=None, analyze_fn=None):
     deadline = None if max_minutes is None else t0 + max_minutes * 60
     if full:
         request['fullAccount'] = True
+    def discard():
+        Path(path).unlink(missing_ok=True)
+        shutil.rmtree(home, ignore_errors=True)
+        return job
+
+    def fail(message):
+        with review_queue.admission(dirs.root, timeout=2):
+            canceled = _canceled(dirs, job)
+            if not canceled:
+                _fail(path, job, message)
+        if canceled:
+            return discard()
+        if full:
+            shutil.rmtree(home, ignore_errors=True)
+        return job
+
     try:
-        with _worker_deadline(deadline if full else None):
+        save_job()
+        with _worker_deadline(deadline if full else None, check if full else None):
             profile, finished_draft = _calculate(dirs, home, request, deadline, progress, analyze_fn)
         if not isinstance(profile, dict):
             raise TypeError(f'분석 결과가 dict가 아님: {type(profile).__name__}')
-        if review_store.newer_profile(dirs, job):
-            raise UserError('더 최근 분석이 이미 게시되어 이 요청을 종료합니다.')
-        observation = profile.pop('_reviewObservation', None)
-        if observation is not None:
-            snap = request['reviewSnapshot']
-            if (profile.get('ruleRevision') != snap['ruleRevision'] or profile.get('jobId') != job['id']
-                    or profile.get('namespace') != job['namespace'] or profile.get('subjectId') != job['subjectId']
-                    or observation.get('analyzedAt') != profile.get('analyzedAt')):
-                raise ValueError('profile does not match review snapshot')
-            review_store.publish_observation(dirs, job, observation, snap)
-        key = profile_key(job['namespace'], job['subjectId'])
-        write_json(os.path.join(dirs.profiles, key + '.json'), profile)   # 프로필 먼저, 그다음 done(머리 설명)
+        with review_queue.admission(dirs.root, timeout=2):
+            check()
+            if review_store.newer_profile(dirs, job):
+                raise UserError('더 최근 분석이 이미 게시되어 이 요청을 종료합니다.')
+            observation = profile.pop('_reviewObservation', None)
+            if observation is not None:
+                snap = request['reviewSnapshot']
+                if (profile.get('ruleRevision') != snap['ruleRevision'] or profile.get('jobId') != job['id']
+                        or profile.get('namespace') != job['namespace'] or profile.get('subjectId') != job['subjectId']
+                        or observation.get('analyzedAt') != profile.get('analyzedAt')):
+                    raise ValueError('profile does not match review snapshot')
+                review_store.publish_observation(dirs, job, observation, snap)
+            key = profile_key(job['namespace'], job['subjectId'])
+            write_json(os.path.join(dirs.profiles, key + '.json'), profile)
+            _done(path, job)
+    except AnalysisCanceled:
+        return discard()
     except SystemExit as e:
         if full and e.code == 143:
             job.update(cleanStop=True, stalledRestarts=0)
-            write_json(path, job)
+            try:
+                save_job()
+            except AnalysisCanceled:
+                discard()
         raise
     except (UserError, RateLimited) as e:
         log.warning('분석 실패 %s(%.0f초): %s', job['id'], time.time() - t0, e)
-        _fail(path, job, str(e) or MSG_ERROR)
-        if full:
-            shutil.rmtree(home, ignore_errors=True)
-        return job
+        return fail(str(e) or MSG_ERROR)
     except Exception:
         log.exception('분석 오류 %s(%.0f초)', job['id'], time.time() - t0)
-        _fail(path, job, MSG_ERROR)
-        if full:
-            shutil.rmtree(home, ignore_errors=True)
-        return job
-    _done(path, job)
+        return fail(MSG_ERROR)
     if finished_draft:
         shutil.rmtree(home, ignore_errors=True)
     repos = profile.get('repos') if isinstance(profile.get('repos'), dict) else {}
@@ -422,20 +466,33 @@ def _profile_path(dirs, state):
     return os.path.join(dirs.profiles, profile_key(state.get('namespace'), state.get('subjectId')) + '.json')
 
 
+def _phase2_writer(dirs, job_id, profile_path):
+    def write(path, value):
+        if path != profile_path:
+            write_json(path, value)
+            return
+        with review_queue.admission(dirs.root, timeout=2):
+            current = read_json(profile_path)
+            if isinstance(current, dict) and current.get('jobId') == job_id:
+                write_json(profile_path, value)
+    return write
+
+
 def _cut(dirs, home, state):
     """phase2.cut. 자르기도 실패하면 종류만 로그에 남기고 작업 폴더를 지운다(남기면 고리가 같은 2단계를 쉬지 않고 다시 집는다).
     그 job의 프로필이 아직 running이면 skipped로 닫는다(웹이 끝없이 기다리지 않게. 같은 사람의 새 분석은 jobId가 달라 두고,
     이 쓰기도 실패하면 다음 시작의 recover가 닫는다). -> cut의 값, 실패면 None"""
     path = _profile_path(dirs, state)
+    writer = _phase2_writer(dirs, state['jobId'], path)
     try:
-        return phase2.cut(home, path, write_json)
+        return phase2.cut(home, path, writer)
     except Exception as e:
         log.error('2단계 %s을 자르지 못해 작업 폴더를 지움: %s', state['jobId'], type(e).__name__)
         shutil.rmtree(home, ignore_errors=True)
     profile = read_json(path)
     if isinstance(profile, dict) and profile.get('jobId') == state['jobId'] and profile.get('phase2') == 'running':
         try:
-            write_json(path, dict(profile, phase2='skipped'))
+            writer(path, dict(profile, phase2='skipped'))
         except Exception as e:
             log.error('2단계 %s의 프로필을 skipped로 닫지 못함: %s', state['jobId'], type(e).__name__)
     return None
@@ -444,7 +501,8 @@ def _cut(dirs, home, state):
 def _phase2_slice(dirs, home, state, should_yield):
     """2단계 한 조각(phase2.run). 예외는 종류만 로그에 남기고(예외 글에 경로가 들 수 있다) 자른다. -> run의 값 | _cut의 값"""
     try:
-        result = phase2.run(home, _profile_path(dirs, state), os.path.join(dirs.root, 'lines'), should_yield, write_json)
+        path = _profile_path(dirs, state)
+        result = phase2.run(home, path, os.path.join(dirs.root, 'lines'), should_yield, _phase2_writer(dirs, state['jobId'], path))
     except Exception as e:
         log.error('2단계 %s 조각 실패: %s', state['jobId'], type(e).__name__)
         result = _cut(dirs, home, state)
