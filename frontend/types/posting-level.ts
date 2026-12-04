@@ -26,8 +26,9 @@ export interface LvAxis {
 }
 // LV_STAT 2판 공고의 경쟁자 평균(약속 C5): 그 공고에 지원한 다른 회원 count명(3명 이상)의 축마다 정수 평균(0~100).
 // 다른 회원의 id·계정·사람마다의 값은 없다.
-export interface LvReference {
-  kind: "APPLIED_MEMBERS";
+export type LvReferenceKind = "APPLIED_MEMBERS" | "ACCEPTED_MEMBERS";
+export interface LvReference<Kind extends LvReferenceKind = "APPLIED_MEMBERS"> {
+  kind: Kind;
   count: number;
   axes: Partial<Record<LvCategoryCode, number>>;
 }
@@ -55,6 +56,8 @@ export interface PostingLevels {
   unknownAxes?: Partial<Record<LvCategoryCode, number>>;
   // 경쟁자 평균. 모든 축에 값이 있는 다른 지원자가 3명 미만이거나 공고에 축이 없으면 null이다.
   reference?: LvReference | null;
+  // 같은 공고의 합격이 기록된 다른 회원 3명 이상이 평가된 경우에만 제공한다.
+  acceptedReference?: LvReference<"ACCEPTED_MEMBERS"> | null;
   // 공고 줄 매핑: 줄 색인에 있으면 mapped(lines = 그 공고의 서로 다른 줄 키 수, 뺀 줄 포함), 없으면 not_mapped_yet(0).
   mapping?: { status: "mapped" | "not_mapped_yet"; lines: number };
   // 점수를 낸 프로필의 판과, 2판 프로필의 기술별 계산 상태(1판은 null).

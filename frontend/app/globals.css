@@ -456,6 +456,11 @@ textarea::placeholder {
   font-weight: 600;
   color: #4a6072;
 }
+.loading-spinner .loading-spinner-detail {
+  margin-top: -8px;
+  font-size: 13px;
+  font-weight: 400;
+}
 @keyframes loading-spin {
   to {
     transform: rotate(360deg);

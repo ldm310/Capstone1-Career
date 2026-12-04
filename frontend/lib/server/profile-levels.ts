@@ -1,6 +1,6 @@
 import "server-only";
 import { lineRow, postingAxes } from "@/lib/lv-stat/lines";
-import { competitorReference } from "@/lib/server/lv-competitors";
+import { applicantReferences } from "@/lib/server/lv-competitors";
 import { postingLines } from "@/lib/server/lv-lines";
 import { readProfile } from "@/lib/server/lv-stat";
 import { profileNamespace } from "@/lib/server/notices";
@@ -24,8 +24,7 @@ export async function profilePostingLevels(
     .map((record) => lineRow(record, profile))
     .filter((row): row is SavedPostingLevel => row !== null);
   const { axes, unknownAxes } = postingAxes(records, profile);
-  // 경쟁자 평균: 나(회원 id)와 내 GitHub 계정은 뺀다. 3명 미만이거나 공고에 축이 없으면 null이다.
-  const reference = await competitorReference(
+  const { reference, acceptedReference } = await applicantReferences(
     jobId,
     { subjectId: subject, login: profile.login },
     records,
@@ -50,6 +49,7 @@ export async function profilePostingLevels(
     axes,
     unknownAxes,
     reference,
+    ...(acceptedReference && { acceptedReference }),
     mapping: { status, lines },
     profileVersion: v2 ? 2 : 1,
     phase2: v2 ? profile.phase2 : null,

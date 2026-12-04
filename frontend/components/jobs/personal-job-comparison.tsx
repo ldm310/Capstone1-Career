@@ -40,7 +40,9 @@ import { PostingCompetencies, postingHighlight } from "./posting-competencies";
 // RDS는 행을 주고, 현재 LV_STAT은 공개 축을 함께 준다. 축이 없는 이전 답의 라벨은 비교선 판정에만 쓴다.
 type DisplayLevels = Pick<PostingLevels, "source" | "sources" | "labels"> & {
   levels: DisplayPostingRow[];
-} & Partial<Pick<PublicPostingLevels, "axes" | "reference" | "mapping">>;
+} & Partial<
+  Pick<PublicPostingLevels, "axes" | "reference" | "acceptedReference" | "mapping">
+>;
 
 interface Result {
   jobId: string;
@@ -543,6 +545,14 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
     : realPosting && current?.memberId && current.focus?.length
       ? current.levelError
       : undefined;
+  const evaluationProgress =
+    detailJobId &&
+    !detailReadError &&
+    (detail.state.status === "loading" ||
+      detail.state.status === "queued" ||
+      detail.state.status === "running")
+      ? detail.state.message
+      : undefined;
   return (
     <section
       id="job-personal-comparison"
@@ -563,6 +573,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
                   labels={current.saved.axes ? undefined : current.saved.labels}
                   axes={current.saved.axes}
                   reference={current.saved.reference}
+                  acceptedReference={current.saved.acceptedReference}
                   highlighted={highlighted}
                   hints={
                     current.saved.mapping?.status === "not_mapped_yet"
@@ -588,6 +599,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
               detailJobId && detail.state.status === "no_criteria" ? [] : bars
             }
             scoredItems={completed}
+            evaluationProgress={evaluationProgress}
             evaluationStatus={
               detailReadError ? (
                 <div className="posting-detail-status">
@@ -601,6 +613,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
                   세부 역량을 평가하려면 GitHub 코드 분석이 필요해요.
                 </p>
               ) : detailJobId &&
+                !evaluationProgress &&
                 detail.state.status !== "complete" &&
                 detail.state.status !== "no_criteria" ? (
                 <div className="posting-detail-status">

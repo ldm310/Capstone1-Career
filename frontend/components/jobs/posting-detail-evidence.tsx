@@ -10,6 +10,7 @@ import {
   type Ref,
 } from "react";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
+import { formatPostingLvLabel, postingLv } from "@/lib/job-evidence";
 import { detailEvidenceHref } from "@/lib/lv-evidence-navigation";
 import { signInUrl } from "@/lib/login-destination";
 import {
@@ -37,9 +38,9 @@ function ItemDetail({ item }: { item: ScoredItem }) {
       <p>{item.criterion}</p>
       <dl className="evidence-facts">
         <div>
-          <dt>평가 점수</dt>
+          <dt>평가 LV</dt>
           <dd>
-            <strong>{item.score}점</strong>
+            <strong>{formatPostingLvLabel(postingLv(item.score))}</strong>
           </dd>
         </div>
         <div>
@@ -56,15 +57,16 @@ function ItemDetail({ item }: { item: ScoredItem }) {
                 <div>
                   <strong>{fact.label}</strong>
                   <span>
-                    {fact.value}
-                    {fact.unit === "LV" ? " LV" : fact.unit}
+                    {fact.unit === "LV"
+                      ? formatPostingLvLabel(fact.value)
+                      : `${fact.value}${fact.unit}`}
                   </span>
                 </div>
                 <p className="evidence-source-note">
                   {kinds[fact.kind]}
                   {fact.level !== null &&
                     fact.unit !== "LV" &&
-                    ` · LV ${fact.level}`}
+                    `, ${formatPostingLvLabel(fact.level)}`}
                 </p>
                 {fact.sources.length > 0 && (
                   <ul aria-label={fact.label + " 출처"}>
@@ -246,7 +248,9 @@ export function PostingDetailEvidenceResult({
               onClick={() => onSelect(row.seq)}
             >
               <strong>{row.focus}</strong>
-              <span className="evidence-measure">{row.score}점</span>
+              <span className="evidence-measure">
+                {formatPostingLvLabel(postingLv(row.score))}
+              </span>
             </button>
           ))}
         </div>

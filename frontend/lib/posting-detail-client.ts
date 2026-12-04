@@ -282,6 +282,7 @@ export function usePostingDetail(
       if (busy || signal.aborted) return;
       busy = true;
       window.clearTimeout(timer);
+      if (action !== "read") publish(loading);
       try {
         let [next] = await Promise.all([
           request(action, initial),

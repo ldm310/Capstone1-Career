@@ -130,7 +130,7 @@ const tab = (page: Page, name: string) =>
 const row = (page: Page, name: string) =>
   page.getByRole("button", { name: new RegExp(name) });
 
-test("같은 문장의 카테고리 반영 점수와 전체 점수, 원문과 실제 선택값을 구별한다", async ({
+test("같은 문장의 카테고리 LV와 문장 전체 LV, 원문과 실제 선택값을 구별한다", async ({
   page,
 }) => {
   const result = {
@@ -147,13 +147,13 @@ test("같은 문장의 카테고리 반영 점수와 전체 점수, 원문과 �
     page.getByRole("heading", { level: 1, name: "공고별 역량 근거" }),
   ).toBeVisible();
   await expect(page.getByRole("tab")).toHaveCount(2);
-  await expect(tab(page, "프로그래밍 언어 활용")).toContainText("35점");
-  await expect(page.getByText(/104점.*÷.*3.*35점/)).toBeVisible();
+  await expect(tab(page, "프로그래밍 언어 활용")).toContainText("LV 1.75 / 5");
+  await expect(page.getByText("요구사항 3개에 반영된 LV의 평균입니다.")).toBeVisible();
   await expect(detail(page)).toContainText("합성 문장 <b>가</b>");
   await expect(detail(page).locator("b")).toHaveCount(0);
   await expect(detail(page)).toContainText(/필수.*우대/);
-  await expect(detail(page)).toContainText(/카테고리 반영 점수\s*62점/);
-  await expect(detail(page)).toContainText(/문장 전체 점수\s*51점/);
+  await expect(detail(page)).toContainText(/카테고리 반영 LV\s*LV 3\.1 \/ 5/);
+  await expect(detail(page)).toContainText(/문장 전체 LV\s*LV 2\.55 \/ 5/);
   await expect(detail(page)).toContainText(first.ruleLabel);
   const inputs = detail(page).getByRole("list", { name: "내 분석값" });
   await expect(
@@ -167,19 +167,19 @@ test("같은 문장의 카테고리 반영 점수와 전체 점수, 원문과 �
   ).not.toContainText("선택");
   await tab(page, "프로그래밍 언어 활용").press("ArrowRight");
   await expect(tab(page, "백엔드 개발")).toBeFocused();
-  await expect(detail(page)).toContainText(/카테고리 반영 점수\s*40점/);
-  await expect(detail(page)).toContainText(/문장 전체 점수\s*51점/);
+  await expect(detail(page)).toContainText(/카테고리 반영 LV\s*LV 2\.0 \/ 5/);
+  await expect(detail(page)).toContainText(/문장 전체 LV\s*LV 2\.55 \/ 5/);
   await tab(page, "백엔드 개발").press("Home");
   await row(page, "원문").press("Enter");
   await expect(detail(page)).toContainText(missingText);
-  await expect(detail(page)).toContainText(/카테고리 반영 점수\s*2점/);
+  await expect(detail(page)).toContainText(/카테고리 반영 LV\s*LV 0\.1 \/ 5/);
   await expect(
     page.getByRole("link", { name: "내 전체 역량 근거" }),
   ).toHaveAttribute("href", "/analysis/evidence");
-  await expect(page.locator("main")).not.toContainText(/unknown|모름|관리자/);
+  await expect(page.locator("main")).not.toContainText(/unknown|모름|관리자|\d+점/);
 });
 
-test("공고가 바뀌면 새 공고의 요구사항과 0점 축만 보인다", async ({ page }) => {
+test("공고가 바뀌면 새 공고의 요구사항과 LV 0 축만 보인다", async ({ page }) => {
   await read(page);
   await read(page, other);
   await openPostingEvidenceHarness(page, harness, route);
@@ -189,7 +189,7 @@ test("공고가 바뀌면 새 공고의 요구사항과 0점 축만 보인다", 
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
   await expect(page.getByRole("tab")).toHaveCount(1);
-  await expect(tab(page, "AI 기술")).toContainText("0점");
+  await expect(tab(page, "AI 기술")).toContainText("LV 0.0 / 5");
   await expect(detail(page)).toContainText("합성 문장 다");
   await expect(page.locator("main")).not.toContainText(first.text!);
   await expect(
@@ -239,11 +239,11 @@ test("공고가 없는 옛 주소만 개인 경로로 보내고 잘못된 공고
   }
 });
 
-test("분석 없음, 매핑 없음, 점수 없음을 구별한다", async ({ page }) => {
+test("분석 없음, 매핑 없음, LV 없음을 구별한다", async ({ page }) => {
   for (const [status, message] of [
     ["no_profile", /완료된.*분석/],
     ["not_mapped", /연결된 요구사항/],
-    ["no_scores", /계산할 수 있는.*점수/],
+    ["no_scores", /계산할 수 있는.*LV/],
   ] as const) {
     await read(page, { ...evidence, status, categories: [] });
     await openPostingEvidenceHarness(page, harness, route);
@@ -560,7 +560,7 @@ test("축이 비어도 키보드로 현재 공고의 빈 근거 화면을 연다
   await expect(button).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(entry);
-  await expect(page.getByText(/계산할 수 있는.*점수/)).toBeVisible();
+  await expect(page.getByText(/계산할 수 있는.*LV/)).toBeVisible();
 });
 
 for (const width of [1440, 375]) {

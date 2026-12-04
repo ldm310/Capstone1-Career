@@ -86,7 +86,7 @@ async function setup(
 }
 
 for (const width of [375, 1440]) {
-  test(`${width}px에서 0점과 100점을 표시하고 같은 공고에서 채점 근거를 연다`, async ({
+  test(`${width}px에서 LV 0과 LV 5를 표시하고 같은 공고에서 평가 근거를 연다`, async ({
     page,
   }, info) => {
     await page.setViewportSize({ width, height: 900 });
@@ -98,10 +98,13 @@ for (const width of [375, 1440]) {
     });
     await openPostingEvidenceHarness(page, harness, entry);
     for (const item of items) {
-      await expect(
-        card(page).getByRole("meter", { name: item.focus }),
-      ).toHaveAttribute("aria-valuenow", String(item.score));
+      const meter = card(page).getByRole("meter", { name: item.focus });
+      await expect(meter).toHaveAttribute("aria-valuemax", "5");
+      await expect(meter).toHaveAttribute("aria-valuenow", String(item.score! / 20));
     }
+    await expect(card(page)).toContainText("LV 0.0 / 5");
+    await expect(card(page)).toContainText("LV 5.0 / 5");
+    await expect(card(page)).not.toContainText(/\d+점|\/ 100/);
     await expect(
       card(page).getByRole("meter", { name: criteria[0].focus }),
     ).toHaveAccessibleDescription(zeroExplanation);
@@ -134,17 +137,17 @@ for (const width of [375, 1440]) {
     await button.click();
     await expect(page).toHaveURL(entry);
     await expect(button).toHaveAttribute("aria-expanded", "true");
-    const first = page.getByRole("button", { name: /합성 항목 가.*0점/ });
+    const first = page.getByRole("button", { name: /합성 항목 가.*LV 0\.0/ });
     await first.press("Enter");
     const detail = page.locator(".evidence-detail");
     await expect(detail).toContainText("합성 평가 기준 가");
-    await expect(detail).toContainText("0점");
+    await expect(detail).toContainText("LV 0.0 / 5");
     await expect(detail).toContainText("직접 구현한 근거");
     await page
-      .getByRole("button", { name: /합성 항목 나.*100점/ })
+      .getByRole("button", { name: /합성 항목 나.*LV 5\.0/ })
       .press("Enter");
     await expect(detail).toContainText("합성 평가 기준 나");
-    await expect(detail).toContainText("100점");
+    await expect(detail).toContainText("LV 5.0 / 5");
     await expect(detail).toContainText("합성 측정값 (일부 확인)");
     await expect(detail).toContainText("12개");
     await expect(
@@ -171,15 +174,19 @@ test("처음에만 예약하고 진행 중에 5초마다 조회하며 실패한 
 }) => {
   await setup(page);
   const requests: string[] = [];
+  const firstRead = Promise.withResolvers<void>();
+  const retryReply = Promise.withResolvers<void>();
   let status: PostingDetailEvaluation["status"] = "absent";
   await page.clock.install();
-  await page.route(endpoint, (r) => {
+  await page.route(endpoint, async (r) => {
     const req = r.request();
     requests.push(req.method());
+    if (requests.length === 1) await firstRead.promise;
     if (req.method() === "POST") {
       expect(req.postDataJSON()).toEqual(
         status === "failed" ? { jobId, retry: true } : { jobId },
       );
+      if (status === "failed") await retryReply.promise;
       status = status === "failed" ? "complete" : "queued";
     }
     return r.fulfill({
@@ -196,20 +203,36 @@ test("처음에만 예약하고 진행 중에 5초마다 조회하며 실패한 
     });
   });
   await openPostingEvidenceHarness(page, harness, entry);
-  await expect(card(page)).toContainText("평가 대기 중");
+  const loading = card(page).locator(".loading-spinner");
+  try {
+    await expect(loading).toContainText("로딩 중");
+    await expect(loading).toContainText("평가 상태를 확인하고 있어요.");
+    await expect(loading.locator(".loading-ring")).toBeVisible();
+  } finally {
+    firstRead.resolve();
+  }
+  await expect(loading).toContainText("평가 대기 중");
+  await expect(card(page).getByRole("meter")).toHaveCount(0);
   expect(requests).toEqual(["GET", "POST"]);
   status = "running";
   await page.clock.fastForward(5000);
-  await expect(card(page)).toContainText("평가 중");
+  await expect(loading).toContainText("평가 중");
   status = "failed";
   await page.clock.fastForward(5000);
   await expect(card(page)).toContainText("평가가 중단됐어요.");
+  await expect(loading).toHaveCount(0);
   await page.clock.fastForward(15000);
   expect(requests).toEqual(["GET", "POST", "GET", "GET"]);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(card(page)).toContainText("평가가 중단됐어요.");
   await card(page).getByRole("button", { name: "평가 다시 시도" }).click();
+  try {
+    await expect(loading).toContainText("로딩 중");
+  } finally {
+    retryReply.resolve();
+  }
   await expect(card(page).getByRole("meter")).toHaveCount(2);
+  await expect(loading).toHaveCount(0);
   expect(requests).toEqual(["GET", "POST", "GET", "GET", "GET", "POST"]);
 });
 
@@ -356,6 +379,20 @@ test("비회원·모의 자료·미등록·공고 내용 탭과 세부 기준 �
   ] as const) {
     await setup(page, fixture, [...focus]);
     await openPostingEvidenceHarness(page, harness, url, member);
+    if (!focus.length) {
+      await expect(
+        page.getByRole("heading", { name: "공고별 LV 비교", exact: true }),
+      ).toBeVisible();
+      await expect(card(page)).toHaveCount(0);
+      const comparison = page.locator(".posting-competencies");
+      const radar = comparison.locator(".posting-radar-card");
+      const [comparisonBox, radarBox] = await Promise.all([
+        comparison.boundingBox(),
+        radar.boundingBox(),
+      ]);
+      expect(radarBox!.width).toBeCloseTo(comparisonBox!.width, 1);
+      continue;
+    }
     await expect(
       page.getByRole("heading", {
         name: url.endsWith("posting") ? "채용 공고 상세" : "공고별 세부 역량",
@@ -584,7 +621,7 @@ test("창 복귀 뒤 같은 회원의 같은 기준에만 키보드 초점을 �
     r.fulfill({ headers: checked, json: { evaluation: completed } }),
   );
   await openPostingEvidenceHarness(page, harness, route);
-  const second = page.getByRole("button", { name: /합성 항목 나.*100점/ });
+  const second = page.getByRole("button", { name: /합성 항목 나.*LV 5\.0/ });
   const back = page.getByRole("link", { name: "비교 화면으로" });
   for (const scenario of [
     "restore",
@@ -711,8 +748,8 @@ test("다른 탭에서 회원이 바뀌면 창 복귀 때 이전 선택과 초�
     return r.fulfill({ headers: checked, json: { evaluation: completed } });
   });
   await openPostingEvidenceHarness(page, harness, route);
-  const second = page.getByRole("button", { name: /합성 항목 나.*100점/ });
-  const first = page.getByRole("button", { name: /합성 항목 가.*0점/ });
+  const second = page.getByRole("button", { name: /합성 항목 나.*LV 5\.0/ });
+  const first = page.getByRole("button", { name: /합성 항목 가.*LV 0\.0/ });
   // 다른 탭의 로그인은 현재 탭에 career:account 이벤트를 보내지 않는다.
   for (const phase of ["changed", "same", "unknown"] as const) {
     await second.press("Enter");
@@ -957,7 +994,7 @@ for (const location of ["카드", "근거"] as const) {
     await recover.press("Enter");
     if (location === "카드")
       await expect(card(page).getByRole("meter")).toHaveCount(2);
-    else await expect(page.locator(".evidence-detail")).toContainText("0점");
+    else await expect(page.locator(".evidence-detail")).toContainText("LV 0.0 / 5");
     expect(
       methods.filter((method) => method === "GET").length,
     ).toBeGreaterThanOrEqual(2);
