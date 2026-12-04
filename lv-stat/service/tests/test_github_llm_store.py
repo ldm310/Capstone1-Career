@@ -77,14 +77,24 @@ class GithubStoreTests(unittest.TestCase):
         self.assertEqual((self.root / 'github-llm.sqlite3').stat().st_mode & 0o777, 0o600)
 
     def test_atomic_failure_settling_reply_leaves_original_hold(self):
-        path = self.root / 'github-llm.sqlite3'
-        def fail_settlement(raw):
-            with closing(sqlite3.connect(path)) as db:
-                db.execute("CREATE TRIGGER failed_write BEFORE UPDATE ON calls BEGIN SELECT RAISE(ABORT, 'synthetic'); END")
-            return normalized(raw)
-        self.assertEqual(self.execute(validate=fail_settlement)['state'], 'uncertain')
-        with closing(sqlite3.connect(path)) as db:
-            db.execute('DROP TRIGGER failed_write')
+        real_connect = sqlite3.connect
+        denied_commits = []
+        def fail_after_settlement_update(*args, **kwargs):
+            db = real_connect(*args, **kwargs)
+            updating = False
+            def authorize(action, table_or_verb, column, db_name, trigger):
+                nonlocal updating
+                if action == sqlite3.SQLITE_UPDATE and table_or_verb == 'calls':
+                    updating = True
+                if updating and action == sqlite3.SQLITE_TRANSACTION and table_or_verb == 'COMMIT':
+                    denied_commits.append(True)
+                    return sqlite3.SQLITE_DENY
+                return sqlite3.SQLITE_OK
+            db.set_authorizer(authorize)
+            return db
+        with patch.object(sqlite3, 'connect', fail_after_settlement_update):
+            self.assertEqual(self.execute()['state'], 'uncertain')
+        self.assertEqual(denied_commits, [True])
         self.assertEqual(self.execute()['state'], 'uncertain')
         counts = store.summary(self.root)
         self.assertEqual((counts['inputTokens'], Decimal(counts['confirmedUsd']), Decimal(counts['reservedUsd'])),
@@ -180,6 +190,51 @@ class GithubStoreTests(unittest.TestCase):
             self.assertEqual(Decimal(store.summary(self.root)['confirmedUsd']), Decimal('.0000028'))
         self.assertEqual(self.create.call_count, 3)
 
+    def test_missing_database_never_reopens_budget_or_resends(self):
+        self.root.mkdir()  # 배포가 미리 만들어 둔 빈 디렉터리도 최초 한 번은 쓸 수 있다.
+        self.assertEqual(self.execute()['state'], 'confirmed')
+        path = self.root / 'github-llm.sqlite3'
+        path.unlink()
+        for identity in ('x', 'next'):
+            self.assertEqual(self.execute(identity, budget=Decimal(1))['reason'], 'invalid_storage')
+        with self.assertRaises(api.GithubLLMError) as failure:
+            store.summary(self.root)
+        self.assertEqual(failure.exception.code, 'invalid_storage')
+        self.assertFalse(path.exists())
+        self.assertEqual(self.create.call_count, 1)
+
+    def test_missing_or_corrupt_initialization_marker_blocks_with_database_present(self):
+        for case in ('missing', 'corrupt'):
+            with self.subTest(case=case):
+                self.root = self.root.parent / case
+                self.assertEqual(self.execute()['state'], 'confirmed')
+                marker = self.root / 'initialized'
+                self.assertTrue(marker.is_file())
+                self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+                if case == 'missing':
+                    marker.unlink()
+                else:
+                    marker.write_bytes(b'synthetic-damage')
+                self.assertEqual(self.execute('next', budget=Decimal(1))['reason'], 'invalid_storage')
+                with closing(sqlite3.connect(self.root / 'github-llm.sqlite3')) as db:
+                    self.assertEqual(db.execute('SELECT COUNT(*) FROM calls').fetchone()[0], 1)
+        self.assertEqual(self.create.call_count, 2)
+
+    def test_corrupt_hash_or_answer_blocks_even_an_unrelated_reservation(self):
+        cases = (('request_id', 'f' * 63), ('digest', 'Z' * 64), ('answer', '{"broken"'),
+                 ('answer', 'null'), ('answer', '[]'))
+        for i, (column, value) in enumerate(cases):
+            with self.subTest(column=column, value=value):
+                self.root = self.root.parent / f'row-{i}'
+                self.assertEqual(self.execute()['state'], 'confirmed')
+                with closing(sqlite3.connect(self.root / 'github-llm.sqlite3')) as db, db:
+                    db.execute('PRAGMA ignore_check_constraints=ON')
+                    db.execute(f'UPDATE calls SET {column}=?', (value,))
+                self.assertEqual(self.execute('next', budget=Decimal(1))['reason'], 'invalid_storage')
+                with self.assertRaises(api.GithubLLMError):
+                    store.summary(self.root)
+        self.assertEqual(self.create.call_count, len(cases))
+
     def test_unexpected_ledger_schema_blocks_new_calls(self):
         self.execute()
         with closing(sqlite3.connect(self.root / 'github-llm.sqlite3')) as db:
@@ -205,11 +260,12 @@ class GithubStoreTests(unittest.TestCase):
                 if suffix == 'root_link':
                     self.root.symlink_to(base, target_is_directory=True)
                 else:
-                    self.root.mkdir()
+                    store.summary(self.root)
                     path = self.root / db.name
                     if suffix in ('corrupt', 'empty'):
                         path.write_bytes(b'synthetic-private-error' if suffix == 'corrupt' else b'')
                     elif suffix == 'db_link':
+                        path.unlink()
                         path.symlink_to(db)
                     else:
                         path.with_name(db.name + suffix).symlink_to(db)

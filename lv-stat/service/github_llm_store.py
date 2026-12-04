@@ -15,22 +15,42 @@ from github_llm_client import (GithubLLMError, MAX_INPUT, MAX_OUTPUT, Request, a
                                billed_tokens, checked_request, cost)
 
 _DB_NAME = 'github-llm.sqlite3'
+_MARKER = b'github-llm-ledger/1\n'
+_HASH_CHECK = ("CHECK(typeof({0})='text' AND length(CAST({0} AS BLOB))=64 AND "
+               "instr({0}, char(0))=0 AND {0} NOT GLOB '*[^0-9a-f]*')")
 _SCHEMA = f"""CREATE TABLE calls (
-    request_id TEXT NOT NULL PRIMARY KEY, digest TEXT NOT NULL,
+    request_id TEXT NOT NULL PRIMARY KEY {_HASH_CHECK.format('request_id')},
+    digest TEXT NOT NULL {_HASH_CHECK.format('digest')},
     input_bound INTEGER NOT NULL CHECK(typeof(input_bound)='integer' AND input_bound BETWEEN 1 AND {MAX_INPUT}),
-    inputs INTEGER, outputs INTEGER, answer TEXT,
+    inputs INTEGER, outputs INTEGER,
+    answer TEXT CHECK(answer IS NULL OR (typeof(answer)='text' AND json_valid(answer) AND json_type(answer)='object')),
     CHECK((inputs IS NULL AND outputs IS NULL AND answer IS NULL) OR
           (typeof(inputs)='integer' AND inputs BETWEEN 1 AND input_bound AND
-           typeof(outputs)='integer' AND outputs BETWEEN 1 AND {MAX_OUTPUT}
-           AND (answer IS NULL OR typeof(answer)='text')))
+           typeof(outputs)='integer' AND outputs BETWEEN 1 AND {MAX_OUTPUT}))
 )"""
 _STORAGE_ERRORS = (OSError, ValueError, RecursionError, sqlite3.Error)
 
 
-def _prepare_file(path, create=False):
+def _file_fd(path, create=False):
     if not create and path.lstat().st_uid != os.geteuid():
         raise GithubLLMError('invalid_storage')
-    os.close(private_fd(path, create=create))
+    return private_fd(path, create=create)
+
+
+def _check_marker(root, directory, db_exists):
+    path = root / 'initialized'
+    if db_exists:
+        with os.fdopen(_file_fd(path), 'rb') as handle:
+            if handle.read(len(_MARKER) + 1) != _MARKER:
+                raise GithubLLMError('invalid_storage')
+    else:
+        # 기존 표식 하나라도 남아 있으면 DB 유실이다. DB를 열기 전에 최초 표식을 내구화한다.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        with os.fdopen(os.open(path, flags, 0o600), 'wb') as handle:
+            handle.write(_MARKER)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.fsync(directory)
 
 
 @contextmanager
@@ -53,8 +73,9 @@ def _transaction(root):
             if os.path.lexists(sidecar):
                 if not exists:
                     raise GithubLLMError('invalid_storage')
-                _prepare_file(sidecar)
-        _prepare_file(path, create=not exists)
+                os.close(_file_fd(sidecar))
+        _check_marker(root, directory, exists)
+        os.close(_file_fd(path, create=not exists))
         with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, isolation_level=None)) as db, immediate(db):
             db.row_factory = sqlite3.Row
             if not exists:
