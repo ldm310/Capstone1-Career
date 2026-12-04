@@ -61,7 +61,7 @@
 ### Task 3: 분석·재개·근거에 모델 결과 반영
 
 **Files:** Create `lv-stat/service/github_supplement.py` and focused tests. Modify as needed `analyze.py`, `worker.py`, `review_pipeline.py`, `review_evidence.py`, `s2/s2_final.py`, `s2/review_backend.py`, `s2/review_frontend.py`, `s2/review_data.py`, `s2/review_ai.py`, `member_evidence.py`, `phase2.py`, `CONTRACT.md`, and affected frontend evidence/review types/server readers/renderers/tests. Preserve team FE changes.
-**Interfaces:** consume Task 1 Request/execute and Task 2 Packet. Produce `github_supplement.run(home, env, progress=None) -> dict` count/status summary, trusted current-job verdict file outside `out/P01`, and pure helpers for full/subset `source=llm` choices. Existing public routes remain compatible.
+**Interfaces:** consume Task 1 Request/execute and Task 2 Packet. Produce `github_supplement.run(home, env, progress=None, *, store_root) -> dict` count/status summary, trusted current-job verdict file outside `out/P01`, and pure helpers for full/subset `source=llm` choices. The worker supplies `store_root = Path(dirs.root) / 'github-llm'`; never infer the permanent cost directory from a temporary job directory or add another path environment variable. Existing public routes remain compatible.
 
 - [ ] Add failing integration test: synthetic public Git repo → mocked Haiku → validated local units → overall/category+by-repo values → personal evidence and posting subset agree.
 - [ ] Add lifecycle tests: extraction child gets no Anthropic key; only dedicated trusted call boundary gets credentials; full job replay reuses paid record despite out/P01 rebuild; interrupted/ambiguous request not resent; subset scopes never call SDK; verdict file digest binds phase2 checkpoint.
