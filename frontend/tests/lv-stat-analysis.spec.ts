@@ -313,6 +313,45 @@ test.describe("analysis API", () => {
     );
   });
 
+  test("the comparison tab resumes queued and running GitHub analysis", async ({
+    baseURL,
+    page,
+  }) => {
+    const { api } = await signUp(baseURL!);
+    const queued = await post(api, valid, baseURL);
+    expect(queued.status()).toBe(202);
+    const { job } = (await queued.json()) as { job: LvJob };
+    await page.context().addCookies((await api.storageState()).cookies);
+    await page.goto("/analysis");
+    const githubInput = page.getByLabel("GitHub 개인 계정 URL");
+    const pdfInput = page.getByLabel("PDF 이력서 추가");
+    await expect(githubInput).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "주 메뉴" })
+      .getByRole("link", { name: "역량 비교" })
+      .click();
+    await expect(page).toHaveURL(baseURL + "/comparison", { timeout: 20_000 });
+    await expect(
+      page.getByRole("list", { name: "GitHub 분석 단계" }),
+    ).toBeVisible();
+    await expect(githubInput).toHaveCount(0);
+    await expect(pdfInput).toHaveCount(0);
+
+    const running: LvJob = {
+      ...job,
+      status: "running",
+      stage: "색인",
+      progress: { done: 1, total: 2 },
+    };
+    await writeFile(path.join(jobsDir, `${job.id}.json`), JSON.stringify(running));
+    await page.reload();
+    await expect(
+      page.getByRole("progressbar", { name: "기여 코드 확인" }),
+    ).toHaveAttribute("aria-valuenow", "50");
+    await expect(githubInput).toHaveCount(0);
+    await expect(pdfInput).toHaveCount(0);
+  });
+
   test("the comparison tab opens saved GitHub results without the registration forms", async ({
     baseURL,
     page,
@@ -378,7 +417,7 @@ test.describe("analysis API", () => {
     await expect(page.getByLabel("GitHub 개인 계정 URL")).toHaveCount(0);
   });
 
-  test("deleting a GitHub registration checks ownership, origin and active work", async ({
+  test("only the owner can delete a queued or running GitHub registration", async ({
     baseURL,
   }) => {
     const owner = await signUp(baseURL!);
@@ -404,8 +443,8 @@ test.describe("analysis API", () => {
     );
     expect(
       (await owner.api.delete(route, { headers, data: { analysisId: running.id } })).status(),
-    ).toBe(409);
-    expect((await (await owner.api.get(route)).json()).job.id).toBe(running.id);
+    ).toBe(200);
+    expect(await answer(await owner.api.get(route))).toEqual(nothing);
   });
 
   test("a member can delete a finished GitHub link and result without restoring an older link", async ({
@@ -564,7 +603,7 @@ test.describe("analysis API", () => {
 // 가지 않는다). 진행 중에 5초마다 읽는 것은 page.clock으로 시간을 넘겨 본다. 시계는 페이지가 다 뜬 뒤에 멈춘다
 // (playwright 안내대로, 뜨는 동안의 타이머는 그대로 돈다).
 test.describe("analysis screen", () => {
-  const title = "GitHub 계정 분석";
+  const title = "GitHub 계정 등록";
   const guide =
     "GitHub에서 확인되는 모든 공개 프로젝트에서 본인이 기여한 코드를 분석해요.";
   const internalDetails =
@@ -675,6 +714,7 @@ test.describe("analysis screen", () => {
     await page.goto("/analysis");
     const block = page.getByRole("region", { name: title });
     await expect(block.getByRole("heading", { level: 2 })).toHaveText(title);
+    await expect(block).toContainText("GitHub 계정은 1개만 등록할 수 있어요.");
     await expect(block).toContainText(guide);
     await expect(block.getByText("로그인이 필요합니다.")).toBeVisible();
     await expect(page.getByRole("link", { name: "역량 근거" })).toHaveCount(0);

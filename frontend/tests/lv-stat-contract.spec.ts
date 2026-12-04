@@ -836,6 +836,36 @@ test.describe("store", () => {
     });
   });
 
+  test("a running registration can be deleted and a new account can be queued", async () => {
+    const request = jobRequest("subject-a");
+    const job = await store.createJob(request);
+    await workerUpdate(job.id, {
+      status: "running",
+      stage: "GitHub 호출 한도 대기",
+    });
+    if (!process.getuid)
+      await mkdir(path.join(lvDir(), "detail"), { recursive: true });
+    await store.deleteAnalysis(request.namespace, request.subjectId, job.id);
+    expect(
+      await store.latestJob(request.namespace, request.subjectId),
+    ).toBeNull();
+    expect(
+      await store.isRemovedAnalysisProfile(request.namespace, request.subjectId, job.id),
+    ).toBe(true);
+    const replacement = await store.createJob({
+      ...request,
+      login: "corrected-user",
+      input: "https://github.com/corrected-user",
+    });
+    expect(replacement.status).toBe("queued");
+    await expect(
+      store.deleteAnalysis(request.namespace, request.subjectId, job.id),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await store.latestJob(request.namespace, request.subjectId)).toEqual(
+      replacement,
+    );
+  });
+
   test("a committed deletion frees the queue even if a job file remains", async () => {
     const request = jobRequest("subject-a");
     const canceled = await store.createJob(request);

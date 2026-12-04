@@ -130,7 +130,7 @@ def queued_count(dirs, jobs):
 
 
 @contextmanager
-def admission(root):
+def admission(root, *, timeout=0):
     path = Path(root) / LOCK
     try:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -139,7 +139,7 @@ def admission(root):
             raise ValueError("invalid queue lock")
     else:
         os.close(fd)
-    with closing(sqlite3.connect(path, timeout=0, isolation_level=None)) as db:
+    with closing(sqlite3.connect(path, timeout=timeout, isolation_level=None)) as db:
         try:
             db.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError as error:

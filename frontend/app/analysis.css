@@ -723,7 +723,8 @@
   line-height: 1.6;
 }
 .github-lv-form {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(7rem, max-content);
   gap: 8px;
 }
 .github-lv-form input {
@@ -758,26 +759,34 @@
   opacity: 1;
 }
 .github-lv-registration-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  margin-top: 4px;
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 .github-lv-analysis .github-lv-registration-actions button {
   min-height: 32px;
   padding: 4px;
-  background: transparent;
+  border: 1px solid #ccd9e5;
+  border-radius: 7px;
+  background: #fff;
   color: #315e7e;
   font-size: 13px;
+  white-space: nowrap;
 }
 .github-lv-analysis .github-lv-registration-actions button:last-child {
+  border-color: #e3c9c1;
   color: #923f2d;
 }
 .github-lv-analysis
   .github-lv-registration-actions
   button:hover:not(:disabled) {
-  background: transparent;
-  text-decoration: underline;
+  background: #eff5f9;
+}
+.github-lv-analysis
+  .github-lv-registration-actions
+  button:last-child:hover:not(:disabled) {
+  background: #fff4f0;
 }
 .github-lv-login {
   margin: 0;
@@ -893,7 +902,12 @@
 }
 @media (max-width: 680px) {
   .github-lv-form {
-    flex-direction: column;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .github-lv-registration-actions {
+    grid-column: 1;
+    justify-self: end;
+    width: min(100%, 7rem);
   }
   .github-lv-analysis button {
     padding: 12px;

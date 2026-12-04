@@ -35,7 +35,7 @@ export function FeatureShell({ children }: { children: React.ReactNode }) {
     (section === "jobs" && !!params.get("job")) || section === "experience";
   return (
     <div
-      className={`feature-site sky-home${isJobDetail ? " is-job-detail" : ""}`}
+      className={`feature-site sky-home feature-sky${isJobDetail ? " is-job-detail" : ""}`}
     >
       <a className="skip-link" href="#feature-content">
         본문으로 바로가기

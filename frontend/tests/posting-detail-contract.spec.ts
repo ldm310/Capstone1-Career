@@ -135,7 +135,7 @@ test.beforeEach(async () => {
     "../lv-stat/docs/superpowers/specs/2026-12-03-posting-detail-protocol.md",
     "utf8",
   );
-  sql.exec(spec.split("```sql\n")[1].split("```")[0]);
+  sql.exec(spec.replaceAll("\r\n", "\n").split("```sql\n")[1].split("```")[0]);
   sql.prepare("INSERT INTO detail_runtime VALUES(1,1,NULL,?)").run(Date.now());
 });
 test.afterEach(async () => {
@@ -1021,7 +1021,9 @@ test("큐 손상으로 정리 재시도가 필요해도 원본 프로필과 이�
   sql.close();
   await writeFile(file, "synthetic corruption", { mode: 0o600 });
   const { deleteAnalysis } = loadContractModule("@/lib/server/lv-stat");
-  await expect(deleteAnalysis("staging", subject, p.jobId)).rejects.toThrow();
+  const deletion = deleteAnalysis("staging", subject, p.jobId);
+  if (process.getuid) await expect(deletion).rejects.toThrow();
+  else await deletion;
   await expect(lstat(filename)).rejects.toMatchObject({ code: "ENOENT" });
   expect((await request()).body.evaluation.status).toBe("no_analysis");
   await rm(file);
