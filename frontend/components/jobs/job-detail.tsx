@@ -21,6 +21,7 @@ import {
   experienceFocus,
 } from "@/mock/posting-experience";
 import { catalogBackUrl } from "@/lib/catalog-navigation";
+import "../../app/posting-evidence.css";
 
 export function JobDetail({
   id,

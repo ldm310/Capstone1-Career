@@ -15,7 +15,12 @@ const entry = "/jobs?job=be%3A73&view=stats";
 const route = "/comparison/detail-evidence?jobId=be%3A73";
 const endpoint = "**/api/lv-stat/posting-detail*";
 const criteria = [
-  { seq: 1, focus: "합성 항목 가", criterion: "합성 평가 기준 가" },
+  {
+    seq: 1,
+    focus: "합성 항목 가",
+    criterion: "합성 평가 기준 가",
+    reason: "합성 선정 이유",
+  },
   { seq: 2, focus: "합성 항목 나", criterion: "합성 평가 기준 나" },
 ];
 const items: PostingDetailItem[] = [
@@ -81,7 +86,7 @@ async function setup(
 }
 
 for (const width of [375, 1440]) {
-  test(`${width}px에서 0점과 100점을 기준별로 표시하고 같은 공고의 근거와 비교 화면을 오간다`, async ({
+  test(`${width}px에서 0점과 100점을 표시하고 같은 공고에서 채점 근거를 연다`, async ({
     page,
   }, info) => {
     await page.setViewportSize({ width, height: 900 });
@@ -103,13 +108,12 @@ for (const width of [375, 1440]) {
     await expect(
       card(page).getByText(zeroExplanation, { exact: true }),
     ).toHaveCount(1);
-    const link = card(page).getByRole("link", { name: "역량 근거" });
-    await expect(link).toHaveAttribute("href", route);
-    await expect(
-      page.getByRole("link", { name: "역량 근거", exact: true }),
-    ).toHaveCount(2);
+    const button = card(page).getByRole("button", {
+      name: "공고별 세부 역량 근거",
+    });
+    await expect(button).toHaveAttribute("aria-expanded", "false");
     const outer = (await card(page).boundingBox())!;
-    const inner = (await link.boundingBox())!;
+    const inner = (await button.boundingBox())!;
     for (const gap of [
       outer.x + outer.width - inner.x - inner.width,
       outer.y + outer.height - inner.y - inner.height,
@@ -127,8 +131,9 @@ for (const width of [375, 1440]) {
       ).violations,
     ).toEqual([]);
     await card(page).screenshot({ path: info.outputPath("detail-gauge.png") });
-    await link.click();
-    await expect(page).toHaveURL(route);
+    await button.click();
+    await expect(page).toHaveURL(entry);
+    await expect(button).toHaveAttribute("aria-expanded", "true");
     const first = page.getByRole("button", { name: /합성 항목 가.*0점/ });
     await first.press("Enter");
     const detail = page.locator(".evidence-detail");
@@ -143,6 +148,9 @@ for (const width of [375, 1440]) {
     await expect(detail).toContainText("합성 측정값 (일부 확인)");
     await expect(detail).toContainText("12개");
     await expect(
+      page.getByText("합성 선정 이유", { exact: true }),
+    ).toBeVisible();
+    await expect(
       detail.getByRole("link", { name: "합성 출처" }),
     ).toHaveAttribute("href", "https://github.com/example/example");
     expect(
@@ -151,8 +159,8 @@ for (const width of [375, 1440]) {
     await page
       .locator("main")
       .screenshot({ path: info.outputPath("detail-evidence.png") });
-    await page.getByRole("link", { name: "비교 화면으로" }).click();
-    await expect(page).toHaveURL(entry);
+    await button.click();
+    await expect(detail).toHaveCount(0);
     await expect(card(page).getByRole("meter")).toHaveCount(2);
     expect(new Set(methods)).toEqual(new Set(["GET"]));
   });
@@ -319,9 +327,9 @@ test("PDF 추출만 있는 회원은 세부 기준에서 GitHub 코드 분석 �
   );
   await expect(card(page)).not.toContainText("평가 대기");
   await expect(card(page).getByRole("meter")).toHaveCount(0);
-  await expect(card(page).getByRole("link", { name: "역량 근거" })).toHaveCount(
-    0,
-  );
+  await expect(
+    card(page).getByRole("button", { name: "공고별 세부 역량 근거" }),
+  ).toBeVisible();
   expect(methods).not.toContain("POST");
   codeReady = true;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -529,7 +537,7 @@ test("차단·작업자 중단·설정 꺼짐과 조회 실패를 0점으로 처
     await expect(card(page).getByRole("meter")).toHaveCount(0);
     await expect(card(page).getByRole("link")).toHaveCount(0);
     await expect(card(page).getByText(zeroExplanation)).toHaveCount(0);
-    await expect(card(page).getByRole("button")).toHaveCount(
+    await expect(recheck(page)).toHaveCount(
       status === "unavailable" ? 1 : 0,
     );
   }
