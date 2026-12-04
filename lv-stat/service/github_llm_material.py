@@ -1,4 +1,5 @@
 """공개 색인과 고정 Git 객체를 다시 대조해 별칭·본인 줄만 요청 자료로 만든다."""
+import ast
 import hashlib
 import json
 from pathlib import Path
@@ -18,8 +19,16 @@ CREDENTIAL = re.compile(
     r"[\w-]*|authorization|pwd)[\x22\x27]?\s*[:=]\s*[^\s,)}]|"
     r"(?:--(?:password|passwd|secret|token|api[-_]?key|auth-token)|curl\s+-u)\s+\S", re.I)
 KUBE_SECRET = re.compile(r"""(?ix)\b(?:kind["']?\s*:\s*(?:!!str\s+)?["']?Secret(?:List)?\b|stringData["']?\s*:)""")
-IDENTITY_FIELD = re.compile(r"""(?ix)\b(?:authors?|co[_-]?authors?|maintainers?|contributors?|"""
-                            r"""repository|repo(?:sitory)?[_-]?url|owner|login)(?:\\)*["']?\s*:\s*""")
+COOKIE_LITERAL = re.compile(
+    r"""\b(?:set-cookie|cookie|session(?:[-_]?id)?|jsessionid|phpsessid|connect\.sid)["']?"""
+    r"""\s*(?:\]\s*)?[:=,]\s*(?:["'\x60]|[\w.-]+=)|["'\x60](?:sessionid|jsessionid|phpsessid|connect\.sid)=[^\s;'"\x60]+""", re.I)
+IDENTITY_NAME = (r"(?:authors?|co[_-]?authors?|maintainers?|contributors?|repository|"
+                 r"repo(?:sitory)?[_-]?url|owner|login)")
+IDENTITY_FIELD = re.compile(r"\b" + IDENTITY_NAME + r"""(?:\\)*["']?\s*:\s*""", re.I)
+IDENTITY_WORD = re.compile(r"\b_*" + IDENTITY_NAME + r"_*\b", re.I)
+TOML_IDENTITY = re.compile(r"\b" + IDENTITY_NAME + r"""["']?\s*=\s*""", re.I)
+TOML_STRING = r"""(?:"[^"\\]*"|'[^'\\]*')"""
+TOML_SINGLE_LINE = re.compile(rf"(?:{TOML_STRING}|\[\s*(?:{TOML_STRING}\s*,\s*)*(?:{TOML_STRING}\s*)?\])\s*(?:#.*)?")
 LOCATOR = re.compile(
     r"(?:[a-z][a-z0-9+.\-]{1,18}://|git@|(?:github|gitlab|bitbucket)\.(?:com|org)[:/]|"
     r"/(?:Users|home)/)[^\s\x22\x27<>()\x60]+|"
@@ -46,6 +55,45 @@ def _one(rows):
     if len(rows) != 1:
         _error("source_missing")
     return rows[0]
+
+
+def _identity_lines(path, source):
+    """대입 우변의 본인정보를 물리적 줄 범위로 가려, 문맥 창이 중간에서 시작해도 보호한다."""
+    hidden = set()
+    if not IDENTITY_WORD.search(source):
+        return hidden
+    if path.lower().endswith(".py"):
+        if re.search(r"\r(?!\n)", source):  # Python과 git blame의 줄 번호가 달라진다.
+            _error("sensitive_source")
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, ValueError, RecursionError):
+            _error("sensitive_source")
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                names = [t.id for t in targets if isinstance(t, ast.Name)]
+                names.extend(t.attr for t in targets if isinstance(t, ast.Attribute))
+            elif isinstance(node, ast.keyword):
+                names = [node.arg or ""]
+            else:
+                continue
+            if (any(IDENTITY_WORD.fullmatch(name) for name in names)
+                    and node.value and any(isinstance(v, ast.Constant) and isinstance(v.value, (str, bytes))
+                                           for v in ast.walk(node.value))):
+                hidden.update(range(node.lineno, node.end_lineno + 1))
+    elif path.lower().endswith(".toml"):
+        for n, line in enumerate(source.split("\n"), 1):
+            # [[project.authors]] 아래의 name 등도 같은 메타데이터에 속한다.
+            if line.lstrip().startswith("[") and IDENTITY_WORD.search(line.partition("]")[0]):
+                _error("sensitive_source")
+            match = TOML_IDENTITY.search(line)
+            if match:
+                # TOML의 여러 줄 문자열·표·배열은 경계를 추측하지 않고 파일 전체를 보류한다.
+                if not TOML_SINGLE_LINE.fullmatch(line[match.end():]):
+                    _error("sensitive_source")
+                hidden.add(n)
+    return hidden
 
 
 def _scrubber(person, aliases):
@@ -173,8 +221,9 @@ def material(home, person, module, data, item, target, extension):
         record, lines, _ = reader.file(path)
         commits.add(record["commit"])
         source = b"".join(lines).decode()
-        if CREDENTIAL.search(source) or KUBE_SECRET.search(source):
+        if CREDENTIAL.search(source) or COOKIE_LITERAL.search(source) or KUBE_SECRET.search(source):
             _error("sensitive_source")
+        identity_lines = _identity_lines(path, source)
         # 여러 줄에 걸친 작성자·레포 객체/배열/블록은 줄 단위로 안전하게 가릴 수 없다.
         for line in source.splitlines():
             for match in IDENTITY_FIELD.finditer(line):
@@ -199,7 +248,7 @@ def material(home, person, module, data, item, target, extension):
                 if not facts <= owned or not any(lines[n-1].strip() for n in facts):
                     _error("authorship_unverified")
                 needed.update(facts)
-        gathered[alias] = [[n,scrub(lines[n-1].decode().rstrip("\r\n"))] for n in sorted(needed & owned)
+        gathered[alias] = [[n,"[identity]" if n in identity_lines else scrub(lines[n-1].decode().rstrip("\r\n"))] for n in sorted(needed & owned)
                            if lines[n-1].strip()]
     if len(commits) != 1:
         _error("mixed_snapshot")

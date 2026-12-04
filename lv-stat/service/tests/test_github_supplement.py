@@ -203,6 +203,139 @@ class SupplementTest(unittest.TestCase):
 from test_github_llm_material import PacketFixture
 
 
+class DeploymentStopTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import s2lib
+        import cat_prog_deploy
+        from s2fixture import OWN, build_person
+        from test_review_other import SCRIPT, WORKFLOW
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        rows = []
+        for name, scripts in [('first', ['alpha', 'beta', 'check']), ('second', ['gamma'])]:
+            files = {}
+            for script in scripts:
+                path = script + '.sh'
+                files[path] = ('ssh fixture uptime\n' if script == 'check' else
+                               SCRIPT.replace('dist/', 'bundle/') if name == 'second' else SCRIPT)
+                files['.github/workflows/' + script + '.yml'] = WORKFLOW.replace('release.sh', path)
+            rows.append((name, [(OWN, 'synthetic', files, '2026-01-01')]))
+        cls.home = Path(build_person(tmp.name, rows))
+        meta = read(cls.home / 'people.json')
+        repos = []
+        for n, repo in enumerate(meta[0]['repos'], 1):
+            repo['repoId'] = n
+            repos.append(s2lib.Repo('P01', read(cls.home / 'index/P01' / (repo['key'] + '.json'))))
+        (cls.home / 'people.json').write_text(json.dumps(meta))
+        cls.person = SimpleNamespace(pid='P01', login='tester', repos=repos)
+        cls.module = cat_prog_deploy
+        cls.data = cat_prog_deploy.extract(cls.person)['deploy']
+        cls.snapshot = dict(accountKey=hashlib.sha256(b'tester').hexdigest(), memberId='a'*32,
+                            jobId=str(uuid.uuid4()), decisions=[])
+
+    def run_scan(self, *, admin=False, first='accept', other='accept'):
+        import copy
+        import github_supplement as g
+        import member_evidence
+        import subset
+        data = copy.deepcopy(self.data)
+        a, b = [r.key for r in self.person.repos]
+        targets = data['s5_targets']
+        self.assertEqual(len(targets), 4)
+        # group 문자열만 같은 다른 레포도 자기 단위로 측정한다.
+        for t in targets:
+            t['group'] = 'same-label'
+        targets.sort(key=lambda t: (t['repo'], (t['review']['anchors'][0]['kind'] == 'counterexample') != (first == 'fail')))
+        scope = [t for t in targets if t['repo'] == a]
+        chosen = scope[1] if admin else scope[0]
+        data['stats']['reviewOmittedByRepo']['deploy.repos'] = {a:1, b:1}
+        if first == 'partial':
+            chosen['review']['exhaustive'] = False
+        if first == 'unapplied':
+            # 현재 자료에서 이 경로의 측정 단위가 사라졌다. 전송 계약과 실제 적용 결과는 다르다.
+            path = chosen['review']['anchors'][0]['path']
+            repo = data['stats']['repos'][a]
+            repo['items'] = [i for i in repo['items'] if i['path'] != path]
+
+        snap = dict(self.snapshot, decisions=[])
+        if admin:
+            index = review_pipeline.Finalizer(self.home, self.person, snap).index
+            item = next(i for i in g.ev.observe(self.person, 'deploy', data, index)
+                        if i['targetId'] == chosen['target_id'])
+            ids = [f['id'] for f in item['facts']]
+            anchor = next(f['id'] for f in item['facts'] if f['kind'] == 'deployment')
+            semantic = dict(deployments=[dict(anchorFactId=anchor)], kind='server')
+            snap['decisions'].append(dict(memberId=item['memberId'], scope=item['scope'], optionId=item['optionId'],
+                variableId=item['observedVariable'], verdict='accept', active=True, selectedFactIds=ids,
+                decisionId='manual', revision=1, requestId=str(uuid.uuid4()), semantic=semantic,
+                matcher=g.ev.make_matcher(item, ids, semantic)))
+        (self.home / review_pipeline.SNAPSHOT).write_text(json.dumps(snap))
+        calls = []
+
+        def reply(**kwargs):
+            body = json.loads(kwargs['messages'][0]['content'])
+            facts = {f['kind']: alias for alias, f in body['facts'].items()}
+            mode = first if not calls and not admin else 'accept'
+            if 'bundle/' in json.dumps(body['files']):
+                mode = other
+            calls.append(mode)
+            choice = dict(verdict='needs_evidence', selectedFactIds=[], semantic={}, need=[])
+            if mode == 'fail' and 'counterexample' in facts:
+                choice.update(verdict='fail', selectedFactIds=[facts['counterexample']])
+            elif mode not in ('unknown', 'fail') and 'deployment' in facts:
+                choice.update(verdict='accept', selectedFactIds=list(facts.values()),
+                              semantic=dict(deployments=[dict(anchorFactId=facts['deployment'])], kind='server'))
+            return SimpleNamespace(model=kwargs['model'], stop_reason='end_turn',
+                usage=SimpleNamespace(input_tokens=5, output_tokens=4),
+                content=[SimpleNamespace(type='text', text=json.dumps(choice))])
+
+        expected_first_calls = 0 if admin else 1 if first == 'accept' else 2
+        with tempfile.TemporaryDirectory() as root:
+            scan = g.Scan(self.home, self.person, Path(root), SimpleNamespace(messages=SimpleNamespace(create=reply)), Decimal(1))
+            actual = review_pipeline.Finalizer(self.home, self.person, snap, resolve=scan.resolve).finalize('deploy', self.module, data)
+        self.assertEqual(len(calls), expected_first_calls + 1, scan.summary)
+        self.assertEqual(scan.summary['calls'], len(calls))
+        measure = actual['variables']['deploy.repos']
+        by_repo = {a:1, b:int(other == 'accept')}
+        self.assertEqual(measure['by_repo'], by_repo)
+        self.assertEqual(member_evidence._measure('deploy.repos', 'sum', actual, {}), (by_repo, sum(by_repo.values())))
+        explicit_pending = first in ('unapplied', 'partial')
+        self.assertEqual(subset.held({'deploy':actual}, 'deploy', 'deploy.repos', {a}), explicit_pending)
+        self.assertEqual(subset.held({'deploy':actual}, 'deploy', 'deploy.repos', {b}), other == 'unknown')
+        remaining = [t['target_id'] for t in actual['s5_targets']]
+        self.assertEqual(len(remaining), int(other == 'unknown') + int(explicit_pending))
+        self.assertEqual(actual['stats']['reviewOmittedByRepo']['deploy.repos'], {b:1} if other == 'unknown' else {})
+        self.assertEqual(measure['waiting_n'], len(remaining) + int(other == 'unknown'))
+        self.assertEqual(actual['complete'], not remaining)
+        batch = actual['reviewObservation']
+        observed = {i['itemId']:i['targetId'] for i in batch['items']}
+        applied = {observed[app['itemId']] for app in batch['applications']}
+        self.assertEqual(set(observed.values()), set(remaining) | applied)
+        if admin:
+            self.assertEqual({r['source'] for r in batch['applications']}, {'admin', 'llm'})
+        if first == 'unapplied':
+            self.assertIn('needsEvidence', [r['effect'] for r in batch['applications']])
+        if first == 'fail':
+            self.assertIn('fail', [record['verdict'] for record in scan.records.values()])
+            self.assertTrue(all(r['effect'] == 'applied' for r in batch['applications']))
+        if first == 'partial':
+            self.assertEqual([i['targetId'] for i in batch['items'] if i.get('hasRemainingCandidates')], remaining)
+        summary = g.with_applications(scan.summary, g.application_counts(batch['items'], batch['applications']))
+        self.assertEqual(summary['status'], 'partial' if remaining else 'complete')
+
+    def test_admin_precedes_all_paid_calls_for_the_same_repository_unit(self):
+        self.run_scan(admin=True)
+
+    def test_first_applied_model_result_stops_at_the_same_unit(self):
+        self.run_scan(other='unknown')
+
+    def test_negative_unknown_partial_and_unapplied_choices_continue_until_applied(self):
+        for first in ('fail', 'unknown', 'partial', 'unapplied'):
+            with self.subTest(first=first):
+                self.run_scan(first=first)
+
+
 class BindingTests(PacketFixture):
     def test_semantic_identity_survives_target_renumbering_and_blocks_changed_ownership(self):
         import github_supplement as g

@@ -81,20 +81,14 @@ class Scan:
         reasons = self.summary['reasons']
         eligible = unique_items(items)
         ready = {i['targetId'] for i in eligible.values()}
-        for item in items:
-            tid = item['targetId']
-            blocked = ('blocked', module, item['itemId'])
-            if tid in targets and tid not in ready and tid not in admin and blocked not in self.seen:
-                self.seen.add(blocked)
-                self.summary['candidates'] += 1
-                reason = item.get('reason')
-                if reason not in ('source_missing', 'sensitive_source', 'unsupported_template', 'authorship_unverified',
-                                  'candidate_omitted', 'context_incomplete'):
-                    reason = 'context_incomplete'
-                reasons[reason] = reasons.get(reason, 0) + 1
+        skipped = set()
+        if module == 'deploy':
+            from cat_prog_deploy import satisfied_deployment_targets
+            skipped.update(satisfied_deployment_targets(data, admin))
+        unresolved = {}
         for key, item in eligible.items():
             tid = item['targetId']
-            if tid in admin or tid not in targets or key in self.seen:
+            if tid in skipped or tid in admin or tid not in targets or key in self.seen:
                 continue
             self.seen.add(key)
             self.summary['candidates'] += 1
@@ -103,6 +97,24 @@ class Scan:
             except github_llm_client.GithubLLMError as exc:
                 reason = exc.code
             if reason:
+                unresolved[tid] = reason
+            elif module == 'deploy':
+                current = bind_models([item], self.records)
+                skipped.update(satisfied_deployment_targets(data, current))
+        for item in items:
+            tid = item['targetId']
+            blocked = ('blocked', module, item['itemId'])
+            if tid in targets and tid not in ready and tid not in skipped and tid not in admin and blocked not in self.seen:
+                self.seen.add(blocked)
+                self.summary['candidates'] += 1
+                reason = item.get('reason')
+                if reason not in ('source_missing', 'sensitive_source', 'unsupported_template', 'authorship_unverified',
+                                  'candidate_omitted', 'context_incomplete'):
+                    reason = 'context_incomplete'
+                reasons[reason] = reasons.get(reason, 0) + 1
+        for tid, reason in unresolved.items():
+            # 다른 근거로 측정이 확정되어도 청구·저장·전송 오류 기록은 보존한다.
+            if tid not in skipped or reason != 'insufficient_evidence':
                 reasons[reason] = reasons.get(reason, 0) + 1
         self.summary['accepted'] = len(self.records)
         return {tid: choice for tid, choice in bind_models(items, self.records).items() if tid not in admin}

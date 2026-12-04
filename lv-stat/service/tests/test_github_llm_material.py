@@ -191,3 +191,56 @@ const meta = '{"author":"Synthetic Person","repository":"other-team/other-repo"}
         self.assertNotIn("Synthetic Person", wire)
         self.assertNotIn("other-team", wire)
         self.assertNotIn("other-repo", wire)
+
+    def test_python_and_manifest_assignments_hide_personal_metadata_on_the_wire(self):
+        sources = {
+            "module.py": 'def check(author, current_user):\n    return author == current_user\n__author__ = "Fixture Person"\n'
+                         '__maintainer__ = (\n    "Fixture Contact"\n)\n'
+                         'setup(author="Fixture Publisher")\n',
+            "pyproject.toml": '[project]\nauthors = ["Fixture Person <who@example.invalid>"]\n'
+                              'repository = "fixture-group/fixture-package"\n',
+        }
+        for path, source in sources.items():
+            with self.subTest(path=path):
+                self.replace_source(path, source)
+                data, target = self.candidate()
+                wire = json.dumps(self.build(data, target, extension=35).request.kwargs)
+                for hidden in ("Fixture Person", "Fixture Contact", "Fixture Publisher", "who@example.invalid",
+                               "fixture-group", "fixture-package"):
+                    self.assertNotIn(hidden, wire)
+                if path.endswith(".py"):
+                    self.assertIn("return author == current_user", wire)
+
+        from github_llm_client import GithubLLMError
+        for author_table in ['[project]\nauthors = [\n {name = "Fixture Contact"},\n]\n',
+                             '[[project.authors]]\nname = "Fixture Contact"\n']:
+            with self.subTest(author_table=author_table):
+                self.replace_source("pyproject.toml", author_table)
+                data, target = self.candidate()
+                try:
+                    packet = self.build(data, target, extension=35)
+                except GithubLLMError as exc:
+                    self.assertEqual(exc.code, "sensitive_source")
+                else:
+                    self.assertNotIn("Fixture Contact", json.dumps(packet.request.kwargs))
+
+    def test_cookie_and_session_credentials_never_reach_the_wire(self):
+        from github_llm_client import GithubLLMError
+        for source in ["const headers = {Cookie: 'mode=synthetic-short'};",
+                       "const headers = {'Set-Cookie':\n  'mode=synthetic-short'};",
+                       'const headers = {"Cookie":\n  "sessionid=synthetic-short"};',
+                       "const details = {session_id: 'synthetic-short'};",
+                       "headers['Cookie'] = 'mode=synthetic-short';"]:
+            with self.subTest(source=source):
+                self.replace_source(self.path, "let payload;\n" + source + "\n")
+                data, target = self.candidate()
+                try:
+                    packet = self.build(data, target, extension=35)
+                except GithubLLMError as exc:
+                    self.assertEqual(exc.code, "sensitive_source")
+                else:
+                    self.assertNotIn("synthetic-short", json.dumps(packet.request.kwargs))
+
+        self.replace_source(self.path, "let headers = {};\nheaders['Cookie'] = requestCookie;\n")
+        data, target = self.candidate()
+        self.assertIn("requestCookie", json.dumps(self.build(data, target).request.kwargs))

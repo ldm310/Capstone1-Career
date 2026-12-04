@@ -83,6 +83,8 @@ class Finalizer:
             self.backend_a = final
         # 각 모듈이 마무리한 적용만 사용한다. 같은 실행에서도 targetId의 이름공간은 모듈별이다.
         by_target = {i["targetId"]: i for i in items}
+        satisfied = set(final.pop("reviewSatisfiedTargets", ()))
+        items = [i for i in items if i["targetId"] not in satisfied]
         remaining = {t["target_id"] for t in final.get("s5_targets", [])}
         applications = []
         for app in final.get("reviewApplications", []):

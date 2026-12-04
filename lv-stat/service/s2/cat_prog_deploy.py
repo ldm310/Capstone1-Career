@@ -10,6 +10,7 @@ usage: python3 -I cat_prog_deploy.py P01 [P02 ...]  → out/<pid>/vars-prog.json
 """
 import ast
 import collections
+import copy
 import datetime
 import functools
 import json
@@ -1558,8 +1559,74 @@ def _recorded_program_measure(record, field):
     return L.duration_days(dates) == value
 
 
+def _deployment_group(target):
+    group = target.get('group')
+    if target.get('stop_rule') == 'first_yes' and target.get('var') == 'deploy.repos' and isinstance(group, str) and group:
+        return target['repo'], target['var'], group
+    return None
+
+
+def _apply_deployments(data, accepted):
+    import review_data as R
+    repos = data['stats']['repos']
+    targets = data['s5_targets']
+    positive = {}
+
+    def apply(target, decision, units):
+        if target['template'] not in S5_TEMPLATES or target['var'] != 'deploy.repos':
+            return None
+        parts = R.rows(decision, units, 'deployments', 'deployment', extra_keys=('kind',))
+        if len(parts) != 1:
+            return None
+        point = parts[0][0]
+        if (point['role'] != decision['semantic']['kind'] or point['role'] == 'pages'
+                or not any(r['kind'] == 'activation' for r in target['review']['references'])):
+            return None
+        repo = repos.get(target['repo'])
+        if not repo or not repo.get('own_commits'):
+            return None
+        item = next((i for i in repo['items'] if (i['path'], i['line']) == (point['path'], point['start'])
+                     and not i['example']), None)
+        if item is None:
+            return None
+        item.update(cls='deploy', kind=point['role'], mine=[True, None, None], reviewSource=decision['source'])
+        repo['counted'].update(A=True, doc=True)
+        repo['status'] = '배포함'
+        group = _deployment_group(target)
+        if group:
+            positive[target['target_id']] = group
+        return {point['unitId']}
+
+    sources = R.resolve(data, accepted, apply)
+    pending = {t['target_id'] for t in data['s5_targets']}
+    # 실제 양성이 반영됐고 그 판정에 남은 단위도 없을 때만 같은 레포의 다른 증명 후보를 닫는다.
+    finished = {group for tid, group in positive.items() if tid not in pending}
+    skipped = {t['target_id'] for t in data['s5_targets']
+               if t['target_id'] not in accepted and _deployment_group(t) in finished}
+    data['s5_targets'] = [t for t in data['s5_targets'] if t['target_id'] not in skipped]
+    data['reviewSatisfiedTargets'] = sorted(skipped)
+    omitted = data['stats'].get('reviewOmittedByRepo', {}).get('deploy.repos', {})
+    for repo in list(omitted):
+        groups = {_deployment_group(t) for t in targets if t['repo'] == repo and t['var'] == 'deploy.repos'}
+        if groups and groups <= finished:
+            del omitted[repo]
+    return sources
+
+
+def satisfied_deployment_targets(data, accepted):
+    """다음 호출 전에 같은 타입 적용기로 검증한다. 이번 판정 레포의 측정 자료만 복제한다."""
+    repos = {t['repo'] for t in data['s5_targets'] if _deployment_group(t)
+             and accepted.get(t['target_id'], {}).get('verdict') == 'accept'}
+    if not repos:
+        return set()
+    trial = dict(s5_targets=[t for t in data['s5_targets'] if t['repo'] in repos],
+                 stats=dict(repos={k:copy.deepcopy(v) for k, v in data['stats']['repos'].items() if k in repos},
+                            projects=data['stats'].get('projects', {})))
+    _apply_deployments(trial, accepted)
+    return set(trial['reviewSatisfiedTargets'])
+
+
 def apply_reviews(person, data, accepted):
-    import copy
     import review_data as R
     data = copy.deepcopy(data)
     if data.get('category') == 'prog':
@@ -1589,30 +1656,7 @@ def apply_reviews(person, data, accepted):
         data['reviewApplications'] = []
         return finalize(person, data, {})
     repos = data['stats']['repos']
-
-    def apply(target, decision, units):
-        if target['template'] not in S5_TEMPLATES or target['var'] != 'deploy.repos':
-            return None
-        parts = R.rows(decision, units, 'deployments', 'deployment', extra_keys=('kind',))
-        if len(parts) != 1:
-            return None
-        point = parts[0][0]
-        if (point['role'] != decision['semantic']['kind'] or point['role'] == 'pages'
-                or not any(r['kind'] == 'activation' for r in target['review']['references'])):
-            return None
-        repo = repos.get(target['repo'])
-        if not repo or not repo.get('own_commits'):
-            return None
-        item = next((i for i in repo['items'] if (i['path'], i['line']) == (point['path'], point['start'])
-                     and not i['example']), None)
-        if item is None:
-            return None
-        item.update(cls='deploy', kind=point['role'], mine=[True, None, None], reviewSource=decision['source'])
-        repo['counted'].update(A=True, doc=True)
-        repo['status'] = '배포함'
-        return {point['unitId']}
-
-    sources = R.resolve(data, accepted, apply)
+    sources = _apply_deployments(data, accepted)
     _compute_deploy(person, data)
     stats = data['stats']
     known = set(stats['repos_counted'])
