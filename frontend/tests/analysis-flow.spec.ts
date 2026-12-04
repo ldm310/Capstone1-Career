@@ -136,11 +136,11 @@ test("GitHub starts at registration and PDF starts on the separate progress scre
   await expect(page.getByText("색인", { exact: true })).toHaveCount(0);
   await expect(registered).toBeDisabled();
   await expect(
-    page.getByRole("button", { name: "수정하기", exact: true }),
-  ).toBeDisabled();
+    page.getByRole("button", { name: "수정", exact: true }),
+  ).toBeEnabled();
   await expect(
-    page.getByRole("button", { name: "삭제하기", exact: true }),
-  ).toBeDisabled();
+    page.getByRole("button", { name: "삭제", exact: true }),
+  ).toBeEnabled();
   await expect(page.getByRole("link", { name: "역량 근거" })).toHaveCount(0);
   // 등록은 백그라운드에서 계속되고, 최종 제출에서만 PDF를 보낸다.
   let pdfs = 0;
@@ -229,10 +229,31 @@ test("an unstarted GitHub registration can be edited and removed from its contro
   await page.goto("/analysis");
   const input = page.getByLabel("GitHub 개인 계정 URL");
   await expect(input).toHaveValue("https://github.com/previous-user");
-  await page.getByRole("button", { name: "수정하기", exact: true }).click();
+  const form = page.locator(".github-lv-form");
+  const actions = form.locator(".github-lv-registration-actions");
+  const registered = form.getByRole("button", {
+    name: "등록 완료",
+    exact: true,
+  });
+  const edit = actions.getByRole("button", { name: "수정", exact: true });
+  await expect(edit).toBeVisible();
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 950 });
+    const submitBox = (await registered.boundingBox())!;
+    const actionsBox = (await actions.boundingBox())!;
+    expect(actionsBox.y).toBeGreaterThanOrEqual(submitBox.y + submitBox.height);
+    expect(actionsBox.x).toBeGreaterThanOrEqual(submitBox.x - 1);
+    expect(actionsBox.x + actionsBox.width).toBeCloseTo(
+      submitBox.x + submitBox.width,
+      0,
+    );
+  }
+  await edit.click();
   await expect(input).toBeFocused();
+  const register = form.getByRole("button", { name: "등록하기", exact: true });
+  await expect(register).toBeEnabled();
   await input.fill("https://github.com/corrected-user");
-  await page.getByRole("button", { name: "GitHub 변경", exact: true }).click();
+  await register.click();
   await expect(
     page.getByRole("button", { name: "등록 완료", exact: true }),
   ).toBeDisabled();
@@ -245,12 +266,79 @@ test("an unstarted GitHub registration can be edited and removed from its contro
   await expect(page.getByRole("list", { name: "GitHub 분석 단계" })).toContainText("대기");
   await page.goBack();
   page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "삭제하기", exact: true }).click();
+  await page.getByRole("button", { name: "삭제", exact: true }).click();
   await expect(input).toHaveValue("");
   expect(deleted).toEqual({ analysisId: original.id });
   await expect(
     page.getByRole("button", { name: "GitHub 등록", exact: true }),
   ).toBeDisabled();
+});
+
+test("a running GitHub registration can be changed or removed", async ({
+  page,
+}) => {
+  await prepare(page);
+  const original = {
+    id: "00000000-0000-4000-8000-000000000003",
+    login: "previous-user",
+    status: "running",
+    stage: "GitHub 호출 한도 대기",
+  };
+  const replacement = {
+    ...original,
+    login: "corrected-user",
+    id: "00000000-0000-4000-8000-000000000004",
+  };
+  let job: typeof original | null = original;
+  const mutations: unknown[] = [];
+  await page.route("**/api/lv-stat/analysis", (route) => {
+    const method = route.request().method();
+    if (method === "DELETE") {
+      mutations.push(route.request().postDataJSON());
+      job = null;
+    }
+    if (method === "POST") {
+      mutations.push(route.request().postDataJSON());
+      job = replacement;
+    }
+    return route.fulfill({
+      status: method === "POST" ? 202 : 200,
+      json: { job, profile: null },
+    });
+  });
+  await page.goto("/analysis");
+  const input = page.getByLabel("GitHub 개인 계정 URL");
+  const registered = page.getByRole("button", {
+    name: "등록 완료",
+    exact: true,
+  });
+  await expect(registered).toBeDisabled();
+  const edit = page.getByRole("button", { name: "수정", exact: true });
+  const change = page.getByRole("button", { name: "등록하기", exact: true });
+  await edit.click();
+  await expect(input).toBeFocused();
+  await expect(change).toBeEnabled();
+  await change.click();
+  await expect(registered).toBeDisabled();
+  expect(mutations).toEqual([]);
+
+  await edit.click();
+  await input.fill("https://github.com/corrected-user");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await change.click();
+  expect(mutations).toEqual([]);
+  page.once("dialog", (dialog) => dialog.accept());
+  await change.click();
+  await expect(registered).toBeDisabled();
+  await expect(input).toHaveValue("https://github.com/corrected-user");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "삭제", exact: true }).click();
+  await expect(input).toHaveValue("");
+  expect(mutations).toEqual([
+    { analysisId: original.id },
+    { url: "https://github.com/corrected-user" },
+    { analysisId: replacement.id },
+  ]);
 });
 
 test("pasting a control character never turns it into a different valid account URL", async ({

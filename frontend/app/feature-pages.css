@@ -2,6 +2,22 @@
   min-height: 100svh;
   color: #244259;
 }
+.feature-sky {
+  isolation: isolate;
+}
+.feature-sky::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgb(247 251 255 / 76%), rgb(247 251 255 / 58%)),
+    url("/images/career-sky.jpg") center 43% / cover no-repeat;
+}
+.feature-sky :is(.feature-breadcrumb, .feature-page-heading > span, .home-footer) {
+  color: #36536b;
+}
 .feature-content {
   padding: 26px 0 64px;
   min-height: calc(100svh - 170px);
