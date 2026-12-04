@@ -12,6 +12,16 @@ export interface PersonalKeyword extends PostingKeyword {
   evidence: Finding[];
   assessed: boolean;
 }
+
+// Posting scores are transmitted on a 100-point scale. The UI reports LV 0–5.
+export const postingLvMax = 5;
+export const postingLv = (score: number) => score / (100 / postingLvMax);
+const lvNumber = new Intl.NumberFormat("ko-KR", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 2,
+});
+export const formatPostingLv = (level: number) => lvNumber.format(level);
+
 const normalized = (value: string) =>
   value
     .normalize("NFC")

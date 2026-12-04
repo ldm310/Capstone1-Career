@@ -129,7 +129,12 @@ test("RDS demo LVs are session-scoped, persistent and drawn to scale", async ({
   expect(geometry.mine[0][0]).toBeCloseTo(260, 6);
   await expect(radar).toHaveAttribute(
     "aria-label",
-    new RegExp(`내 LV ${average.toFixed(1)}`),
+    new RegExp(
+      `내 LV ${(average / 20).toLocaleString("ko-KR", {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 2,
+      })}`,
+    ),
   );
   await page.locator(".saved-level-radar").screenshot({
     path: "work/saved-lv-radar.png",

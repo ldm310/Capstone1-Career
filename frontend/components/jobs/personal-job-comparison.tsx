@@ -21,6 +21,8 @@ import {
 } from "@/lib/skill-categories";
 import {
   connectJobEvidence,
+  formatPostingLv,
+  postingLv,
   type PostingKeyword,
   type PersonalKeyword,
 } from "@/lib/job-evidence";
@@ -129,8 +131,14 @@ function EvidenceRadar({
       })
       .join(" ");
   const label = hasLevels
-    ? "평가 완료 키워드의 카테고리별 LV 평균"
+    ? "평가 완료 키워드의 카테고리별 LV 평균, 0–5"
     : "공고 요건 중 내 자료의 근거 후보가 연결된 비율";
+  const displayValue = (value: number | null) =>
+    value === null
+      ? "평가 자료 없음"
+      : hasLevels
+        ? `LV ${formatPostingLv(postingLv(value))}`
+        : `${value}%`;
   return (
     <section
       className="personal-radar-card"
@@ -146,7 +154,7 @@ function EvidenceRadar({
         <svg
           viewBox="0 0 460 350"
           role="group"
-          aria-label={`${label}. ${axes.map((axis) => `${axis.name}: ${axis.value === null ? "평가 자료 없음" : axis.value}${hasLevels ? "" : `, 후보 ${axis.linked}/${axis.total}개`}`).join(". ")}`}
+          aria-label={`${label}. ${axes.map((axis) => `${axis.name}: ${displayValue(axis.value)}${hasLevels ? "" : `, 후보 ${axis.linked}/${axis.total}개`}`).join(". ")}`}
         >
           <title>{label}</title>
           {[20, 40, 60, 80, 100].map((tick) => (
@@ -235,7 +243,7 @@ function EvidenceRadar({
                 category={axis.name.replaceAll("·", ", ")}
                 series={hasLevels ? "내" : "근거 후보 연결률"}
                 unit={hasLevels ? "LV" : "%"}
-                score={axis.value}
+                score={hasLevels ? postingLv(axis.value) : axis.value}
                 viewWidth={460}
                 kind="mine"
               />
@@ -245,10 +253,7 @@ function EvidenceRadar({
       ) : (
         <p className="personal-comparison-note">
           {axes
-            .map(
-              ({ name, value }) =>
-                `${name} ${value === null ? "평가 자료 없음" : hasLevels ? `LV ${value}` : `${value}%`}`,
-            )
+            .map(({ name, value }) => `${name} ${displayValue(value)}`)
             .join(", ")}
         </p>
       )}

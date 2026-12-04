@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { formatPostingLv } from "@/lib/job-evidence";
 
 export function RadarAxisHighlight({ x, y }: { x: number; y: number }) {
   return (
@@ -47,7 +48,9 @@ export function RadarPoint({
   const [open, setOpen] = useState(false);
   const formatted = Number.isInteger(score) ? score : score.toFixed(1);
   const value =
-    unit === "LV" ? `${series} LV ${formatted}` : `${series} ${formatted}%`;
+    unit === "LV"
+      ? `${series} LV ${formatPostingLv(score)}`
+      : `${series} ${formatted}%`;
   const left = Math.max(6, Math.min(x - 100, viewWidth - 206));
   const top = Math.max(6, y - 66);
   return (
