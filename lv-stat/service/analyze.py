@@ -785,8 +785,6 @@ def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, de
         profile = profile_v2(job, login, dict(found=len(repos), analyzed=analyzed, failed=clone_failed + index_failed,
                                               notes=notes),
                              categories, variables, ai_tool, D, 'running' if phase2 else 'skipped')
-        if supplement and supplement['status'] != 'disabled':
-            profile['githubSupplement'] = supplement
         try:
             evidence = member_evidence.build_member_evidence(home, profile, PID)
             if evidence is not None:
@@ -800,9 +798,10 @@ def analyze(job, work_root, deadline, progress, clone_fn=clone, phase2=False, de
             failed = {key for key, extractor in VARS_OF.items() if extractor in covered}
             observation = review_pipeline.collect(home, profile, snapshot, failed)
             profile['_reviewObservation'] = observation
-            if 'githubSupplement' in profile:
-                applied = sum(a['effect'] == 'applied' for a in observation['phase1ModelApplications'])
-                supplement['applied'] = applied
+            if supplement and supplement['status'] != 'disabled':
+                counts = github_supplement.application_counts(observation['items'], observation['phase1ModelApplications'])
+                profile['githubSupplement'] = github_supplement.with_applications(supplement, counts)
+                applied = counts['applied']
                 profile['labels'][1] = f'Haiku 보충 {applied}건 반영' if applied else 'Haiku 보충 반영 없음'
         if phase2:
             _write_phase2(home, job, profile, full=full)

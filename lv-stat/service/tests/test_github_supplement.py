@@ -9,7 +9,7 @@ import unittest
 import uuid
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve()
 sys.path[:0] = [str(HERE.parents[1]), str(HERE.parent)]
@@ -48,6 +48,55 @@ def fake_process():
 
 
 class SupplementTest(unittest.TestCase):
+    def test_watchdog_timeout_keeps_verified_checkpoint_but_reports_interruption(self):
+        import github_supplement as g
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            checkpoint = dict(summary=dict(status='complete', calls=1, accepted=1, reasons={}),
+                              records={'already-validated': {}}, done=1, total=2)
+
+            def watchdog(*args):
+                g.write_json(home / g.VERDICTS, checkpoint)
+                return None  # analyze._spawn의 감시 종료 코드
+
+            with patch.object(g, '_launch', watchdog):
+                result = g.run(home, {'LV_GITHUB_LLM_ENABLED': 'on'}, store_root=home / 'ledger')
+            self.assertEqual(result['status'], 'interrupted')
+            self.assertEqual(result['accepted'], 1)
+            stored = read(home / g.VERDICTS)
+            self.assertEqual(stored['records'], checkpoint['records'])
+            self.assertEqual(stored['summary'], result)
+
+    def test_successful_transport_uses_typed_final_effect_for_summary(self):
+        import github_supplement as g
+        import s2_final
+        for effect, remaining, reason, applied in [('applied', True, 'remaining_candidates', 1),
+                                                  ('needsEvidence', False, 'application_needs_evidence', 0),
+                                                  ('applied', False, None, 1),
+                                                  (None, False, 'application_needs_evidence', 0)]:
+            with self.subTest(effect=effect, remaining=remaining), tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                g.write_json(home / review_pipeline.SNAPSHOT, {})
+                rows = dict(items=[dict(itemId='i', hasRemainingCandidates=remaining)],
+                            applications=[dict(source='llm', itemId='i', effect=effect),
+                                          dict(source='admin', itemId='other', effect='needsEvidence')])
+                if effect is None:  # 검증한 판정이 재관측의 현재 단위에 결속되지 않았다.
+                    rows['applications'].pop(0)
+                scan = g.Scan(home, None, home / 'ledger', None, Decimal(1))
+                scan.summary.update(candidates=1, accepted=1, calls=1)
+                finalizer = Mock(finalize=Mock(return_value=dict(reviewObservation=rows)))
+                with patch.object(sys, 'argv', ['', str(home), str(home / 'ledger')]), \
+                     patch.object(g.github_llm_client, 'open_client', return_value=(Mock(), Decimal(1), None)), \
+                     patch.object(s2_final.L, 'load_person'), patch.object(g, 'Scan', return_value=scan), \
+                     patch.object(g.review_pipeline, 'Finalizer', return_value=finalizer), \
+                     patch.object(s2_final, 'load_vars', return_value={'de': {'s5_targets': []}}), \
+                     patch.object(os, 'umask'), patch.object(g.logging, 'disable'), patch.dict(os.environ):
+                    g.main()
+                summary = read(home / g.VERDICTS)['summary']
+                self.assertEqual(summary['status'], 'partial' if reason else 'complete')
+                self.assertEqual(summary['reasons'], {reason: 1} if reason else {})
+                self.assertEqual(summary['applied'], applied)
+
     def test_secretless_children_and_explicit_trusted_boundary(self):
         import github_supplement as g
         env = dict(ANTHROPIC_API_KEY='synthetic-key', LV_GITHUB_LLM_ENABLED='on',
@@ -85,7 +134,16 @@ class SupplementTest(unittest.TestCase):
 
             env = dict(LV_GITHUB_LLM_ENABLED='on', LV_GITHUB_LLM_BUDGET_USD='2', ANTHROPIC_API_KEY='synthetic-key')
             with patch.object(g, '_launch', launch), patch.dict(os.environ, env), patch.object(analyze, 'analyze', run):
-                self.assertEqual(service.process(job, finish=False)['status'], 'done')
+                initial_run = g.run
+
+                def provisional(*args, **kwargs):
+                    result = initial_run(*args, **kwargs)
+                    self.assertGreater(result['reasons']['remaining_candidates'], 0)
+                    # 게시 전 재결속 결과가 임시 집계와 달라도 최종 관측을 사용해야 한다.
+                    return dict(result, applied=0, reasons=dict(result['reasons'], remaining_candidates=0))
+
+                with patch.object(g, 'run', provisional):
+                    self.assertEqual(service.process(job, finish=False)['status'], 'done')
                 after = service.profile(job)
                 ob = service.observation(job)
                 self.assertEqual(ob['modelApplications'], [])
@@ -126,6 +184,8 @@ class SupplementTest(unittest.TestCase):
                 partial, = [app for app in final['modelApplications'] if app['optionId'] == 'de.dag_count']
                 item = next(i for i in final['items'] if i['itemId'] == partial['itemId'])
                 self.assertTrue(item['hasRemainingCandidates'])
+                self.assertEqual(after['githubSupplement']['status'], 'partial')
+                self.assertGreaterEqual(after['githubSupplement']['reasons']['remaining_candidates'], 1)
                 self.assertEqual(after['categories']['E']['variables']['dataeng.dags']['value'], 1)
                 self.assertNotEqual(before['categories']['B']['byTech']['FastAPI'],
                                     service.profile(job)['categories']['B']['byTech']['FastAPI'])

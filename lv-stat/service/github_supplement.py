@@ -1,4 +1,5 @@
 """현재 GitHub 작업의 미확정 S5 근거를 전용 자식에서만 Haiku로 보충한다."""
+from collections import Counter
 import importlib
 import logging
 import os
@@ -107,9 +108,41 @@ class Scan:
         return {tid: choice for tid, choice in bind_models(items, self.records).items() if tid not in admin}
 
 
-def _write(home, snapshot, scan, done, total):
+def application_counts(items, applications):
+    remaining = {item['itemId'] for item in items if item.get('hasRemainingCandidates') is True}
+    counts = Counter()
+    for app in applications:
+        if app['source'] != 'llm':
+            continue
+        if app['effect'] == 'applied':
+            counts['applied'] += 1
+            if app['itemId'] in remaining:
+                counts['remaining_candidates'] += 1
+        else:
+            counts['application_needs_evidence'] += 1
+    return counts
+
+
+def with_applications(summary, counts):
+    """호출 상태는 보존하고 적용 건수와 미확정 사유는 해당 단계의 실제 집계로 교체한다."""
+    reasons = dict(summary['reasons'])
+    # 재결속 자체가 실패하면 집계기에는 application 행이 생기지 않는다.
+    unconfirmed = max(counts['application_needs_evidence'], summary['accepted'] - counts['applied'])
+    for key, count in (('remaining_candidates', counts['remaining_candidates']),
+                       ('application_needs_evidence', unconfirmed)):
+        if count:
+            reasons[key] = count
+        else:
+            reasons.pop(key, None)
+    status = summary['status']
+    if status in ('complete', 'partial'):
+        status = 'partial' if reasons else 'complete'
+    return dict(summary, status=status, reasons=reasons, applied=counts['applied'])
+
+
+def _write(home, snapshot, scan, done, total, counts):
     write_json(home / VERDICTS, dict(snapshotDigest=ev._digest(snapshot), records=scan.records,
-                                     summary=scan.summary, done=done, total=total))
+                                     summary=with_applications(scan.summary, counts), done=done, total=total))
 
 
 def main():
@@ -125,22 +158,21 @@ def main():
     snapshot = review_pipeline.load(home / review_pipeline.SNAPSHOT)
     person = None if reason else s2_final.L.load_person('P01')
     scan = Scan(home, person, store_root, client, budget)
+    counts = Counter()
     try:
         if reason:
             scan.summary['status'] = reason
-            _write(home, snapshot, scan, 0, 0)
+            _write(home, snapshot, scan, 0, 0, counts)
             return
         finalizer = review_pipeline.Finalizer(home, person, snapshot, resolve=scan.resolve)
         source = s2_final.load_vars('P01')
-        _write(home, snapshot, scan, 0, len(source))
+        _write(home, snapshot, scan, 0, len(source), counts)
         for n, (key, data) in enumerate(source.items(), 1):
             data['s5_targets'] = [t for t in data.get('s5_targets', ()) if t.get('trace') != 'no_trace']
             module = importlib.import_module(s2_final.MODULE_OF[key])
-            finalizer.finalize(key, module, data)
-            _write(home, snapshot, scan, n, len(source))
-        if scan.summary['reasons']:
-            scan.summary['status'] = 'partial'
-        _write(home, snapshot, scan, len(source), len(source))
+            batch = finalizer.finalize(key, module, data)['reviewObservation']
+            counts.update(application_counts(batch['items'], batch['applications']))
+            _write(home, snapshot, scan, n, len(source), counts)
     finally:
         if client is not None:
             client.close()
@@ -180,8 +212,9 @@ def run(home, env, progress=None, *, store_root):
         result = review_pipeline.load(path)
         if result:
             info = result['summary']
-            if rc:
+            if rc != 0:
                 info.update(status='interrupted')
+                write_json(path, result)
             return info
     except (OSError, ValueError, KeyError):
         pass
