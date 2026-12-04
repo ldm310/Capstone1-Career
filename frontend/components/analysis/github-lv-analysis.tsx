@@ -587,9 +587,8 @@ export function GithubLvAnalysis({
         GitHub에서 확인되는 모든 공개 프로젝트에서 본인이 기여한 코드를
         분석해요. 분석이 끝나면 공고별 LV와 역량 근거를 확인할 수 있어요.
       </p>
-      {/* 2판 결과는 그 사람이 지원한 공고의 경쟁자 평균(약속 C5)에 이름 없이 들어간다. 로그인 전에도 알린다. */}
       <p className="github-lv-notice">
-        지원한 공고의 경쟁자 평균에 이름 없이 들어갑니다(3명 이상일 때)
+        지원 완료한 공고에서 내 LV가 경쟁자 평균에 익명으로 반영돼요.
       </p>
       {initialRetry ? (
         <button type="button" disabled={retryRead} onClick={analysis.retry}>

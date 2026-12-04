@@ -7,7 +7,12 @@ import type {
   PublicProfile,
 } from "@/types/lv-public";
 import type { LvAnyProfile, LvCategory } from "@/types/lv-stat";
-import type { PostingLevels, SavedPostingLevel } from "@/types/posting-level";
+import type {
+  LvReference,
+  LvReferenceKind,
+  PostingLevels,
+  SavedPostingLevel,
+} from "@/types/posting-level";
 
 // 역할 저장소에 문제가 있어도 본인의 공개 요약은 볼 수 있다. 관리자 진단은 역할이 확인된 경우에만 준다.
 export async function canReadOwnDiagnostics(subjectId: string) {
@@ -83,18 +88,26 @@ function publicRow(row: SavedPostingLevel): PublicPostingRow {
   };
 }
 
+function publicReference<Kind extends LvReferenceKind>(
+  reference: LvReference<Kind>,
+): LvReference<Kind> {
+  const axes: LvReference<Kind>["axes"] = {};
+  for (const code of lvScoredCodes) {
+    const average = reference.axes[code];
+    if (typeof average === "number") axes[code] = average;
+  }
+  return { kind: reference.kind, count: reference.count, axes };
+}
+
 export function publicPostingLevels(
   levels: PostingLevels,
 ): PublicPostingLevels {
-  const { jobId, taxonomyVersion, mapping, reference } = levels;
+  const { jobId, taxonomyVersion, mapping, reference, acceptedReference } =
+    levels;
   const axes: PublicPostingLevels["axes"] = {};
-  const referenceAxes: NonNullable<PublicPostingLevels["reference"]>["axes"] =
-    {};
   for (const code of lvScoredCodes) {
     const axis = levels.axes?.[code];
     if (axis) axes[code] = { score: axis.score, lines: axis.lines };
-    const average = reference?.axes[code];
-    if (typeof average === "number") referenceAxes[code] = average;
   }
   return {
     jobId,
@@ -108,9 +121,10 @@ export function publicPostingLevels(
       simulated,
     })),
     axes,
-    reference: reference
-      ? { kind: reference.kind, count: reference.count, axes: referenceAxes }
-      : null,
+    reference: reference ? publicReference(reference) : null,
+    ...(acceptedReference && {
+      acceptedReference: publicReference(acceptedReference),
+    }),
     ...(mapping && { mapping: { status: mapping.status } }),
   };
 }

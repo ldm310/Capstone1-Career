@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { LoadingSpinner } from "@/components/shared/loading-spinner";
+import { formatPostingLvLabel, postingLv } from "@/lib/job-evidence";
 import { signInUrl } from "@/lib/login-destination";
 import {
   analysisEvidenceHref,
@@ -25,7 +26,7 @@ const missingText = "현재 공고에서 원문을 확인할 수 없습니다.";
 const emptyMessages = {
   no_profile: "아직 완료된 GitHub 분석이 없습니다.",
   not_mapped: "아직 이 공고에 연결된 요구사항이 없습니다.",
-  no_scores: "현재 분석 결과로 계산할 수 있는 카테고리 점수가 없습니다.",
+  no_scores: "현재 분석 결과로 계산할 수 있는 카테고리 LV가 없습니다.",
 };
 
 type Selection = { code?: LvPostingEvidenceCategory["code"]; item?: string };
@@ -70,18 +71,14 @@ function RequirementDetail({
           <dd>{item.mapped.join(" · ") || "기술·분야 지정 없음"}</dd>
         </div>
         <div>
-          <dt>적용된 내 LV</dt>
-          <dd>{item.level}</dd>
-        </div>
-        <div>
-          <dt>카테고리 반영 점수</dt>
+          <dt>카테고리 반영 LV</dt>
           <dd>
-            <strong>{item.score}점</strong>
+            <strong>{formatPostingLvLabel(postingLv(item.score))}</strong>
           </dd>
         </div>
         <div>
-          <dt>문장 전체 점수</dt>
-          <dd>{item.lineScore}점</dd>
+          <dt>문장 전체 LV</dt>
+          <dd>{formatPostingLvLabel(postingLv(item.lineScore))}</dd>
         </div>
       </dl>
       <div className="evidence-block">
@@ -96,7 +93,7 @@ function RequirementDetail({
               <li key={index}>
                 <span>{input.label}</span>
                 <span>
-                  LV {input.lv}
+                  {formatPostingLvLabel(input.lv)}
                   {input.selected && <strong> · 선택</strong>}
                 </span>
               </li>
@@ -121,16 +118,14 @@ function CategoryPanel({
     <>
       <div className="evidence-category-heading">
         <div>
-          <p className="evidence-scale">현재 분석 결과 · 100점 기준</p>
           <h2>
-            {category.name} <span>{category.score}점</span>
+            {category.name}{" "}
+            <span>{formatPostingLvLabel(postingLv(category.score))}</span>
           </h2>
         </div>
       </div>
       <p className="evidence-summary">
-        반영 문장 {category.lines}개의 카테고리 점수 평균을 반올림합니다.{" "}
-        {category.items.reduce((sum, row) => sum + row.score, 0)}점 ÷{" "}
-        {category.lines} → {category.score}점
+        요구사항 {category.lines}개에 반영된 LV의 평균입니다.
       </p>
       {item && (
         <div className="evidence-columns">
@@ -149,7 +144,9 @@ function CategoryPanel({
                 onClick={() => onSelect(row.id)}
               >
                 <strong>{row.text ?? "원문 확인 불가"}</strong>
-                <span className="evidence-measure">{row.score}점</span>
+                <span className="evidence-measure">
+                  {formatPostingLvLabel(postingLv(row.score))}
+                </span>
               </button>
             ))}
           </div>
@@ -215,7 +212,7 @@ function CategoryResult({
           >
             {entry.name}
             <span className="posting-tab-score">
-              {entry.score}점 · {entry.lines}문장
+              {formatPostingLvLabel(postingLv(entry.score))}, {entry.lines}문장
             </span>
           </button>
         ))}

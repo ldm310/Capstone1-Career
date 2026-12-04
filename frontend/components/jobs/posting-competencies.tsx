@@ -13,12 +13,18 @@ import {
   type CategoryScore,
 } from "../analysis/basic-lv-summary";
 import { visibleSkillCategories } from "@/lib/skill-categories";
-import type { PostingKeyword } from "@/lib/job-evidence";
+import {
+  formatPostingLvLabel,
+  postingLv,
+  postingLvMax,
+  type PostingKeyword,
+} from "@/lib/job-evidence";
 import type { LvCategoryCode } from "@/types/lv-stat";
 import type { PostingFocus, PublicJob } from "@/types/public-job";
 import type { ScoredItem } from "@/lib/posting-detail-client";
 import { PostingEvidence } from "./posting-evidence";
 import { PostingDetailEvidenceResult } from "./posting-detail-evidence";
+import { LoadingSpinner } from "@/components/shared/loading-spinner";
 
 type FocusBar = PostingFocus & {
   score?: number;
@@ -66,7 +72,7 @@ export function PostingBasicRadar({
     <section aria-label="기본 역량">
       <div className="posting-competency-heading">
         <h3>기본 역량</h3>
-        <span>내 LV · 5점 만점</span>
+        <span>내 LV 0–{postingLvMax}</span>
       </div>
       <BasicLvSummary
         categories={categories}
@@ -85,6 +91,7 @@ export function PostingCompetencies({
   radarEvidenceJobId,
   scoredItems,
   evaluationStatus,
+  evaluationProgress,
   items,
   example,
 }: {
@@ -92,6 +99,7 @@ export function PostingCompetencies({
   radarEvidenceJobId?: string;
   scoredItems?: ScoredItem[];
   evaluationStatus?: ReactNode;
+  evaluationProgress?: string;
   items: FocusBar[];
   example?: boolean;
 }) {
@@ -100,6 +108,8 @@ export function PostingCompetencies({
   const panelId = useId();
   const panel = useRef<HTMLElement>(null);
   const canShowDetail = items.length > 0;
+  const showDetailCard =
+    canShowDetail || Boolean(evaluationProgress || evaluationStatus);
   const hasScores = Boolean(scoredItems?.length);
   const reasons = hasScores
     ? items.filter(({ reason, companyQuote, postingQuote }) =>
@@ -129,7 +139,9 @@ export function PostingCompetencies({
   }, [openPanel]);
 
   return (
-    <div className="posting-competencies">
+    <div
+      className={`posting-competencies${showDetailCard ? "" : " is-radar-only"}`}
+    >
       <div className="posting-competency-card posting-radar-card">
         {radar}
         {radarEvidenceJobId && (
@@ -145,85 +157,83 @@ export function PostingCompetencies({
           </button>
         )}
       </div>
-      <section
-        className="posting-competency-card posting-detail-card"
-        aria-label="공고별 세부 역량"
-      >
-        <div className="posting-competency-heading">
-          <h3>공고별 세부 역량</h3>
-          {example && <span>예시 점수</span>}
-        </div>
-        {items.length ? (
-          <ol className="posting-focus-list">
-            {items.map(({ seq, focus, criterion, score }) => (
-              <li key={seq}>
-                <div className="posting-focus-heading">
-                  <h4>{focus}</h4>
-                  <span>
-                    {score === undefined
-                      ? evaluationStatus
-                        ? "미평가"
-                        : "평가 대기"
-                      : `${score} / 100`}
-                  </span>
-                </div>
-                {score === undefined ? (
-                  <div
-                    className="posting-focus-track is-pending"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <div
-                    className="posting-focus-track"
-                    role="meter"
-                    aria-label={focus}
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={score}
-                    aria-describedby={
-                      score === 0 ? `posting-score-note-${seq}` : undefined
-                    }
-                  >
-                    <span
-                      style={
-                        {
-                          "--focus-score": `${score}%`,
-                          "--focus-delay": `${seq * 95}ms`,
-                        } as CSSProperties
-                      }
-                    />
+      {showDetailCard && (
+        <section
+          className="posting-competency-card posting-detail-card"
+          aria-label="공고별 세부 역량"
+        >
+          <div className="posting-competency-heading">
+            <h3>공고별 세부 역량</h3>
+            {example && <span>예시 LV</span>}
+          </div>
+          {evaluationProgress ? (
+            <LoadingSpinner inline detail={evaluationProgress} />
+          ) : canShowDetail ? (
+            <ol className="posting-focus-list">
+              {items.map(({ seq, focus, criterion, score }) => (
+                <li key={seq}>
+                  <div className="posting-focus-heading">
+                    <h4>{focus}</h4>
+                    <span>
+                      {score === undefined
+                        ? evaluationStatus
+                          ? "미평가"
+                          : "평가 대기"
+                        : formatPostingLvLabel(postingLv(score))}
+                    </span>
                   </div>
-                )}
-                <p>{criterion}</p>
-                {score === 0 && (
-                  <p id={`posting-score-note-${seq}`}>
-                    분석 자료에서 해당 기준의 근거를 확인하지 못했어요.
-                  </p>
-                )}
-              </li>
-            ))}
-          </ol>
-        ) : (
-          !evaluationStatus && (
-            <p className="posting-competency-empty">
-              이 공고의 세부 역량이 아직 등록되지 않았어요.
-            </p>
-          )
-        )}
-        {evaluationStatus}
-        {canShowDetail && (
-          <button
-            type="button"
-            className="cta cta-secondary posting-radar-evidence"
-            aria-label="공고별 세부 역량 근거"
-            aria-controls={panelId}
-            aria-expanded={openPanel === "detail"}
-            onClick={() => toggleEvidence("detail")}
-          >
-            역량 근거
-          </button>
-        )}
-      </section>
+                  {score === undefined ? (
+                    <div
+                      className="posting-focus-track is-pending"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <div
+                      className="posting-focus-track"
+                      role="meter"
+                      aria-label={focus}
+                      aria-valuemin={0}
+                      aria-valuemax={postingLvMax}
+                      aria-valuenow={postingLv(score)}
+                      aria-describedby={
+                        score === 0 ? `posting-score-note-${seq}` : undefined
+                      }
+                    >
+                      <span
+                        style={
+                          {
+                            "--focus-score": `${score}%`,
+                            "--focus-delay": `${seq * 95}ms`,
+                          } as CSSProperties
+                        }
+                      />
+                    </div>
+                  )}
+                  <p>{criterion}</p>
+                  {score === 0 && (
+                    <p id={`posting-score-note-${seq}`}>
+                      분석 자료에서 해당 기준의 근거를 확인하지 못했어요.
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ol>
+          ) : null}
+          {evaluationStatus}
+          {canShowDetail && (
+            <button
+              type="button"
+              className="cta cta-secondary posting-radar-evidence"
+              aria-label="공고별 세부 역량 근거"
+              aria-controls={panelId}
+              aria-expanded={openPanel === "detail"}
+              onClick={() => toggleEvidence("detail")}
+            >
+              역량 근거
+            </button>
+          )}
+        </section>
+      )}
       <section
         id={panelId}
         ref={panel}

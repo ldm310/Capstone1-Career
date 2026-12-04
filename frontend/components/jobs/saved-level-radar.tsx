@@ -3,16 +3,20 @@ import {
   visibleSkillCategories as skillCategories,
   hasVisibleSkillCategory,
 } from "@/lib/skill-categories";
-import { formatPostingLv, postingLv, postingLvMax } from "@/lib/job-evidence";
+import {
+  formatPostingLv,
+  formatPostingLvLabel,
+  postingLv,
+  postingLvMax,
+} from "@/lib/job-evidence";
 import type { DisplayPostingRow, PublicPostingLevels } from "@/types/lv-public";
 import type { LvCategoryCode } from "@/types/lv-stat";
-import type { LvReference } from "@/types/posting-level";
 import { RadarAxisHighlight, RadarPoint } from "./radar-point";
 
-// 2판 답의 파란 선: 그 공고에 지원한 다른 회원(3명 이상)의 축마다 평균(약속 C5). 3명이 안 되면 답에 없다.
 const competitorLabel = "경쟁자 평균";
+const acceptedLabel = "합격자 평균";
 const noCompetitors =
-  "평가 가능한 지원자가 3명 이상이면 경쟁자 평균이 표시됩니다.";
+  "지원 완료한 다른 회원 중 평가 가능한 경쟁자가 3명 이상이면 평균이 표시돼요.";
 const lvTicks = [1, 2, 3, 4, postingLvMax];
 
 // 레이더 축 하나: 카테고리와 내 LV, 비교 LV (0–5).
@@ -20,24 +24,28 @@ type Axis = (typeof skillCategories)[number] & {
   mine: number | null;
   lines: number;
   reference: number | null;
+  accepted: number | null;
 };
 
-// 2판 답의 축: 답의 axes에 있는 카테고리만 카테고리 차례로 둔다. 값은 그 축 값과 경쟁자 평균이다(행으로 다시 내지 않는다).
+// 2판 결과는 API의 축 점수와 집단별 평균을 사용한다.
 function answerAxes(
   lineAxes: PublicPostingLevels["axes"],
-  reference: LvReference | null | undefined,
+  reference: PublicPostingLevels["reference"] | undefined,
+  acceptedReference: PublicPostingLevels["acceptedReference"],
 ): Axis[] {
   return skillCategories.flatMap((category) => {
     const code = category.code as LvCategoryCode;
     const axis = lineAxes[code];
     if (!axis) return [];
     const average = reference?.axes[code];
+    const acceptedAverage = acceptedReference?.axes[code];
     return [
       {
         ...category,
         mine: postingLv(axis.score),
         lines: axis.lines,
         reference: average == null ? null : postingLv(average),
+        accepted: acceptedAverage == null ? null : postingLv(acceptedAverage),
       },
     ];
   });
@@ -63,6 +71,7 @@ function rowAxes(levels: DisplayPostingRow[]): Axis[] {
           items.reduce((sum, row) => sum + row.score, 0) / items.length,
         ),
         lines: items.length,
+        accepted: null,
         reference:
           references.length === items.length
             ? postingLv(
@@ -80,6 +89,7 @@ export function SavedLevelRadar({
   labels,
   axes: lineAxes,
   reference,
+  acceptedReference,
   hints,
   highlighted,
   pendingCategories,
@@ -87,10 +97,10 @@ export function SavedLevelRadar({
   levels: DisplayPostingRow[];
   // LV_STAT 결과 라벨(PostingLevels.labels). axes가 없는 확정 결과에서는 라벨이 있으면 비교선을 숨긴다.
   labels?: string[];
-  // LV_STAT 2판 답의 공개 축 값과 경쟁자 평균. axes가 있으면 축과 축 값은 axes에서만 낸다(행으로 다시
-  // 내지 않는다). 없으면(RDS·체험 화면) 지금처럼 행을 카테고리마다 평균한다.
+  // RDS·체험 화면에서 축 점수가 없으면 행을 카테고리마다 평균한다.
   axes?: PublicPostingLevels["axes"];
-  reference?: LvReference | null;
+  reference?: PublicPostingLevels["reference"];
+  acceptedReference?: PublicPostingLevels["acceptedReference"];
   // 매핑을 기다리는 공고 등 사용자에게 필요한 안내. 빈 차트에도 보인다.
   hints?: string[];
   highlighted?: LvCategoryCode;
@@ -107,10 +117,11 @@ export function SavedLevelRadar({
           ...category,
           mine: null,
           reference: null,
+          accepted: null,
           lines: 0,
         }))
     : lineAxes
-      ? answerAxes(lineAxes, reference)
+      ? answerAxes(lineAxes, reference, acceptedReference)
       : rowAxes(levels);
   const visibleLevels = levels.filter((row) =>
     hasVisibleSkillCategory(axisCodes(row)),
@@ -167,11 +178,38 @@ export function SavedLevelRadar({
       : kinds.has("VERIFIED_APPLICANTS")
         ? "경쟁자 평균"
         : "공고 기준";
-  // 2판 답의 범례에는 경쟁자 수를 붙인다.
-  const legendLabel =
-    lineAxes && reference
-      ? `${competitorLabel}(${reference.count}명)`
-      : referenceLabel;
+  const comparisons: {
+    kind: "reference" | "accepted";
+    label: string;
+    legend: string;
+    color: string;
+  }[] = [];
+  if (hasReference) {
+    comparisons.push({
+      kind: "reference",
+      label: referenceLabel,
+      legend:
+        lineAxes && reference
+          ? `${competitorLabel}(${reference.count}명)`
+          : referenceLabel,
+      color: "#3973eb",
+    });
+  }
+  if (acceptedReference && axes.every((axis) => axis.accepted !== null)) {
+    comparisons.push({
+      kind: "accepted",
+      label: acceptedLabel,
+      legend: `${acceptedLabel}(총 ${acceptedReference.count}명)`,
+      color: "#ad6318",
+    });
+  }
+  const mine = {
+    kind: "mine" as const,
+    label: "내 LV",
+    legend: demo ? "내 LV (더미)" : "내 LV",
+    color: "#479b45",
+  };
+  const series = pending ? [] : [...comparisons, mine];
   const point = (index: number, radius: number) => {
     const angle = (index * 2 * Math.PI) / axes.length - Math.PI / 2;
     return {
@@ -187,26 +225,25 @@ export function SavedLevelRadar({
       })
       .join(" ");
   const description = axes
-    .map((axis) =>
-      axis.mine === null
-        ? axis.name
-        : `${axis.name}: 내 LV ${formatPostingLv(axis.mine)}${hasReference ? `, ${referenceLabel} LV ${formatPostingLv(axis.reference!)}` : ""}`,
-    )
+    .map((axis) => {
+      if (axis.mine === null) return axis.name;
+      const scores = comparisons.map(
+        ({ kind, label }) => `${label} LV ${formatPostingLv(axis[kind]!)}`,
+      );
+      return `${axis.name}: ${[`내 LV ${formatPostingLv(axis.mine)}`, ...scores].join(", ")}`;
+    })
     .join(". ");
   return (
     <section className={className} aria-label="공고별 LV 비교">
       {heading}
-      {!pending && (
+      {series.length > 0 && (
         <div className="saved-level-legend">
-          {hasReference && (
-            <span>
-              <i className="reference" />
-              {legendLabel}
+          {series.map(({ kind, legend }) => (
+            <span key={kind}>
+              <i className={kind} aria-hidden="true" />
+              {legend}
             </span>
-          )}
-          <span>
-            <i className="mine" />내 LV{demo ? " (더미)" : ""}
-          </span>
+          ))}
         </div>
       )}
       {notes}
@@ -284,56 +321,34 @@ export function SavedLevelRadar({
               {tick}
             </text>
           ))}
-          {hasReference && (
+          {series.map(({ kind, color }) => (
             <polygon
-              data-series="reference"
+              key={kind}
+              data-series={kind}
               data-analysis-result=""
-              points={polygon((axis) => axis.reference!)}
-              fill="#3973eb"
-              fillOpacity=".14"
-              stroke="#3973eb"
+              points={polygon((axis) => axis[kind]!)}
+              fill={color}
+              fillOpacity={kind === "mine" ? ".23" : ".14"}
+              stroke={color}
               strokeWidth="2.5"
               strokeLinejoin="round"
+              strokeDasharray={kind === "accepted" ? "5 4" : undefined}
             />
-          )}
-          {!pending && (
-            <polygon
-              data-series="mine"
-              data-analysis-result=""
-              points={polygon((axis) => axis.mine ?? 0)}
-              fill="#55ae54"
-              fillOpacity=".23"
-              stroke="#479b45"
-              strokeWidth="2.5"
-              strokeLinejoin="round"
-            />
-          )}
+          ))}
           {axes.flatMap((axis, index) =>
-            [
-              ...(hasReference
-                ? [
-                    {
-                      kind: "reference",
-                      score: axis.reference!,
-                      color: "#3973eb",
-                    },
-                  ]
-                : []),
-              ...(axis.mine === null
-                ? []
-                : [{ kind: "mine", score: axis.mine, color: "#479b45" }]),
-            ].map((series) => {
-              const p = point(index, (series.score / postingLvMax) * 118);
+            series.map(({ kind, label, color }) => {
+              const score = axis[kind]!;
+              const p = point(index, (score / postingLvMax) * 118);
               return (
                 <RadarPoint
-                  key={`${axis.code}-${series.kind}`}
-                  kind={series.kind}
+                  key={`${axis.code}-${kind}`}
+                  kind={kind}
                   x={p.x}
                   y={p.y}
-                  color={series.color}
+                  color={color}
                   category={axis.name.replaceAll("·", ", ")}
-                  series={series.kind === "mine" ? "내" : referenceLabel}
-                  score={series.score}
+                  series={kind === "mine" ? "내" : label}
+                  score={score}
                 />
               );
             }),
@@ -351,36 +366,41 @@ export function SavedLevelRadar({
               {axis.mine === null && (
                 <p className="saved-level-hint">평가 대기</p>
               )}
-              {[
-                { kind: "mine", label: "내 LV", score: axis.mine },
-                ...(hasReference
-                  ? [
-                      {
-                        kind: "reference",
-                        label: referenceLabel,
-                        score: axis.reference,
-                      },
-                    ]
-                  : []),
-              ].map(({ kind, label, score }) =>
-                score === null ? null : (
-                  <div className="saved-level-bar-row" key={kind}>
-                    <span aria-hidden="true">{label}</span>
-                    <div
-                      className={`saved-level-meter ${kind}`}
-                      role="meter"
-                      aria-label={`${axis.name} ${label}`}
-                      aria-valuemin={0}
-                      aria-valuemax={postingLvMax}
-                      aria-valuenow={score}
-                    >
-                      <span
-                        style={{ width: `${(score / postingLvMax) * 100}%` }}
-                      />
-                    </div>
-                    <strong aria-hidden="true">{formatPostingLv(score)}</strong>
+              {axis.mine !== null && (
+                <>
+                  <div className="saved-level-track" aria-hidden="true">
+                    {series.map(({ kind }) => {
+                      const position = `${(axis[kind]! / postingLvMax) * 100}%`;
+                      return (
+                        <span
+                          key={kind}
+                          data-series={kind}
+                          style={
+                            kind === "mine"
+                              ? { width: position }
+                              : { left: position }
+                          }
+                        />
+                      );
+                    })}
                   </div>
-                ),
+                  <div className="saved-level-bar-values">
+                    {[mine, ...comparisons].map(({ kind, label }) => (
+                      <span
+                        key={kind}
+                        role="meter"
+                        aria-label={`${axis.name} ${label}`}
+                        aria-valuemin={0}
+                        aria-valuemax={postingLvMax}
+                        aria-valuenow={axis[kind]!}
+                      >
+                        <i className={kind} aria-hidden="true" />
+                        {kind === "mine" ? "내" : label}{" "}
+                        <strong>{formatPostingLvLabel(axis[kind]!)}</strong>
+                      </span>
+                    ))}
+                  </div>
+                </>
               )}
             </li>
           ))}

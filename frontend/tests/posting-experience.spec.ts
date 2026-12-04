@@ -93,8 +93,13 @@ test("public capability experience shows the highlighted radar and three focus b
     "Backend 개발 경력 3년 이상",
   );
   await page.getByRole("tab", { name: "역량 분석", exact: true }).click();
+  await expect(page).toHaveURL(/\/experience\?view=stats$/);
   await expect(chart).toBeVisible();
-  await page.getByRole("button", { name: "공고별 세부 역량 근거" }).click();
+  const evidenceButton = page.getByRole("button", {
+    name: "공고별 세부 역량 근거",
+  });
+  await evidenceButton.click();
+  await expect(evidenceButton).toHaveAttribute("aria-expanded", "true");
   await page.mouse.move(0, 0);
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 950 });
@@ -197,7 +202,12 @@ test("public posting uses its own focus criteria and keeps unscored bars pending
       .getByRole("region", { name: "공고별 세부 역량" })
       .getByRole("heading", { name: "조회 성능 개선" }),
   ).toBeVisible();
-  await expect(page.getByText("평가 대기")).toBeVisible();
+  const detail = page.getByRole("region", {
+    name: "공고별 세부 역량",
+    exact: true,
+  });
+  await expect(detail.getByText("평가 대기", { exact: true })).toBeVisible();
+  await expect(detail.locator(".loading-spinner")).toHaveCount(0);
   await expect(page.getByRole("meter")).toHaveCount(0);
   await page.getByRole("button", { name: "공고별 세부 역량 근거" }).click();
   const evidence = page.getByRole("region", { name: "공고별 세부 역량 근거" });

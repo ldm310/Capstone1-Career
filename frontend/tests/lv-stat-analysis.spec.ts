@@ -1420,7 +1420,7 @@ test.describe("analysis screen", () => {
   });
 
   // 분석 칸의 경쟁자 안내와 2판 결과 표시. 안내 줄은 칸을 그릴 때 늘 있다(로그인 안내와 입력 칸 모두).
-  const notice = "지원한 공고의 경쟁자 평균에 이름 없이 들어갑니다(3명 이상일 때)";
+  const notice = "지원 완료한 공고에서 내 LV가 경쟁자 평균에 익명으로 반영돼요.";
   test("the block says postings applied to use the result without names, for visitors and members", async ({
     page,
   }) => {
@@ -1964,7 +1964,7 @@ test.describe("analysis screen", () => {
   test("the posting radar displays measured axes, an accessible score description and the competitor count", async ({
     page,
   }) => {
-    const { calls } = await analyzedMemberOn(page, []);
+    const { calls, answer } = await analyzedMemberOn(page, []);
     await page.goto(postingStats);
     const card = page.locator(".saved-level-radar"),
       radar = page.getByTestId("saved-level-radar");
@@ -2011,9 +2011,25 @@ test.describe("analysis screen", () => {
     await expect(card).not.toContainText(internalDetails);
     await expect(card).not.toContainText("(더미)");
     await expect(card).not.toContainText(
-      "평가 가능한 지원자가 3명 이상이면 경쟁자 평균이 표시됩니다.",
+      "지원 완료한 다른 회원 중 평가 가능한 경쟁자가 3명 이상이면 평균이 표시돼요.",
     );
     expect(calls.versions).toEqual([examples.version]);
+    answer({
+      status: 200,
+      json: lvAnswer({
+        acceptedReference: {
+          kind: "ACCEPTED_MEMBERS",
+          count: 3,
+          axes: { L: 80, B: 60, D: 70, O: 50 },
+        },
+      }),
+    });
+    await page.reload();
+    await expect(radar.locator('polygon[data-series="accepted"]')).toBeVisible();
+    await expect(card.getByText("합격자 평균(총 3명)")).toBeVisible();
+    await expect(
+      radar.getByRole("button", { name: "데이터베이스: 합격자 평균 LV 3.5" }),
+    ).toHaveCount(1);
   });
 
   test("a confirmed result without axes uses its labels to suppress the legacy reference line", async ({
@@ -2078,7 +2094,7 @@ test.describe("analysis screen", () => {
       ),
     ).toHaveCount(0);
     await expect(card).toContainText(
-      "평가 가능한 지원자가 3명 이상이면 경쟁자 평균이 표시됩니다.",
+      "지원 완료한 다른 회원 중 평가 가능한 경쟁자가 3명 이상이면 평균이 표시돼요.",
     );
     await expect(card.locator(".saved-level-legend")).not.toContainText(
       "경쟁자",
@@ -2246,7 +2262,7 @@ test.describe("analysis screen", () => {
     );
   });
 
-  test("an analysis with two categories shows comparison bars and keeps the user's bars when no average is available", async ({
+  test("two categories overlay both cohort averages on each personal LV bar", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 950 });
@@ -2261,6 +2277,11 @@ test.describe("analysis screen", () => {
       },
       unknownAxes: {},
       reference: { kind: "APPLIED_MEMBERS", count: 3, axes: { L: 55, B: 45 } },
+      acceptedReference: {
+        kind: "ACCEPTED_MEMBERS",
+        count: 4,
+        axes: { L: 80, B: 45 },
+      },
     });
     const { answer } = await analyzedMemberOn(page, sentences, {
       status: 200,
@@ -2273,8 +2294,10 @@ test.describe("analysis screen", () => {
     for (const [name, value] of [
       ["프로그래밍 언어 활용 내 LV", "2.5"],
       ["프로그래밍 언어 활용 경쟁자 평균", "2.75"],
+      ["프로그래밍 언어 활용 합격자 평균", "4"],
       ["백엔드 개발 내 LV", "2"],
       ["백엔드 개발 경쟁자 평균", "2.25"],
+      ["백엔드 개발 합격자 평균", "2.25"],
     ]) {
       await expect(meter(name)).toHaveAttribute("aria-valuemax", "5");
       await expect(meter(name)).toHaveAttribute("aria-valuenow", value);
@@ -2282,6 +2305,25 @@ test.describe("analysis screen", () => {
     await expect(
       card.getByText("경쟁자 평균(3명)", { exact: true }),
     ).toBeVisible();
+    await expect(
+      card.getByText("합격자 평균(총 4명)", { exact: true }),
+    ).toBeVisible();
+    const tracks = card.locator(".saved-level-track");
+    await expect(tracks).toHaveCount(2);
+    await expect(card).toContainText("LV 2.75 / 5");
+    await expect(card).toContainText("LV 4.0 / 5");
+    await expect(tracks.first().locator('[data-series="mine"]')).toHaveAttribute(
+      "style",
+      /width:\s*50%/,
+    );
+    const sharedScore = tracks.nth(1);
+    const rival = sharedScore.locator('[data-series="reference"]');
+    const accepted = sharedScore.locator('[data-series="accepted"]');
+    await expect(rival).toBeVisible();
+    await expect(accepted).toBeVisible();
+    expect((await accepted.boundingBox())?.y).toBeGreaterThan(
+      (await rival.boundingBox())!.y,
+    );
     await expect(card).not.toContainText(internalDetails);
     await expect(card).not.toContainText("(더미)");
     await expect(page.getByTestId("saved-level-radar")).toHaveCount(0);
@@ -2292,6 +2334,17 @@ test.describe("analysis screen", () => {
 
     answer({ status: 200, json: { ...result, reference: null } });
     await page.reload();
+    await expect(meter("프로그래밍 언어 활용 합격자 평균")).toHaveAttribute(
+      "aria-valuenow",
+      "4",
+    );
+    await expect(card.getByRole("meter", { name: /경쟁자 평균/ })).toHaveCount(0);
+
+    answer({
+      status: 200,
+      json: { ...result, reference: null, acceptedReference: null },
+    });
+    await page.reload();
     await expect(meter("프로그래밍 언어 활용 내 LV")).toHaveAttribute(
       "aria-valuenow",
       "2.5",
@@ -2300,11 +2353,11 @@ test.describe("analysis screen", () => {
       "aria-valuenow",
       "2",
     );
-    await expect(card.getByRole("meter", { name: /경쟁자 평균/ })).toHaveCount(
+    await expect(card.getByRole("meter", { name: /경쟁자 평균|합격자 평균/ })).toHaveCount(
       0,
     );
     await expect(card).toContainText(
-      "평가 가능한 지원자가 3명 이상이면 경쟁자 평균이 표시됩니다.",
+      "지원 완료한 다른 회원 중 평가 가능한 경쟁자가 3명 이상이면 평균이 표시돼요.",
     );
   });
 });

@@ -86,7 +86,7 @@ async function withRoleStore<T>(admin: string | Error, read: () => Promise<T>) {
 }
 
 async function withApplicationPool<T>(
-  applicants: string[] | Error,
+  applicants: (string | { subject_id: string; is_accepted: boolean })[] | Error,
   read: (attempts: () => number) => Promise<T>,
 ) {
   const shared = globalThis as { careerLevelPool?: unknown };
@@ -103,7 +103,13 @@ async function withApplicationPool<T>(
         throw new Error("unexpected query");
       attempts++;
       if (applicants instanceof Error) throw applicants;
-      return { rows: applicants.map((subject_id) => ({ subject_id })) };
+      return {
+        rows: applicants.map((applicant) =>
+          typeof applicant === "string"
+            ? { subject_id: applicant, is_accepted: null }
+            : applicant,
+        ),
+      };
     },
   };
   try {
@@ -2104,7 +2110,7 @@ test.describe("profile levels", () => {
     );
   });
 
-  test("route answers with the competitor average and nothing about the competitors (Review Focus 5)", async () => {
+  test("route answers with separate competitor and accepted averages and no applicant details", async () => {
     member(subject);
     await store(v2Profile());
     // 공고 9108: 이름 없는 [B] 줄 하나. 나는 B 2.4(× 20 = 48)이고, 지원한 c1·c2·c3은 B 2.0·3.0·2.5(40·60·50)다.
@@ -2115,6 +2121,9 @@ test.describe("profile levels", () => {
       ["c1", 2.0],
       ["c2", 3.0],
       ["c3", 2.5],
+      ["p1", 3.5],
+      ["p2", 4.0],
+      ["p3", 4.5],
     ] as const) {
       await store(
         v2Profile(id, (p) => {
@@ -2144,7 +2153,15 @@ test.describe("profile levels", () => {
       }),
     );
     const { status, body } = await withApplicationPool(
-      ["c1", "c2", "c3", "c4"],
+      [
+        "c1",
+        "c2",
+        { subject_id: "c3", is_accepted: false },
+        { subject_id: "c4", is_accepted: true },
+        { subject_id: "p1", is_accepted: true },
+        { subject_id: "p2", is_accepted: true },
+        { subject_id: "p3", is_accepted: true },
+      ],
       () => myLevels("jobId=be:9108"),
     );
     expect(status).toBe(200);
@@ -2152,6 +2169,11 @@ test.describe("profile levels", () => {
       kind: "APPLIED_MEMBERS",
       count: 3,
       axes: { B: 50 },
+    });
+    expect(body.acceptedReference).toEqual({
+      kind: "ACCEPTED_MEMBERS",
+      count: 3,
+      axes: { B: 80 },
     });
     expect(body.axes).toEqual({ B: { score: 48, lines: 1 } });
     // 다른 회원의 id·계정은 답 어디에도 없다.
@@ -2163,6 +2185,9 @@ test.describe("profile levels", () => {
       "synthetic-c1",
       "synthetic-c2",
       "synthetic-c3",
+      "synthetic-p1",
+      "synthetic-p2",
+      "synthetic-p3",
     ])
       expect(JSON.stringify(body), leak).not.toContain(`"${leak}"`);
   });
@@ -2605,16 +2630,16 @@ test.describe("analysis api", () => {
         }),
       );
     }
-    const { competitorReference } = loadContractModule(
+    const { applicantReferences } = loadContractModule(
       "@/lib/server/lv-competitors",
     );
-    const reference = (jobId: string) =>
-      competitorReference(
+    const reference = async (jobId: string) =>
+      (await applicantReferences(
         jobId,
         { subjectId: "viewer", login: "synthetic-viewer" },
         [line(1, { categories: ["B"] })],
         1_000_000,
-      );
+      )).reference;
     const postings = ["be:9101", "be:9102"];
     closeDb();
     try {

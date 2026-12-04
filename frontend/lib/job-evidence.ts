@@ -21,6 +21,8 @@ const lvNumber = new Intl.NumberFormat("ko-KR", {
   maximumFractionDigits: 2,
 });
 export const formatPostingLv = (level: number) => lvNumber.format(level);
+export const formatPostingLvLabel = (level: number) =>
+  `LV ${formatPostingLv(level)} / ${postingLvMax}`;
 
 const normalized = (value: string) =>
   value

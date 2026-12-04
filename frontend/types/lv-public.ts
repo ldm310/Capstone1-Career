@@ -43,7 +43,7 @@ export type PublicPostingRow = DisplayPostingRow & {
 
 export type PublicPostingLevels = Pick<
   PostingLevels,
-  "jobId" | "taxonomyVersion" | "sources"
+  "jobId" | "taxonomyVersion" | "sources" | "acceptedReference"
 > & {
   source: "LV_STAT";
   levels: PublicPostingRow[];

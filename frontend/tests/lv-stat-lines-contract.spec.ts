@@ -823,7 +823,7 @@ test.describe("competitors", () => {
     process.env.CAREER_ACCOUNT_STORE = "rds";
     const db = realStore.db();
     db.exec(`ATTACH DATABASE ':memory:' AS public;
-      CREATE TABLE public.career_job_application(namespace TEXT, subject_id TEXT, job_id TEXT);
+      CREATE TABLE public.career_job_application(namespace TEXT, subject_id TEXT, job_id TEXT, is_accepted BOOLEAN);
       CREATE TABLE public.career_account(namespace TEXT, subject_id TEXT, email TEXT, PRIMARY KEY(namespace,subject_id));`);
     previousPool = shared.careerLevelPool;
     shared.careerLevelPool = {
@@ -836,7 +836,13 @@ test.describe("competitors", () => {
         const params = Object.fromEntries(
           args.map((value, i) => [i + 1, value]),
         );
-        const rows = db.prepare(sql).all(params);
+        const rows = db
+          .prepare(sql)
+          .all(params)
+          .map((row) => ({
+            ...row,
+            is_accepted: row.is_accepted === null ? null : row.is_accepted === 1,
+          }));
         await afterCandidateRead?.();
         return { rows, rowCount: rows.length };
       },
@@ -900,11 +906,9 @@ test.describe("competitors", () => {
       id,
       `${id}@example.invalid`,
     );
-    db.prepare("INSERT INTO public.career_job_application VALUES(?,?,?)").run(
-      namespace,
-      id,
-      jobId,
-    );
+    db.prepare(
+      "INSERT INTO public.career_job_application(namespace,subject_id,job_id) VALUES(?,?,?)",
+    ).run(namespace, id, jobId);
   }
   async function submitThirdApplication() {
     const fakeStore = path.join(dataDir, "session.cjs");
@@ -960,8 +964,11 @@ test.describe("competitors", () => {
       apply(id);
     }
   }
+  const reference = async (
+    ...args: Parameters<typeof Competitors.applicantReferences>
+  ) => (await competitors.applicantReferences(...args)).reference;
   const ask = (records = posting, now = 1_000_000) =>
-    competitors.competitorReference("be:9401", viewer, records, now);
+    reference("be:9401", viewer, records, now);
 
   test("three competitors give the integer average and the count only (Review Focus 5)", async () => {
     await three();
@@ -980,6 +987,22 @@ test.describe("competitors", () => {
     ).toBeNull(); // 축이 없다
     removeThirdApplication();
     expect(await ask()).toBeNull();
+  });
+  test("two accepted applicants stay private even when the competitor average is available", async () => {
+    await three();
+    for (const id of ["p1", "p2"]) {
+      await writeProfile(dataDir, rival(id, `synthetic-${id}`, 4.5, 4.5));
+      apply(id);
+      realStore
+        .db()
+        .prepare("UPDATE public.career_job_application SET is_accepted=TRUE WHERE subject_id=?")
+        .run(id);
+    }
+    expect(await competitors.applicantReferences("be:9401", viewer, posting))
+      .toEqual({
+        reference: { kind: "APPLIED_MEMBERS", count: 3, axes: { B: 50, D: 41 } },
+        acceptedReference: null,
+      });
   });
   test("me, guests, the demo account and my GitHub login are not competitors", async () => {
     await three();
@@ -1072,9 +1095,13 @@ test.describe("competitors", () => {
     expect(await ask(posting, 1_059_999)).toMatchObject({ count: 3 });
     expect(await ask(posting, 1_060_000)).toBeNull();
   });
-  test("a successful application invalidates the list even when an older read finishes later", async () => {
+  test("a bookmark counts only after the member applies, even when an older read finishes later", async () => {
     await three();
     removeThirdApplication();
+    realStore
+      .db()
+      .prepare("INSERT INTO saved_jobs VALUES(?,?,?,?)")
+      .run("c3", "be:9401", "{}", 1);
     expect(await ask()).toBeNull();
     const snapshot = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -1186,7 +1213,7 @@ test.describe("competitors", () => {
     });
     // 같은 60초 안이라도 다른 공고는 그 공고에 지원한 회원으로 센다: B 260 ÷ 3 = 86.7
     expect(
-      await competitors.competitorReference(
+      await reference(
         "be:9402",
         viewer,
         posting,
@@ -1210,7 +1237,7 @@ test.describe("competitors", () => {
     // 내 GitHub 계정이 저장된 내 프로필의 계정과 달라도(다시 분석해 계정이 바뀌었는데 60초 목록이 옛 프로필을
     // 들고 있을 때) 나는 id로 빠진다.
     expect(
-      await competitors.competitorReference(
+      await reference(
         "be:9401",
         { subjectId: "synthetic-subject", login: "synthetic-renamed" },
         posting,
@@ -1219,7 +1246,7 @@ test.describe("competitors", () => {
     ).toEqual({ kind: "APPLIED_MEMBERS", count: 3, axes: { B: 50, D: 41 } });
     // 같은 60초 목록을 c1이 읽으면 c1만 빠지고 나는 c1의 경쟁자다: B (60 + 50 + 100) ÷ 3, D (40 + 52 + 100) ÷ 3
     expect(
-      await competitors.competitorReference(
+      await reference(
         "be:9401",
         { subjectId: "c1", login: "synthetic-c1" },
         posting,
@@ -1229,7 +1256,7 @@ test.describe("competitors", () => {
     // 보는 사람의 계정에 대문자가 있어도 같은 계정은 빠진다: SYNTHETIC-C2로 보면 c2가 빠진다.
     // B (40 + 50 + 100) ÷ 3 = 63.3, D (30 + 52 + 100) ÷ 3 = 60.7
     expect(
-      await competitors.competitorReference(
+      await reference(
         "be:9401",
         { subjectId: "synthetic-viewer", login: "SYNTHETIC-C2" },
         posting,

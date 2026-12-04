@@ -4,7 +4,7 @@ import {
   postingAxes,
   postingAxisCodes,
 } from "@/lib/lv-stat/lines";
-import { applicationSubjects } from "@/lib/server/job-applications";
+import { applicationCandidates } from "@/lib/server/job-applications";
 import { lvDataDir, readProfile } from "@/lib/server/lv-stat";
 import { profileNamespace } from "@/lib/server/notices";
 import type {
@@ -12,20 +12,17 @@ import type {
   LvLineRecord,
   LvProfileV2,
 } from "@/types/lv-stat";
-import type { LvReference } from "@/types/posting-level";
+import type { LvReference, LvReferenceKind } from "@/types/posting-level";
 
-// 경쟁자 평균(약속 C5의 경쟁자 규칙, 설계 3장·5.4). 그 공고에 지원한 다른 회원의 프로필 2판으로
-// 공고 축마다 점수(postingAxes)를 내 평균한다. 게스트·데모 계정·나·나와 같은 GitHub 계정은 빼고, 계정마다 가장 늦은
-// 분석 하나만 센다. 답에는 인원과 축마다의 정수 평균만 두고, 다른 회원의 id·계정·사람마다의 값은 두지 않는다.
-
-// 「사용자 결정」 공고의 모든 축에 값이 있는 경쟁자가 이 수보다 적으면 평균도 인원 수도 보이지 않는다(null).
-const minCompetitors = 3;
+// 각 집단은 공고의 모든 축을 평가할 수 있는 회원이 3명 이상일 때만 인원과 평균을 공개한다.
+const minApplicants = 3;
 // 「Claude 임시값」 공고별 지원자의 점수 목록을 읽은 뒤 이 시간 동안 다시 쓴다.
 const cacheMs = 60_000;
 
 // 지원자 한 명: 회원 id, GitHub 계정, 분석 시각(ms), 그 공고 축마다의 점수(값을 아는 축만). 메모리 목록에만 둔다.
 interface Applicant {
   id: string;
+  accepted: boolean;
   login: string;
   analyzedAt: number;
   axes: Partial<Record<LvCategoryCode, number>>;
@@ -48,15 +45,15 @@ export function invalidateCompetitorProfiles() {
   shared.careerLvApplicantProfiles = new Map();
 }
 
-export async function competitorReference(
+export async function applicantReferences(
   jobId: string,
   viewer: { subjectId: string; login: string },
   records: LvLineRecord[],
   now = Date.now(),
-): Promise<LvReference | null> {
+) {
   const codes = postingAxisCodes(records);
   // 매핑 전이거나 뺀 줄뿐인 공고는 축이 없다. 지원자를 읽지 않고 목록도 두지 않는다.
-  if (!codes.length) return null;
+  if (!codes.length) return { reference: null, acceptedReference: null };
   // 목록은 보는 사람과 관계없이 공고마다 하나라, 나(id)와 내 GitHub 계정(대소문자 무시)은 요청마다 뺀다.
   // 그다음 계정마다 analyzedAt이 가장 늦은 하나를 남긴다(같으면 먼저 읽은 것).
   const mine = viewer.login.toLowerCase();
@@ -68,21 +65,33 @@ export async function competitorReference(
     if (!kept || applicant.analyzedAt > kept.analyzedAt)
       latest.set(login, applicant);
   }
-  // 공고의 모든 축에 값이 있는 사람만 센다(축 차례의 점수).
-  const rows: number[][] = [];
+  // 두 집단의 평균에서 같은 지원자가 중복 집계되지 않도록 합격 여부로 구분한다.
+  const other: number[][] = [];
+  const accepted: number[][] = [];
   for (const applicant of latest.values()) {
     const scores = codes.map((code) => applicant.axes[code]);
     if (scores.every((score): score is number => score !== undefined))
-      rows.push(scores);
+      (applicant.accepted ? accepted : other).push(scores);
   }
-  if (rows.length < minCompetitors) return null;
+  return {
+    reference: averageReference("APPLIED_MEMBERS", codes, other),
+    acceptedReference: averageReference("ACCEPTED_MEMBERS", codes, accepted),
+  };
+}
+
+function averageReference<Kind extends LvReferenceKind>(
+  kind: Kind,
+  codes: readonly LvCategoryCode[],
+  rows: number[][],
+): LvReference<Kind> | null {
+  if (rows.length < minApplicants) return null;
   const axes: Partial<Record<LvCategoryCode, number>> = {};
   codes.forEach((code, i) => {
     axes[code] = Math.round(
       rows.reduce((sum, row) => sum + row[i], 0) / rows.length,
     );
   });
-  return { kind: "APPLIED_MEMBERS", count: rows.length, axes };
+  return { kind, count: rows.length, axes };
 }
 
 // 그 공고에 지원한 회원의 2판 프로필 점수 목록. 읽은 뒤 cacheMs 동안은 같은 목록을 쓴다.
@@ -99,12 +108,12 @@ async function applicants(
   const key = `${lvDataDir()}\n${namespace}\n${jobId}`;
   const hit = cache.get(key);
   if (hit && now - hit.at < cacheMs) return hit.applicants;
-  const ids = await applicationSubjects(jobId).catch(() => null);
+  const candidates = await applicationCandidates(jobId).catch(() => null);
   // 조회 실패는 캐시하지 않는다. 본인 점수를 돌려주고 다음 요청에서 지원자를 다시 읽는다.
-  if (ids === null) return [];
+  if (candidates === null) return [];
   const list: Applicant[] = [];
   let skipped = 0;
-  for (const id of ids) {
+  for (const { subject_id: id, is_accepted } of candidates) {
     // 없거나 모양이 틀린 프로필은 readProfile이 null을 준다. 읽다 던지면(권한 등) 그 사람만 빼고 센다.
     const profile = await readProfile(namespace, id).catch(() => undefined);
     if (profile === undefined) {
@@ -113,7 +122,7 @@ async function applicants(
     }
     // 2판만 센다. 1판에는 기술·갈래·종류 값이 없어 이름·갈래·종류 줄을 같은 규칙으로 잴 수 없다.
     if (profile?.schema === "lv-stat-profile/2")
-      list.push(applicantOf(id, profile, records));
+      list.push(applicantOf(id, is_accepted === true, profile, records));
   }
   // 경로·id는 남기지 않고 수만 한 줄 남긴다.
   if (skipped > 0)
@@ -125,6 +134,7 @@ async function applicants(
 // 회원 한 명의 그 공고 축 점수(postingAxes의 축마다 score만).
 function applicantOf(
   id: string,
+  accepted: boolean,
   profile: LvProfileV2,
   records: LvLineRecord[],
 ): Applicant {
@@ -136,6 +146,7 @@ function applicantOf(
   }
   return {
     id,
+    accepted,
     login: profile.login,
     analyzedAt: Date.parse(profile.analyzedAt),
     axes,

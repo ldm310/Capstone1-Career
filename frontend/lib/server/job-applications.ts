@@ -32,10 +32,13 @@ export async function hasApplication(subject: string, jobId: string) {
   return Boolean(found.rowCount);
 }
 
-// 경쟁자 집계용 지원자 ID. 계정 DB의 데모와 로컬 손님·데모 세션은 집계에서 제외한다.
-export async function applicationSubjects(jobId: string): Promise<string[]> {
-  const { rows } = await applicationDatabase().query<{ subject_id: string }>(
-    `SELECT a.subject_id FROM public.career_job_application a
+// 공고의 비교 집단을 조회한다. 데모 계정과 로컬 손님은 제외한다.
+export async function applicationCandidates(jobId: string) {
+  const { rows } = await applicationDatabase().query<{
+    subject_id: string;
+    is_accepted: boolean | null;
+  }>(
+    `SELECT a.subject_id, a.is_accepted FROM public.career_job_application a
      JOIN public.career_account u USING (namespace, subject_id)
      WHERE a.namespace=$1 AND a.job_id=$2 AND a.subject_id <> 'demo-user' AND u.email <> $3
      ORDER BY a.subject_id`,
@@ -46,9 +49,10 @@ export async function applicationSubjects(jobId: string): Promise<string[]> {
     `SELECT 1 FROM guests WHERE user_id=$id
      UNION ALL SELECT 1 FROM users WHERE id=$id AND email=$email`,
   );
-  return rows
-    .map(({ subject_id }) => subject_id)
-    .filter((id) => !excluded.get({ id, email: demoAccount.email }));
+  return rows.filter(
+    ({ subject_id }) =>
+      !excluded.get({ id: subject_id, email: demoAccount.email }),
+  );
 }
 
 export async function applications(subject: string) {

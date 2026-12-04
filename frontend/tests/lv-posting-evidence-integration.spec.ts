@@ -237,26 +237,26 @@ test.describe("공고 근거 브라우저 통합", () => {
     );
     await expect(
       page.getByRole("tab", { name: /프로그래밍 언어 활용/ }),
-    ).toContainText("60점");
+    ).toContainText("LV 3.0 / 5");
     const selected = page.getByRole("region", { name: "선택한 요구사항" });
     await expect(selected).toContainText(mixed);
-    await expect(selected).toContainText(/카테고리 반영 점수\s*70점/);
-    await expect(selected).toContainText(/문장 전체 점수\s*59점/);
+    await expect(selected).toContainText(/카테고리 반영 LV\s*LV 3\.5 \/ 5/);
+    await expect(selected).toContainText(/문장 전체 LV\s*LV 2\.95 \/ 5/);
     await page.getByRole("button", { name: new RegExp(language) }).click();
     await expect(selected).toContainText(language);
-    await expect(selected).toContainText(/카테고리 반영 점수\s*50점/);
+    await expect(selected).toContainText(/카테고리 반영 LV\s*LV 2\.5 \/ 5/);
     const backend = page.getByRole("tab", { name: /백엔드 개발/ });
-    await expect(backend).toContainText("48점");
+    await expect(backend).toContainText("LV 2.4 / 5");
     await backend.click();
     await expect(selected).toContainText(mixed);
-    await expect(selected).toContainText(/카테고리 반영 점수\s*48점/);
-    await expect(selected).toContainText(/문장 전체 점수\s*59점/);
+    await expect(selected).toContainText(/카테고리 반영 LV\s*LV 2\.4 \/ 5/);
+    await expect(selected).toContainText(/문장 전체 LV\s*LV 2\.95 \/ 5/);
     await page.goto(origin + "/comparison/evidence?job=be%3A74");
     await expect(page.getByRole("tab")).toHaveCount(1);
     await expect(page.getByRole("tab", { name: /데이터베이스/ })).toContainText(
-      "0점",
+      "LV 0.0 / 5",
     );
     await expect(selected).toContainText(database);
-    await expect(selected).toContainText(/카테고리 반영 점수\s*0점/);
+    await expect(selected).toContainText(/카테고리 반영 LV\s*LV 0\.0 \/ 5/);
   });
 });
