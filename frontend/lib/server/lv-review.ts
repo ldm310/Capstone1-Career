@@ -228,6 +228,7 @@ type Job = {
 type Member = {
   memberId: string;
   jobId: string;
+  profileSchema: "lv-stat-profile/1" | "lv-stat-profile/2";
   analyzedAt: string;
   ruleRevision: number | null;
   phase2Done: boolean;
@@ -270,7 +271,7 @@ async function membersIn(namespace: string): Promise<Member[]> {
     const p = await record(["profiles"], memberId + ".json");
     if (
       !p ||
-      !["lv-stat-profile/1", "lv-stat-profile/2"].some((s) => s === p.schema) ||
+      (p.schema !== "lv-stat-profile/1" && p.schema !== "lv-stat-profile/2") ||
       p.namespace !== namespace ||
       !timestamp(p.analyzedAt) ||
       !isRecord(p.categories) ||
@@ -303,6 +304,7 @@ async function membersIn(namespace: string): Promise<Member[]> {
     list.push({
       memberId,
       jobId: p.jobId,
+      profileSchema: p.schema,
       analyzedAt: p.analyzedAt,
       ruleRevision: count(p.ruleRevision) ? p.ruleRevision : null,
       phase2Done: p.phase2 === "done",
@@ -367,6 +369,7 @@ function uniqueRows(value: unknown, field: string) {
 async function publishedModelEvents(ns: string, member: Member, ob: Row) {
   const events = new Map<string, ReviewHistoryEvent>();
   if (
+    member.profileSchema !== "lv-stat-profile/2" ||
     ob.phase2 !== "done" ||
     !member.phase2Done ||
     !Array.isArray(ob.modelApplications) ||

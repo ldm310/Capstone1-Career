@@ -352,19 +352,20 @@ function addSnapshot(item: LvEvidenceItem, id: Metric, raw: unknown) {
     !Array.isArray(raw.repositories)
   )
     return;
+  const hasTechniqueParts = id === "ai.techniques" && Object.hasOwn(raw, "parts");
+  const parts = hasTechniqueParts ? techniqueParts(item, raw.parts) : undefined;
   const checkModelSource =
+    (!hasTechniqueParts || parts !== undefined) &&
     raw.availability === "available" &&
     Array.isArray(raw.sources) &&
     raw.sources.length === 1 &&
     raw.sources[0] === "llm";
   readSources(item, id, raw, checkModelSource);
-  if (id === "ai.techniques") {
-    for (const part of techniqueParts(item, raw.parts) ?? [])
-      item.details.push({
-        label: part.label,
-        value: part.count + "개 · " + part.stage + "단계",
-      });
-  }
+  for (const part of parts ?? [])
+    item.details.push({
+      label: part.label,
+      value: part.count + "개 · " + part.stage + "단계",
+    });
   if (
     id === "backend.login" ||
     id === "backend.was" ||

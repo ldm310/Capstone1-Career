@@ -1256,3 +1256,43 @@ test("모델 적용은 현재 게시된 회원·작업의 완료 관측과 사�
   expect((await call("items", itemsQuery)).body.items[0].state).toBe("open");
   expect((await history()).body.events).toEqual([]);
 });
+
+test("1판 프로필의 완료 관측은 관리자 적용 이력만 표시한다", async () => {
+  const { fx, owner, ob, item, save, detail, history } = await modelFixture();
+  const profile = await publish();
+  await put("profiles/" + memberId + ".json", {
+    ...profile,
+    schema: "lv-stat-profile/1",
+    phase2: "done",
+    analyzedAt: ob.analyzedAt,
+    ruleRevision: ob.ruleRevision,
+  });
+  const adminItem = { ...item, itemId: "admin-item" };
+  const decision = {
+    ...fx.ledger.decisions[0],
+    ...owner,
+    itemId: adminItem.itemId,
+  };
+  await put(path.join(relativeReview, "ledger.json"), {
+    ...fx.ledger,
+    decisions: [decision],
+    receipts: {},
+  });
+  await save({
+    items: [item, adminItem],
+    applications: [
+      { ...fx.applications[0], source: "admin", itemId: adminItem.itemId },
+    ],
+  });
+  expect((await detail()).body).toMatchObject({ state: "open", history: [] });
+  expect((await call("items", itemsQuery)).body.items).toEqual([
+    expect.objectContaining({ itemId: item.itemId, state: "open" }),
+    expect.objectContaining({ itemId: adminItem.itemId, state: "applied" }),
+  ]);
+  expect((await history()).body.events).toEqual([
+    expect.objectContaining({
+      source: "admin",
+      decisionId: decision.decisionId,
+    }),
+  ]);
+});

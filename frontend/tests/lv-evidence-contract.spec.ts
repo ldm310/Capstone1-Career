@@ -897,3 +897,34 @@ test("백엔드 점수의 표시 상한 밖 근거도 모델 출처 검산에 �
     expect(item.sourceNote.includes("LLM 추출")).toBe(valid);
   }
 });
+
+test("AI 기법의 명시된 세부 개수와 단계가 맞을 때만 모델 출처를 표시한다", async () => {
+  const p = profile();
+  p.categories.A.variables = { "ai.techniques": cell(2, 2) };
+  const row = {
+    ...source("union", [{ name: "fixture/example", value: 2 }]),
+    sources: ["llm"],
+  };
+  for (const [parts, expected] of [
+    [{ llm: 1, ml: 1 }, false], // 총량은 같지만 양쪽 모두 1단계
+    [{ llm: 2, ml: 1 }, false], // 한쪽 단계는 맞지만 총량이 다름
+    [null, false],
+    [{ llm: 2, ml: 0 }, true],
+    [undefined, true], // 세부 개수를 저장하지 않은 측정
+  ] as const) {
+    p.memberEvidence = snapshot(p, {
+      "ai.techniques": parts === undefined ? row : { ...row, parts },
+    });
+    const item = (await category(p, "A")).items.find(
+      (i) => i.id === "ai.techniques",
+    )!;
+    expect(item).toMatchObject({
+      value: 2,
+      level: 2,
+      sources: [{ name: "fixture/example", value: 2 }],
+    });
+    expect(item.sourceNote.includes("LLM 추출"), JSON.stringify(parts)).toBe(
+      expected,
+    );
+  }
+});
