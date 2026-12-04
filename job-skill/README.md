@@ -157,11 +157,13 @@ docker compose -f docker-compose.airflow.yml exec airflow-scheduler python -m py
 **코드는 하나**이고 DB는 설정으로 고른다(2026-11-01 사용자 결정 — `develop`·`main`이 같은 코드).
 수집·OCR·LLM(Airflow)은 노트북에서 돌고, 결과는 **AWS RDS(PostgreSQL 18, 서울)**에 저장한다.
 
-| | 작업 폴더(개발) | Airflow 전용 폴더(운영, CD가 관리) |
-|---|---|---|
-| `.env` | `RDS_HOST`·`RDS_PASSWORD`를 **두지 않음** | `RDS_HOST`·`RDS_PASSWORD` 있음 |
-| 파이프라인이 저장하는 DB | 노트북 Docker `career-db` (`DATABASE_URL`) | **RDS** (암호화 접속 `sslmode=require`) |
-| 시험(pytest)이 쓰는 DB | 노트북 `career-db` (임시 DB를 만들었다 지움, RDS에서는 하지 않음) | — |
+Airflow는 노트북 작업 폴더 하나에서만 돌린다(2026-12-04 사용자 결정 — 따로 배포하지 않음).
+
+| | 노트북 작업 폴더 |
+|---|---|
+| `.env` | `RDS_HOST`·`RDS_PASSWORD` 있음 |
+| 파이프라인(Airflow)이 저장하는 DB | **RDS** (암호화 접속 `sslmode=require`). `RDS_*`를 빼면 노트북 Docker `career-db`(`DATABASE_URL`) |
+| 시험(pytest)이 쓰는 DB | 노트북 `career-db` (임시 DB를 만들었다 지움, RDS에서는 하지 않음) |
 
 **준비**
 1. `.env`에 두 줄을 넣는다(`.env.example` 참고). 비밀번호는 저장소·Slack에 올리지 않는다.
@@ -211,26 +213,11 @@ docker compose -f docker-compose.airflow.yml exec airflow-scheduler python -m py
 2. `develop`으로 PR → **CI**(`.github/workflows/ci.yml`: 시험, DAG가 바뀌면 DAG 시험)가 통과하면 합친다.
    실제 공고로 보고 싶으면 작업 폴더에서 위 '실행' 순서를 공고 몇 건으로(`sample_random.py --per-role 1`) 노트북 DB에 돌린다.
    코드가 같으니 여기서 본 동작이 `main`에서도 그대로다(다른 것은 DB 주소뿐).
-3. 배포할 때 사람이 `develop` → `main` PR을 올리고 합친다 → **CD**(`.github/workflows/cd.yml`)
-   - ① RDS: 아직 적용하지 않은 마이그레이션만(`py -3.12 db_load.py migrate`, 적용한 것은 `schema_migration`에 기록)
-   - ② 노트북 Airflow 전용 폴더를 그 커밋으로(`deploy_airflow.py` — 도는 DAG 실행이 끝나길 기다림, Airflow 이미지가 바뀌었으면 다시 만듦)
-   - 둘 다 몇 번 돌려도 같은 결과. 손으로 다시 배포: Actions → CD → Run workflow.
-- **마이그레이션은 옛 코드와도 맞게** 쓴다(칸 더하기 먼저, 빼기·이름 바꾸기는 다음 배포에서). CD가 RDS를 먼저 바꾸고 Airflow 코드를 나중에 바꾸기 때문이다.
-- RDS 사전 내려받기(`export-dict`)처럼 RDS에 직접 할 일은 전용 폴더(`.env`에 RDS가 있음)에서 한다.
+3. 배포할 때 사람이 `develop` → `main` PR을 올리고 합친다 → **CD**(`.github/workflows/cd.yml`)가 RDS에 아직 적용하지 않은 마이그레이션만 적용한다(`py -3.12 db_load.py migrate`, 적용한 것은 `schema_migration`에 기록). 몇 번 돌려도 같은 결과. 손으로 다시 배포: Actions → CD → Run workflow.
+- **Airflow는 배포하지 않는다**(2026-12-04 사용자 결정). 노트북 작업 폴더에서만 돌리므로, 코드를 바꾼 뒤 작업 폴더의 Airflow가 그 코드를 그대로 쓴다.
+- **마이그레이션은 옛 코드와도 맞게** 쓴다(칸 더하기 먼저, 빼기·이름 바꾸기는 다음 배포에서). RDS가 먼저 바뀌고 Airflow 코드는 작업 폴더에서 따로 바뀌기 때문이다.
 
-**관리자 설정**(Secrets·노트북 러너·브랜치 보호)은 맨 위 [README](../README.md)의 '관리자 설정'.
-
-**Airflow 전용 폴더 준비** (처음 한 번, `main`이 생긴 뒤 — Airflow가 작업 폴더 대신 이 폴더를 보게)
-```powershell
-git clone https://github.com/ldm310/Capstone1-Career.git C:\career-airflow
-git -C C:\career-airflow checkout --detach origin/main
-copy job-skill\.env C:\career-airflow\job-skill\.env                  # RDS_HOST·RDS_PASSWORD 가 든 운영 설정
-robocopy job-skill\data\paddlex C:\career-airflow\job-skill\data\paddlex /E   # OCR 모델을 다시 받지 않게
-robocopy job-skill\out\team_categories C:\career-airflow\job-skill\out\team_categories career-embedding-analysis.html llm_labels.jsonl   # 카테고리: 팀원 파일·LLM 결과(로컬 전용)
-docker compose -f job-skill\docker-compose.airflow.yml down                       # 작업 폴더의 Airflow 내리기
-docker compose -f C:\career-airflow\job-skill\docker-compose.airflow.yml up -d   # 전용 폴더로 올리기(이미지는 그대로 씀)
-```
-그다음 작업 폴더 `.env`에서 `RDS_HOST`·`RDS_PASSWORD`를 지운다(작업 폴더에서 실수로 RDS에 쓰지 않게).
+**관리자 설정**(Secrets·러너·브랜치 보호)은 맨 위 [README](../README.md)의 '관리자 설정'.
 
 ## 데이터 원칙
 

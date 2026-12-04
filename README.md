@@ -183,8 +183,7 @@ macOS/Linux에서는 `./gradlew test`를 사용합니다. 결과 보고서는 `b
    - `STAGING_LV_GITHUB_TOKEN`(선택): LV 분석 작업자가 GitHub API에 쓰는 공개 레포 읽기 전용 토큰. 없으면 GitHub API를 시간당 60번만 부른다([deploy/lv-stat/README.md](deploy/lv-stat/README.md))
    - `STAGING_LV_ANTHROPIC_API_KEY`(선택): LV 분석 작업자의 줄 분류 LLM 전용 워크스페이스 키. 없으면 줄 분류는 규칙만 쓴다([deploy/lv-stat/README.md](deploy/lv-stat/README.md))
    - Variables 탭의 `STAGING_LV_LLM`(선택, 비밀 아님): 줄 분류 LLM 스위치 `on`·`off`. 기본(없음)은 꺼짐이고, 예상 비용을 승인한 뒤에만 `on`으로 둔다([deploy/lv-stat/README.md](deploy/lv-stat/README.md))
-2. Settings → Actions → Runners → New self-hosted runner — 러너 두 대(토큰은 1시간이면 만료)
-   - 노트북(Windows): 라벨 `career-laptop`, 서비스로 실행(사용자 계정 — Docker·git·py 를 씀) → 노트북 Airflow 배포
+2. Settings → Actions → Runners → New self-hosted runner — EC2 러너(토큰은 1시간이면 만료). Airflow 는 노트북 작업 폴더에서만 돌려 배포하지 않으므로 노트북 러너(`career-laptop`)는 필요 없다(2026-12-04)
    - EC2(Linux, `ubuntu` 계정): 라벨 `career-ec2` → 웹 배포. 러너가 GitHub 에 일을 받으러 가서, 밖에서 EC2 로 SSH 를 열 필요가 없다
      ```bash
      mkdir -p ~/actions-runner && cd ~/actions-runner
