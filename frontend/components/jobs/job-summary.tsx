@@ -65,6 +65,8 @@ export function JobSummary({
   }, [job.closesAt]);
   const d = job.details ?? {};
   const isSaved = saved.isSaved(job.id);
+  const showApply = allowApply && !job.dummy;
+  const showDeadline = left && !(left === "마감" && showApply);
   const experience = jobExperience(job)
     .map((k) => experienceLabels[k])
     .join(", ");
@@ -79,8 +81,8 @@ export function JobSummary({
           <h2>{job.title}</h2>
         </div>
         <div className="job-summary-actions">
-          {(allowSave || allowApply) && (
-            <div className="job-summary-action-buttons">
+          {(allowSave || showDeadline) && (
+            <div className="job-summary-action-top">
               {allowSave && (
                 <button
                   type="button"
@@ -93,22 +95,20 @@ export function JobSummary({
                   <span>{isSaved ? "저장됨" : "저장"}</span>
                 </button>
               )}
-              {allowApply && !job.dummy && (
-                <JobApplicationButton
-                  key={job.id}
-                  jobId={job.id}
-                  closed={left === "마감"}
-                />
+              {showDeadline && (
+                <b className={`job-dday${left === "마감" ? " is-closed" : ""}`}>
+                  {left}
+                </b>
               )}
             </div>
           )}
-          <div className="job-apply">
-            {left && !(left === "마감" && allowApply && !job.dummy) && (
-              <b className={`job-dday${left === "마감" ? " is-closed" : ""}`}>
-                {left}
-              </b>
-            )}
-          </div>
+          {showApply && (
+            <JobApplicationButton
+              key={job.id}
+              jobId={job.id}
+              closed={left === "마감"}
+            />
+          )}
         </div>
       </div>
       <details key={job.id} className="job-summary-facts" open>

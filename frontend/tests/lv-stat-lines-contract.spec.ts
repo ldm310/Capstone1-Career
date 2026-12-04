@@ -9,6 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import { registerHooks } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -24,6 +25,7 @@ import type * as Store from "@/lib/server/store";
 import type { LvLineRecord } from "@/types/lv-stat";
 import {
   loadContractModule,
+  loadContractRoute,
   answer,
   captureErrors,
   closeDb,
@@ -784,7 +786,7 @@ test.describe("line score", () => {
   });
 });
 
-// 경쟁자 평균(약속 C5의 경쟁자 규칙). 그 공고를 ★한(웹 SQLite saved_jobs) 다른 회원의 2판 프로필로 공고 축마다
+// 경쟁자 평균(약속 C5의 경쟁자 규칙). 그 공고에 지원한 다른 회원의 2판 프로필로 공고 축마다
 // 평균을 낸다. 답에는 인원과 축마다의 정수 평균만 있다. 기대값은 fixture 값에서 손으로 셌다.
 test.describe("competitors", () => {
   let competitors: typeof Competitors;
@@ -794,7 +796,15 @@ test.describe("competitors", () => {
   // 읽지 못한 프로필의 서버 기록(시험 출력이 깨끗하게 모은다)
   let errors: ReturnType<typeof captureErrors>;
   // 이 describe가 바꾸는 환경 변수. 시험마다 처음 값으로 되돌린다.
-  const envKeys = ["CAREER_DATA_DIR", "CAREER_PROFILE_NAMESPACE"] as const;
+  const envKeys = [
+    "CAREER_DATA_DIR",
+    "CAREER_PROFILE_NAMESPACE",
+    "CAREER_PROFILE_DATABASE_URL",
+    "CAREER_ACCOUNT_STORE",
+  ] as const;
+  const shared = globalThis as { careerLevelPool?: unknown };
+  let previousPool: unknown;
+  let afterCandidateRead: (() => Promise<void>) | undefined;
   const savedEnv: Partial<Record<(typeof envKeys)[number], string>> = {};
 
   test.beforeAll(async () => {
@@ -809,10 +819,35 @@ test.describe("competitors", () => {
     dataDir = await mkdtemp(path.join(tmpdir(), "lv-stat-competitors-"));
     process.env.CAREER_DATA_DIR = dataDir;
     process.env.CAREER_PROFILE_NAMESPACE = "staging";
+    process.env.CAREER_PROFILE_DATABASE_URL = "synthetic-applications";
+    process.env.CAREER_ACCOUNT_STORE = "rds";
+    const db = realStore.db();
+    db.exec(`ATTACH DATABASE ':memory:' AS public;
+      CREATE TABLE public.career_job_application(namespace TEXT, subject_id TEXT, job_id TEXT);
+      CREATE TABLE public.career_account(namespace TEXT, subject_id TEXT, email TEXT, PRIMARY KEY(namespace,subject_id));`);
+    previousPool = shared.careerLevelPool;
+    shared.careerLevelPool = {
+      async query(sql: string, args: string[]) {
+        // PostgreSQL 전용 지원 INSERT는 합성한다. 후보 SELECT는 매개변수와 SQL을 그대로 실행한다.
+        if (sql.startsWith("INSERT INTO public.career_job_application")) {
+          apply(args[1], args[2], args[0]);
+          return { rows: [], rowCount: 1 };
+        }
+        const params = Object.fromEntries(
+          args.map((value, i) => [i + 1, value]),
+        );
+        const rows = db.prepare(sql).all(params);
+        await afterCandidateRead?.();
+        return { rows, rowCount: rows.length };
+      },
+    };
     errors = captureErrors();
   });
 
   test.afterEach(async () => {
+    afterCandidateRead = undefined;
+    if (previousPool === undefined) delete shared.careerLevelPool;
+    else shared.careerLevelPool = previousPool;
     errors.restore();
     closeDb();
     for (const variable of envKeys) {
@@ -832,7 +867,7 @@ test.describe("competitors", () => {
       names: [name("MySQL", "rdbms", "D", "example")],
     }),
   ];
-  // ★한 회원의 2판 프로필. B 줄 값은 B LV다(다른 B 칸이 비어 5번 규칙이 LV만 본다). D 줄 값은 MySQL 칸이다
+  // 지원한 회원의 2판 프로필. B 줄 값은 B LV다(다른 B 칸이 비어 5번 규칙이 LV만 본다). D 줄 값은 MySQL 칸이다
   // (rdbms 칸이 없어 '예시' 종류 후보가 없다). mysql이 null이면 칸이 없고, MySQL이 usedTechs에 있어 모름이다.
   const rival = (
     id: string,
@@ -858,11 +893,62 @@ test.describe("competitors", () => {
         byKind: {},
       };
     });
-  const star = (id: string, jobId = "be:9401") =>
+  function apply(id: string, jobId = "be:9401", namespace = "staging") {
+    const db = realStore.db();
+    db.prepare("INSERT OR IGNORE INTO public.career_account VALUES(?,?,?)").run(
+      namespace,
+      id,
+      `${id}@example.invalid`,
+    );
+    db.prepare("INSERT INTO public.career_job_application VALUES(?,?,?)").run(
+      namespace,
+      id,
+      jobId,
+    );
+  }
+  async function submitThirdApplication() {
+    const fakeStore = path.join(dataDir, "session.cjs");
+    await writeFile(
+      fakeStore,
+      [
+        `Object.assign(exports, require(${JSON.stringify(require.resolve("../lib/server/store"))}));`,
+        "exports.user = async () => ({ id: 'c3', email: 'c3@example.invalid' });",
+      ].join("\n"),
+    );
+    const hook = registerHooks({
+      resolve(spec, ctx, next) {
+        return next(
+          spec === "@/lib/server/store" &&
+            ctx.parentURL?.endsWith("/app/api/job-applications/route.ts")
+            ? fakeStore
+            : spec,
+          ctx,
+        );
+      },
+    });
+    try {
+      const { POST } = loadContractRoute("@/app/api/job-applications/route");
+      return await answer(
+        await POST(
+          new Request("http://local/api/job-applications", {
+            method: "POST",
+            headers: { origin: "http://local", host: "local" },
+            body: JSON.stringify({ jobId: "be:9401" }),
+          }),
+        ),
+      );
+    } finally {
+      hook.deregister();
+    }
+  }
+  function removeThirdApplication() {
     realStore
       .db()
-      .prepare("INSERT INTO saved_jobs VALUES(?,?,?,?)")
-      .run(id, jobId, "{}", 1);
+      .prepare(
+        "DELETE FROM public.career_job_application WHERE subject_id='c3'",
+      )
+      .run();
+  }
   // c1·c2·c3: B 2.0·3.0·2.5(× 20 = 40·60·50), MySQL 1.5·2.0·2.6(30·40·52)
   async function three() {
     for (const [id, b, m] of [
@@ -871,7 +957,7 @@ test.describe("competitors", () => {
       ["c3", 2.5, 2.6],
     ] as const) {
       await writeProfile(dataDir, rival(id, `synthetic-${id}`, b, m));
-      star(id);
+      apply(id);
     }
   }
   const ask = (records = posting, now = 1_000_000) =>
@@ -881,7 +967,7 @@ test.describe("competitors", () => {
     await three();
     const result = await ask();
     expect(result).toEqual({
-      kind: "SAVED_MEMBERS",
+      kind: "APPLIED_MEMBERS",
       count: 3,
       axes: { B: 50, D: 41 },
     }); // B 40·60·50, D 30·40·52
@@ -892,7 +978,7 @@ test.describe("competitors", () => {
     expect(
       await ask([line(103, { status: "excluded", reason: "qsh" })]),
     ).toBeNull(); // 축이 없다
-    realStore.db().prepare("DELETE FROM saved_jobs WHERE user_id='c3'").run();
+    removeThirdApplication();
     expect(await ask()).toBeNull();
   });
   test("me, guests, the demo account and my GitHub login are not competitors", async () => {
@@ -901,18 +987,23 @@ test.describe("competitors", () => {
       ["synthetic-subject", "synthetic-user"],
       ["c-guest", "synthetic-guest"],
       ["c-demo", "synthetic-demo"],
+      ["c-local-demo", "synthetic-local-demo"],
       ["c-twin", "Synthetic-User"],
     ]) {
       await writeProfile(dataDir, rival(id, login, 5.0, 5.0));
-      star(id);
+      apply(id);
     }
     realStore.db().prepare("INSERT INTO guests VALUES(?)").run("c-guest");
     realStore
       .db()
       .prepare("INSERT INTO users(id,email,name,password) VALUES(?,?,?,?)")
-      .run("c-demo", demoAccount.email, "데모", "x");
+      .run("c-local-demo", demoAccount.email, "데모", "x");
+    realStore
+      .db()
+      .prepare("UPDATE public.career_account SET email=? WHERE subject_id=?")
+      .run(demoAccount.email, "c-demo");
     expect(await ask()).toEqual({
-      kind: "SAVED_MEMBERS",
+      kind: "APPLIED_MEMBERS",
       count: 3,
       axes: { B: 50, D: 41 },
     });
@@ -924,9 +1015,9 @@ test.describe("competitors", () => {
       ...v1Profile("c-old"),
       login: "synthetic-old",
     });
-    star("c-old");
+    apply("c-old");
     expect(await ask([posting[0]])).toEqual({
-      kind: "SAVED_MEMBERS",
+      kind: "APPLIED_MEMBERS",
       count: 3,
       axes: { B: 50 },
     });
@@ -938,9 +1029,9 @@ test.describe("competitors", () => {
       dataDir,
       rival("c-later", "SYNTHETIC-C1", 4.0, 3.5, "2026-11-28T05:00:00.000Z"),
     );
-    star("c-later");
+    apply("c-later");
     expect(await ask()).toEqual({
-      kind: "SAVED_MEMBERS",
+      kind: "APPLIED_MEMBERS",
       count: 3,
       axes: { B: 63, D: 54 },
     }); // B 80·60·50, D 70·40·52
@@ -949,25 +1040,25 @@ test.describe("competitors", () => {
       rival("c-later", "SYNTHETIC-C1", 4.0, 3.5, "2026-11-27T00:00:00.000Z"),
     );
     expect(await ask(posting, 2_000_000)).toEqual({
-      kind: "SAVED_MEMBERS",
+      kind: "APPLIED_MEMBERS",
       count: 3,
       axes: { B: 50, D: 41 },
     });
   });
   test("a competitor without a value on every axis does not count", async () => {
     await three();
-    realStore.db().prepare("DELETE FROM saved_jobs WHERE user_id='c3'").run();
+    removeThirdApplication();
     await writeProfile(
       dataDir,
       rival("c-partial", "synthetic-partial", 3.0, null),
     );
-    star("c-partial");
+    apply("c-partial");
     expect(await ask()).toBeNull();
-    // c3을 다시 ★하고 60초 뒤에 물으면(목록을 새로 읽음) 셋이 센다. c-partial은 인원에도 평균에도 들지 않는다
+    // c3이 다시 지원하고 60초 뒤에 물으면(목록을 새로 읽음) 셋이 센다. c-partial은 인원에도 평균에도 들지 않는다
     // (넷으로 나누면 B 150 ÷ 4 = 37.5).
-    star("c3");
+    apply("c3");
     expect(await ask(posting, 1_060_000)).toEqual({
-      kind: "SAVED_MEMBERS",
+      kind: "APPLIED_MEMBERS",
       count: 3,
       axes: { B: 50, D: 41 },
     });
@@ -980,6 +1071,37 @@ test.describe("competitors", () => {
     );
     expect(await ask(posting, 1_059_999)).toMatchObject({ count: 3 });
     expect(await ask(posting, 1_060_000)).toBeNull();
+  });
+  test("a successful application invalidates the list even when an older read finishes later", async () => {
+    await three();
+    removeThirdApplication();
+    expect(await ask()).toBeNull();
+    const snapshot = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    afterCandidateRead = () => {
+      afterCandidateRead = undefined;
+      snapshot.resolve();
+      return release.promise;
+    };
+    const pending = ask(posting, 1_060_000);
+    try {
+      expect(
+        await Promise.race([
+          snapshot.promise.then(() => true),
+          pending.then(() => false),
+        ]),
+      ).toBe(true);
+      expect(await submitThirdApplication()).toEqual({
+        status: 200,
+        cacheControl: "no-store",
+        body: { applied: true },
+      });
+      expect((await ask(posting, 1_060_001))?.count).toBe(3);
+    } finally {
+      release.resolve();
+      await pending;
+    }
+    expect((await ask(posting, 1_060_002))?.count).toBe(3);
   });
   test("a competitor profile that cannot be read is skipped and logged as a count only", async () => {
     await three();
@@ -1002,20 +1124,20 @@ test.describe("competitors", () => {
       ["h4", 2.1],
     ] as const) {
       await writeProfile(dataDir, rival(id, `synthetic-${id}`, b, 1.0));
-      star(id);
+      apply(id);
     }
     expect(await ask([posting[0]])).toEqual({
-      kind: "SAVED_MEMBERS",
+      kind: "APPLIED_MEMBERS",
       count: 4,
       axes: { B: 41 },
     }); // 162 ÷ 4 = 40.5
   });
 
-  // 아래 셋은 위 시험이 닿지 않는 규칙을 본다: 축이 없으면 회원을 읽지 않고 목록도 두지 않음, 그 공고를 ★한 회원만
+  // 아래 셋은 위 시험이 닿지 않는 규칙을 본다: 축이 없으면 회원을 읽지 않고 목록도 두지 않음, 그 공고에 지원한 회원만
   // (SQL의 job_id), 공고마다 따로인 60초 목록(목록 키의 jobId), 프로필이 없는 회원(세지도 기록하지도 않음),
-  // 데모 계정의 id(SQL의 s.user_id <> 'demo-user'), 계정과 관계없이 빠지는 내 id, 요청마다 빼는 나(보는 사람 계정의
+  // 데모 계정의 id(demo-user), 계정과 관계없이 빠지는 내 id, 요청마다 빼는 나(보는 사람 계정의
   // 대소문자도 무시).
-  test("a posting without axes reads no saved member and keeps no list", async () => {
+  test("a posting without axes reads no applicant and keeps no list", async () => {
     await three();
     const file = await writeProfile(
       dataDir,
@@ -1031,29 +1153,38 @@ test.describe("competitors", () => {
     await writeProfile(dataDir, rival("c3", "synthetic-c3", 2.5, 2.6));
     // 같은 시각이라도 축이 있는 부름은 목록을 새로 읽는다.
     expect(await ask()).toEqual({
-      kind: "SAVED_MEMBERS",
+      kind: "APPLIED_MEMBERS",
       count: 3,
       axes: { B: 50, D: 41 },
     });
   });
-  test("only members who saved this posting count, and each posting keeps its own list", async () => {
+  test("only applicants for this namespace and posting count, and each posting keeps its own list", async () => {
     await three();
-    // d1·d2·d3은 다른 공고만 ★했다: B 4.0·4.0·5.0(80·80·100), MySQL 1.0(20)
+    // d1·d2·d3은 다른 공고에만 지원했다: B 4.0·4.0·5.0(80·80·100), MySQL 1.0(20)
     for (const [id, b] of [
       ["d1", 4.0],
       ["d2", 4.0],
       ["d3", 5.0],
     ] as const) {
       await writeProfile(dataDir, rival(id, `synthetic-${id}`, b, 1.0));
-      star(id, "be:9402");
+      apply(id, "be:9402");
     }
-    star("c-none"); // 이 공고를 ★했지만 분석한 적이 없어 프로필이 없다: 세지 않고 서버 기록도 없다
+    const savedOnly = "synthetic-bookmark";
+    await writeProfile(dataDir, rival(savedOnly, savedOnly, 5, 5));
+    realStore
+      .db()
+      .prepare("INSERT INTO saved_jobs VALUES(?,?,?,?)")
+      .run(savedOnly, "be:9401", "{}", 1);
+    const elsewhere = "synthetic-elsewhere";
+    await writeProfile(dataDir, rival(elsewhere, elsewhere, 5, 5));
+    apply(elsewhere, "be:9401", "elsewhere");
+    apply("c-none"); // 이 공고에 지원했지만 분석한 적이 없어 프로필이 없다: 세지 않고 서버 기록도 없다
     expect(await ask()).toEqual({
-      kind: "SAVED_MEMBERS",
+      kind: "APPLIED_MEMBERS",
       count: 3,
       axes: { B: 50, D: 41 },
     });
-    // 같은 60초 안이라도 다른 공고는 그 공고를 ★한 회원으로 센다: B 260 ÷ 3 = 86.7
+    // 같은 60초 안이라도 다른 공고는 그 공고에 지원한 회원으로 센다: B 260 ÷ 3 = 86.7
     expect(
       await competitors.competitorReference(
         "be:9402",
@@ -1061,18 +1192,20 @@ test.describe("competitors", () => {
         posting,
         1_000_000,
       ),
-    ).toEqual({ kind: "SAVED_MEMBERS", count: 3, axes: { B: 87, D: 20 } });
+    ).toEqual({ kind: "APPLIED_MEMBERS", count: 3, axes: { B: 87, D: 20 } });
+    process.env.CAREER_PROFILE_NAMESPACE = "elsewhere";
+    expect(await ask()).toBeNull(); // 같은 공고라도 다른 네임스페이스의 60초 목록을 공유하지 않는다.
     expect(errors.calls).toEqual([]); // 읽지 못한 프로필이 없으면 서버 기록도 없다
   });
   test("my id is out under any login, the demo account is out by its id, and each viewer filters the shared list", async () => {
     await three();
-    // 나와, users 줄이 없는 데모 계정(id demo-user)도 ★했다: 둘 다 B 5.0·MySQL 5.0(100·100)
+    // 나와, users 줄이 없는 데모 계정(id demo-user)도 지원했다: 둘 다 B 5.0·MySQL 5.0(100·100)
     for (const [id, login] of [
       ["synthetic-subject", "synthetic-user"],
       ["demo-user", "synthetic-demo-user"],
     ]) {
       await writeProfile(dataDir, rival(id, login, 5.0, 5.0));
-      star(id);
+      apply(id);
     }
     // 내 GitHub 계정이 저장된 내 프로필의 계정과 달라도(다시 분석해 계정이 바뀌었는데 60초 목록이 옛 프로필을
     // 들고 있을 때) 나는 id로 빠진다.
@@ -1083,7 +1216,7 @@ test.describe("competitors", () => {
         posting,
         1_000_000,
       ),
-    ).toEqual({ kind: "SAVED_MEMBERS", count: 3, axes: { B: 50, D: 41 } });
+    ).toEqual({ kind: "APPLIED_MEMBERS", count: 3, axes: { B: 50, D: 41 } });
     // 같은 60초 목록을 c1이 읽으면 c1만 빠지고 나는 c1의 경쟁자다: B (60 + 50 + 100) ÷ 3, D (40 + 52 + 100) ÷ 3
     expect(
       await competitors.competitorReference(
@@ -1092,7 +1225,7 @@ test.describe("competitors", () => {
         posting,
         1_000_001,
       ),
-    ).toEqual({ kind: "SAVED_MEMBERS", count: 3, axes: { B: 70, D: 64 } });
+    ).toEqual({ kind: "APPLIED_MEMBERS", count: 3, axes: { B: 70, D: 64 } });
     // 보는 사람의 계정에 대문자가 있어도 같은 계정은 빠진다: SYNTHETIC-C2로 보면 c2가 빠진다.
     // B (40 + 50 + 100) ÷ 3 = 63.3, D (30 + 52 + 100) ÷ 3 = 60.7
     expect(
@@ -1102,7 +1235,7 @@ test.describe("competitors", () => {
         posting,
         1_000_002,
       ),
-    ).toEqual({ kind: "SAVED_MEMBERS", count: 3, axes: { B: 63, D: 61 } });
+    ).toEqual({ kind: "APPLIED_MEMBERS", count: 3, axes: { B: 63, D: 61 } });
   });
 });
 

@@ -1,8 +1,10 @@
 import "server-only";
+import { demoAccount } from "./demo-account";
 import { collectedJobs } from "./job-feed";
 import { profileNamespace } from "./notices";
 import { profilePool } from "./posting-levels";
 import { closedPostingSql, openPostingSql } from "./posting-metadata-sql";
+import { db } from "./store";
 import type { AppliedJob } from "@/types/job-application";
 
 export function validApplicationJobId(id: string) {
@@ -28,6 +30,25 @@ export async function hasApplication(subject: string, jobId: string) {
     [profileNamespace(), subject, jobId],
   );
   return Boolean(found.rowCount);
+}
+
+// 경쟁자 집계용 지원자 ID. 계정 DB의 데모와 로컬 손님·데모 세션은 집계에서 제외한다.
+export async function applicationSubjects(jobId: string): Promise<string[]> {
+  const { rows } = await applicationDatabase().query<{ subject_id: string }>(
+    `SELECT a.subject_id FROM public.career_job_application a
+     JOIN public.career_account u USING (namespace, subject_id)
+     WHERE a.namespace=$1 AND a.job_id=$2 AND a.subject_id <> 'demo-user' AND u.email <> $3
+     ORDER BY a.subject_id`,
+    [profileNamespace(), jobId, demoAccount.email],
+  );
+  if (!rows.length) return [];
+  const excluded = db().prepare(
+    `SELECT 1 FROM guests WHERE user_id=$id
+     UNION ALL SELECT 1 FROM users WHERE id=$id AND email=$email`,
+  );
+  return rows
+    .map(({ subject_id }) => subject_id)
+    .filter((id) => !excluded.get({ id, email: demoAccount.email }));
 }
 
 export async function applications(subject: string) {

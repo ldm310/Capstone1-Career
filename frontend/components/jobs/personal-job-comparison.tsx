@@ -1,8 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import {
+  expectedMemberHeader,
+  checkedMemberHeader,
+  memberChangedMessage,
+} from "@/lib/lv-member-condition";
 import { usePathname, useSearchParams } from "next/navigation";
+import {
+  usePostingDetail,
+  type DetailAdmissionMode,
+} from "@/lib/posting-detail-client";
+import { evidenceJobId } from "@/lib/lv-evidence-navigation";
 import { signInUrl } from "@/lib/login-destination";
 import { currentFindings } from "@/lib/workspace-selectors";
 import {
@@ -34,7 +44,10 @@ interface Result {
   jobId: string;
   viewer: "visitor" | "member";
   keywords: PostingKeyword[];
+  exampleKeywords?: boolean;
+  memberId?: string;
   sourceCount: number;
+  hasDocumentAnalysis?: boolean;
   rows: PersonalKeyword[];
   error?: string;
   keywordError?: string;
@@ -42,6 +55,28 @@ interface Result {
   levelError?: string;
   focus?: PostingFocus[];
   focusError?: boolean;
+}
+
+function validFocus(items: unknown): items is PostingFocus[] {
+  return (
+    Array.isArray(items) &&
+    items.length <= 3 &&
+    items.every(
+      (item) =>
+        item &&
+        Number.isInteger(item.seq) &&
+        item.seq >= 1 &&
+        item.seq <= 3 &&
+        typeof item.focus === "string" &&
+        item.focus.trim() &&
+        typeof item.criterion === "string" &&
+        item.criterion.trim() &&
+        [item.reason, item.companyQuote, item.postingQuote].every(
+          (text) => text == null || typeof text === "string",
+        ),
+    ) &&
+    new Set(items.map((item) => item.seq)).size === items.length
+  );
 }
 
 function EvidenceRadar({
@@ -246,24 +281,28 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
     pathname + (params.size ? "?" + params.toString() : ""),
   );
   const [result, setResult] = useState<Result | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    const refresh = () => {
+  const [attempt, setAttempt] = useState<{ mode: DetailAdmissionMode }>({
+    mode: "first",
+  });
+  const refreshComparison = useCallback(
+    (mode: DetailAdmissionMode = "first") => {
       setResult(null);
-      setAttempt((value) => value + 1);
+      setAttempt({ mode });
+    },
+    [],
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    const refresh = () => {
+      controller.abort();
+      refreshComparison(attempt.mode === "read-only" ? "read-only" : "first");
     };
     window.addEventListener("career:account", refresh);
     window.addEventListener("focus", refresh);
-    return () => {
-      window.removeEventListener("career:account", refresh);
-      window.removeEventListener("focus", refresh);
-    };
-  }, []);
-  useEffect(() => {
-    const controller = new AbortController();
-    const read = async (url: string) => {
+    const read = async (url: string, headers?: HeadersInit) => {
       const response = await fetch(url, {
         signal: controller.signal,
+        headers,
         cache: "no-store",
       });
       return { response, data: await response.json() };
@@ -288,17 +327,17 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
         keywordData?.response.ok && Array.isArray(keywordData.data.keywords)
           ? (keywordData.data.keywords as PostingKeyword[])
           : [];
+      const focusItems = focus?.response.ok ? focus.data?.items : undefined;
+      const criteria = validFocus(focusItems) ? focusItems : undefined;
       const current: Result = {
         jobId,
         viewer: "visitor",
         keywords,
+        exampleKeywords: keywordData?.data.source === "EXAMPLE",
         rows: [],
         sourceCount: 0,
-        focus:
-          focus?.response.ok && Array.isArray(focus.data.items)
-            ? focus.data.items
-            : [],
-        focusError: jobId.startsWith("be:") && !focus?.response.ok,
+        focus: criteria,
+        focusError: jobId.startsWith("be:") && !criteria,
         keywordError: !keywordData?.response.ok
           ? "공고의 역량 키워드를 불러오지 못했습니다."
           : undefined,
@@ -312,18 +351,48 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
         return;
       }
       current.viewer = "member";
+      if (!account.data.demo) current.memberId = account.data.user.id;
       // 회원이면 늘 공고별 LV를 묻는다. 분류 버전은 공고 문장 답에 있을 때만 붙인다(저장된 LV(RDS) 길에서만 쓴다).
       const version = keywordData?.data.version;
       try {
+        const expectedMember = jobId.startsWith("be:")
+          ? current.memberId
+          : undefined;
         const saved = await read(
           `/api/jobs/my-levels?jobId=${encodeURIComponent(jobId)}${version ? `&version=${encodeURIComponent(version)}` : ""}`,
+          expectedMember
+            ? { [expectedMemberHeader]: encodeURIComponent(expectedMember) }
+            : undefined,
         );
-        if (saved.response.ok) {
+        if (controller.signal.aborted) return;
+        if (expectedMember && [401, 403, 412].includes(saved.response.status)) {
+          if (attempt.mode !== "read-only") {
+            refreshComparison("read-only");
+            return;
+          }
+          current.levelError = memberChangedMessage;
+        } else if (
+          expectedMember &&
+          saved.response.ok &&
+          saved.response.headers.get(checkedMemberHeader) !== "1"
+        ) {
+          current.levelError =
+            "현재 회원의 LV를 확인하려면 페이지를 새로고침해 주세요.";
+        } else if (saved.response.ok) {
           const data = saved.data as DisplayLevels;
           // 분석 결과(LV_STAT)는 우리 줄 기록으로 계산한 답이라 문장과 맞추지 않고 그대로 둔다. 점수를 낸 줄이 없어도
           // 분석한 회원이라 '미등록'이 아니라 빈 차트와 라벨을 본다. 저장된 LV(RDS)는 지금처럼 문장과 맞는 행만 둔다.
-          if (data.source === "LV_STAT") current.saved = data;
-          else {
+          if (data.source === "LV_STAT") {
+            if (
+              !Array.isArray(data.levels) ||
+              !Array.isArray(data.sources) ||
+              !data.sources.every(
+                (source) => typeof source?.simulated === "boolean",
+              )
+            )
+              throw new Error("Invalid LV sources");
+            current.saved = data;
+          } else {
             const matching = data.levels.filter((row) =>
               keywords.some(
                 (keyword) =>
@@ -336,10 +405,11 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
             if (matching.length) current.saved = { ...data, levels: matching };
           }
         } else {
-          // 503은 저장된 LV 저장소가 연결되지 않은 서버다. 버전 없이 물은 400은 분석 결과가 없는 회원(또는 스테이징
-          // 스위치가 꺼진 서버)이라 RDS 길로 갔는데 그 길은 버전이 있어야 한다는 뜻이다. 둘 다 자료 없음이다.
+          // 분석 결과가 없어 RDS 조회로 넘어간 경우와 일시적인 조회 장애를 구분한다.
           const { status } = saved.response;
-          if (status !== 503 && !(status === 400 && !version))
+          const missingStore =
+            status === 503 && saved.data?.error === "사용자 LV 저장소 미연결";
+          if (!missingStore && !(status === 400 && !version))
             current.levelError = "저장된 LV를 불러오지 못했습니다.";
         }
       } catch {
@@ -366,6 +436,13 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
           : [];
       current.sourceCount =
         current.saved?.sources.length || workspace.runs.length;
+      current.hasDocumentAnalysis = workspace.runs.some(
+        (run) =>
+          !run.simulated &&
+          workspace.documents.some(
+            ({ id }) => run.sourceId === "document:" + id,
+          ),
+      );
       current.rows = connectJobEvidence(
         keywords,
         currentFindings(workspace),
@@ -390,12 +467,63 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
           error: "역량 비교 정보를 불러오지 못했습니다.",
         });
     });
-    return () => controller.abort();
-  }, [jobId, attempt]);
+    return () => {
+      controller.abort();
+      window.removeEventListener("career:account", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [jobId, attempt, refreshComparison]);
   const current = result?.jobId === jobId ? result : null;
   // 분석 결과로 계산한 답(LV_STAT)은 공고 문장과 관계없이 우리 줄 기록에서 나온다. 그래서 공고 문장 키워드를 읽지 못했거나
   // 분류된 문장이 없다는 줄은 보이지 않는다.
   const fromAnalysis = current?.saved?.source === "LV_STAT";
+  const realPosting =
+    !current?.exampleKeywords &&
+    !job.dummy &&
+    !params.has("demo") &&
+    evidenceJobId(params.getAll("job")) === jobId;
+  const hasRadarEvidence = Boolean(
+    realPosting &&
+    fromAnalysis &&
+    current.saved?.sources.length &&
+    current.saved.sources.every((source) => !source.simulated),
+  );
+  const needsCodeAnalysis =
+    realPosting &&
+    current?.memberId &&
+    current.focus?.length &&
+    current.hasDocumentAnalysis &&
+    !fromAnalysis &&
+    !current.levelError &&
+    !current.saved?.sources.some((source) => source.simulated);
+  const detailJobId =
+    hasRadarEvidence && current?.memberId && current.focus?.length
+      ? jobId
+      : undefined;
+  const detail = usePostingDetail(detailJobId, {
+    criteria: current?.focus,
+    memberId: current?.memberId,
+    admissionMode: attempt.mode,
+    refreshComparison,
+  });
+  const completed =
+    detailJobId && detail.state.status === "complete"
+      ? detail.state.items
+      : undefined;
+  const bars = (current?.focus ?? []).map(
+    ({ seq, focus, criterion, reason, companyQuote, postingQuote }) => {
+      const item = completed?.find((row) => row.seq === seq);
+      return {
+        seq,
+        focus,
+        criterion,
+        reason,
+        companyQuote,
+        postingQuote,
+        score: item?.score,
+      };
+    },
+  );
   const highlighted = postingHighlight(job, current?.keywords ?? []);
   const requiredCategories = skillCategories
     .filter(({ code }) =>
@@ -404,7 +532,12 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
       ),
     )
     .map(({ code }) => code);
-  const retry = () => setAttempt((value) => value + 1);
+  const retry = () => refreshComparison("recheck");
+  const detailReadError = current?.focusError
+    ? "세부 역량을 불러오지 못했어요."
+    : realPosting && current?.memberId && current.focus?.length
+      ? current.levelError
+      : undefined;
   return (
     <section
       id="job-personal-comparison"
@@ -416,6 +549,8 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
       ) : (
         <>
           <PostingCompetencies
+            key={`${jobId}:${current.memberId ?? "visitor"}`}
+            radarEvidenceJobId={hasRadarEvidence ? jobId : undefined}
             radar={
               current.saved ? (
                 <SavedLevelRadar
@@ -444,8 +579,47 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
                 />
               )
             }
-            items={current.focus ?? []}
-            focusError={current.focusError}
+            items={
+              detailJobId && detail.state.status === "no_criteria" ? [] : bars
+            }
+            scoredItems={completed}
+            evaluationStatus={
+              detailReadError ? (
+                <div className="posting-detail-status">
+                  <p role="status">{detailReadError}</p>
+                  <button type="button" onClick={retry}>
+                    다시 확인
+                  </button>
+                </div>
+              ) : needsCodeAnalysis ? (
+                <p className="posting-detail-status" role="status">
+                  세부 역량을 평가하려면 GitHub 코드 분석이 필요해요.
+                </p>
+              ) : detailJobId &&
+                detail.state.status !== "complete" &&
+                detail.state.status !== "no_criteria" ? (
+                <div className="posting-detail-status">
+                  <p role="status">{detail.state.message}</p>
+                  {detail.state.retryable && (
+                    <button type="button" onClick={() => detail.run("retry")}>
+                      평가 다시 시도
+                    </button>
+                  )}
+                  {detail.state.status === "absent" && (
+                    <button type="button" onClick={() => detail.run("start")}>
+                      평가 시작
+                    </button>
+                  )}
+                  {(detail.state.status === "error" ||
+                    detail.state.status === "changed" ||
+                    detail.state.status === "unavailable") && (
+                    <button type="button" onClick={retry}>
+                      다시 확인
+                    </button>
+                  )}
+                </div>
+              ) : undefined
+            }
           />
           {current.error ? (
             <div className="personal-comparison-message" role="alert">
@@ -460,7 +634,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
               </p>
               <Link href={loginUrl}>로그인, 회원가입</Link>
             </div>
-          ) : !current.sourceCount ? (
+          ) : !current.sourceCount && !current.levelError ? (
             <div className="personal-comparison-message">
               <h3>분석 자료 미등록</h3>
               <p>GitHub 링크 또는 PDF 이력서를 등록해 주세요.</p>
@@ -476,7 +650,7 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
               {current.keywordError} <button onClick={retry}>다시 확인</button>
             </p>
           )}
-          {current.levelError && (
+          {current.levelError && detailReadError !== current.levelError && (
             <p className="personal-comparison-note" role="status">
               {current.levelError} <button onClick={retry}>다시 확인</button>
             </p>

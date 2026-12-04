@@ -1,0 +1,20 @@
+{
+  "subjectKey": "3b585a0c40916e2c445806bb27672240",
+  "jobId": "be:17",
+  "focus": [
+    {
+      "seq": 2,
+      "focus": "합성 나",
+      "criterion": "합성 기준 ②"
+    },
+    {
+      "seq": 1,
+      "focus": "합성 가",
+      "criterion": "합성 기준 \"①\""
+    }
+  ],
+  "focusHash": "240bae8c4f7f5a198368d1e13be01577c140d6b458f2daab1a1409f2b508921b",
+  "packetJson": "{\"schema\":\"posting-detail-input/1\",\"profileId\":\"00000000-0000-4000-8000-000000000001\",\"profileSha\":\"825ab7c1d04b1e64b0e145961f40c70da54b9b11cdc4f0fbc2fd929d6b8b267c\",\"analyzedAt\":\"2030-01-01T00:00:00.000Z\",\"availability\":\"partial\",\"documents\":[],\"evidence\":[{\"id\":\"e0001\",\"kind\":\"code_metric\",\"category\":\"L\",\"label\":\"Python 커밋 수\",\"value\":7,\"unit\":\"회\",\"level\":2}]}",
+  "evidenceHash": "c48cf37062e329218d2bcb04f8a961a79f6d9951c0cda09fa178f7068b1d42f7",
+  "cacheKey": "64ad9101267d6711ba634c401ac2e832c17d7d863d5decfe8ecb3ac2d70abb83"
+}

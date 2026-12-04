@@ -322,6 +322,148 @@
   max-width: 620px;
   padding-block: clamp(40px, 7vw, 68px);
 }
+.analysis-run-view.has-github-steps {
+  max-width: 920px;
+  padding: clamp(24px, 4vw, 46px);
+}
+.github-progress-steps {
+  --marker: 32px;
+  --row-gap: 26px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.github-progress-steps li {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--marker) minmax(8em, 1fr) minmax(0, 3fr) 3.5em;
+  align-items: center;
+  gap: 16px 20px;
+  font-size: clamp(15px, 1.6vw, 19px);
+}
+.github-progress-steps li:not(:last-child) {
+  padding-bottom: var(--row-gap);
+}
+.github-progress-steps li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--marker) / 2);
+  bottom: calc(var(--marker) / -2);
+  left: calc(var(--marker) / 2 - 1px);
+  width: 2px;
+  background: #d8e3ed;
+}
+.github-progress-marker {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--marker);
+  height: var(--marker);
+  border-radius: 50%;
+  background: #e0e7ed;
+  color: #455e70;
+  font-size: 16px;
+  font-weight: 650;
+}
+.github-progress-steps [data-state="complete"] .github-progress-marker {
+  background: #315e7e;
+  color: #fff;
+}
+.github-progress-steps [aria-current="step"] .github-progress-marker {
+  border: 2px solid #315e7e;
+  background: #fff;
+}
+.github-progress-steps [aria-current="step"] .github-progress-marker::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #315e7e;
+}
+.github-progress-label {
+  font-weight: 700;
+}
+.github-progress-status,
+.github-progress-quota {
+  font-size: 0.88em;
+  font-weight: 600;
+}
+.github-progress-bar {
+  display: block;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #e1e9f1;
+}
+.github-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #386b8d;
+}
+.github-progress-bar.is-striped {
+  background: repeating-linear-gradient(
+    135deg,
+    #d6e3ee 0 5px,
+    #edf3f8 5px 10px
+  );
+}
+.github-progress-steps [data-state="current"] .is-striped,
+.github-progress-steps [data-state="confirming"] .is-striped {
+  animation: github-progress-stripes 1.6s linear infinite;
+}
+@keyframes github-progress-stripes {
+  to {
+    background-position-x: 28.28px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .github-progress-steps [data-state] .is-striped {
+    animation: none;
+  }
+}
+.github-progress-quota {
+  display: grid;
+  grid-column: 2 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+.github-progress-quota > :first-child {
+  padding-left: 1em;
+}
+.github-progress-steps + .github-progress-quota {
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 20px;
+  margin-top: 20px;
+}
+@media (max-width: 680px) {
+  .github-progress-steps {
+    --marker: 27px;
+    --row-gap: 19px;
+  }
+  .github-progress-steps li {
+    grid-template-columns: var(--marker) minmax(0, 1fr) max-content;
+    gap: 6px 12px;
+  }
+  .github-progress-status {
+    grid-area: 1 / 3;
+  }
+  .github-progress-steps li > .github-progress-bar {
+    grid-column: 2 / -1;
+  }
+  .github-progress-bar {
+    height: 8px;
+  }
+  .github-progress-quota {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    margin-top: 4px;
+    padding-left: 12px;
+  }
+  .github-progress-quota > :first-child {
+    padding: 0;
+  }
+}
 .analysis-run-view.is-failed {
   max-width: 760px;
 }
@@ -380,11 +522,6 @@
 .analysis-run-errors li {
   flex-wrap: wrap;
   justify-content: space-between;
-}
-.analysis-run-status .analysis-run-note {
-  border-top: 1px solid #dce6ed;
-  padding-top: 12px;
-  font-size: 13px;
 }
 .analysis-run-status strong,
 .analysis-run-errors strong {
@@ -614,6 +751,33 @@
 .github-lv-form input:disabled {
   cursor: default;
   opacity: 0.5;
+}
+.github-lv-analysis .github-lv-registered:disabled {
+  background: #e3f2ed;
+  color: #20564c;
+  opacity: 1;
+}
+.github-lv-registration-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 4px;
+}
+.github-lv-analysis .github-lv-registration-actions button {
+  min-height: 32px;
+  padding: 4px;
+  background: transparent;
+  color: #315e7e;
+  font-size: 13px;
+}
+.github-lv-analysis .github-lv-registration-actions button:last-child {
+  color: #923f2d;
+}
+.github-lv-analysis
+  .github-lv-registration-actions
+  button:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
 }
 .github-lv-login {
   margin: 0;

@@ -313,6 +313,71 @@ test.describe("analysis API", () => {
     );
   });
 
+  test("the comparison tab opens saved GitHub results without the registration forms", async ({
+    baseURL,
+    page,
+  }) => {
+    const { api, id } = await signUp(baseURL!);
+    const job = await finishedJob(id);
+    await analyzed(id, job.id);
+    await page.context().addCookies((await api.storageState()).cookies);
+    await page.goto("/comparison");
+    const result = page.getByRole("region", { name: "분석 결과" });
+    await expect(result.locator("[data-analysis-axis]")).toHaveCount(7);
+    await expect(page.getByLabel("GitHub 개인 계정 URL")).toHaveCount(0);
+    await expect(page.getByLabel("PDF 이력서 추가")).toHaveCount(0);
+
+    const home = result.getByRole("link", { name: "홈 화면 가기" });
+    await expect(home).toHaveAttribute("href", "/");
+    await home.click();
+    await expect(page).toHaveURL(baseURL + "/");
+    await page.getByRole("button", { name: "Career 홈페이지 열기" }).click();
+    await page
+      .getByRole("banner")
+      .getByRole("link", { name: "분석하기" })
+      .click();
+    await expect(page).toHaveURL(baseURL + "/analysis");
+    await expect(page.getByLabel("GitHub 개인 계정 URL")).toBeEditable();
+    await expect(page.getByLabel("PDF 이력서 추가")).toBeEnabled();
+    await page.reload();
+    await expect(page.getByLabel("PDF 이력서 추가")).toBeEnabled();
+    await page
+      .getByRole("navigation", { name: "주 메뉴" })
+      .getByRole("link", { name: "역량 비교" })
+      .click();
+    await expect(result).toBeVisible();
+    await expect(page.getByLabel("PDF 이력서 추가")).toHaveCount(0);
+  });
+
+  test("the comparison tab opens a saved PDF-only result after leaving analysis", async ({
+    baseURL,
+    page,
+  }) => {
+    const { api } = await signUp(baseURL!);
+    const uploaded = await api.post("/api/documents", {
+      headers: { Origin: baseURL! },
+      multipart: {
+        file: {
+          name: "test-resume.pdf",
+          mimeType: "application/pdf",
+          buffer: await readFile("public/downloads/career-resume-template.pdf"),
+        },
+        source: "cv",
+      },
+    });
+    expect(uploaded.ok()).toBe(true);
+    await page.context().addCookies((await api.storageState()).cookies);
+    await page.goto("/comparison");
+    await expect(
+      page.getByRole("heading", { name: "PDF 분석 완료" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "홈 화면 가기" }),
+    ).toHaveAttribute("href", "/");
+    await expect(page.getByLabel("PDF 이력서 추가")).toHaveCount(0);
+    await expect(page.getByLabel("GitHub 개인 계정 URL")).toHaveCount(0);
+  });
+
   test("deleting a GitHub registration checks ownership, origin and active work", async ({
     baseURL,
   }) => {
@@ -669,7 +734,7 @@ test.describe("analysis screen", () => {
     await page.goto("/analysis");
     const block = page.getByRole("region", { name: title });
     const start = block.getByRole("button", { name: "GitHub 등록", exact: true });
-    const status = page.locator(".analysis-run-status");
+    const status = page.getByRole("list", { name: "GitHub 분석 단계" });
     await expect(block).toContainText(guide);
     await expect(page.getByRole("link", { name: "역량 근거" })).toHaveCount(0);
     await block.getByPlaceholder("https://github.com/아이디").fill(address);
@@ -682,7 +747,9 @@ test.describe("analysis screen", () => {
     const begin = page.getByRole("button", { name: "분석 시작", exact: true });
     await expect(begin).toBeEnabled();
     expect(api.calls.posts).toEqual([{ url: address }]);
-    await expect(start).toBeDisabled();
+    await expect(
+      block.getByRole("button", { name: "등록 완료", exact: true }),
+    ).toBeDisabled();
     await expect(block.getByRole("listitem")).toHaveCount(0);
     await expect(block.getByRole("status")).toHaveCount(0);
     await begin.click();
@@ -699,7 +766,7 @@ test.describe("analysis screen", () => {
     await settle(page);
     expect(api.calls.get).toBe(first);
     await page.clock.runFor(100);
-    await expect(status).toContainText("레포 받기 (2/5)");
+    await expect(status.getByRole("progressbar", { name: "코드 받기" })).toHaveAttribute("aria-valuenow", "40");
     await expect(page.getByRole("link", { name: "역량 근거" })).toHaveCount(0);
     expect(api.calls.get).toBe(first + 1);
 
@@ -747,12 +814,18 @@ test.describe("analysis screen", () => {
     return { api, block, start, first, readAgain };
   }
 
+  async function submitQueued(start: Locator, block: Locator) {
+    await start.click();
+    // POST가 접수되고 조회 타이머가 설정된 뒤에 가상 시계를 움직인다.
+    await expect(block.getByRole("button", { name: "등록 완료", exact: true })).toBeDisabled();
+    await expect(block.getByRole("status")).toHaveCount(0);
+  }
+
   test("a reply for a previous job cannot complete the new request even when its own profile matches", async ({
     page,
   }) => {
     const { api, block, start, readAgain } = await started(page);
-    await start.click();
-    await expect(block.getByRole("status")).toHaveCount(0);
+    await submitQueued(start, block);
     const oldId = "00000000-0000-4000-8000-000000000011";
     api.answerGet(
       reading(
@@ -776,8 +849,7 @@ test.describe("analysis screen", () => {
   async function startedThenDone(page: Page, stale: LvAnyProfile | null) {
     const { api, block, start, first, readAgain } = await started(page);
     api.answerGet(reading({ status: "done", stage: "끝" }, stale));
-    await start.click();
-    await expect(block.getByRole("status")).toHaveCount(0);
+    await submitQueued(start, block);
     return { api, block, first, readAgain };
   }
 
@@ -924,8 +996,7 @@ test.describe("analysis screen", () => {
     page,
   }) => {
     const { api, block, start, first } = await started(page);
-    await start.click();
-    await expect(block.getByRole("status")).toHaveCount(0);
+    await submitQueued(start, block);
     api.answerGet({ status: 500, json: { error: "합성 서버 오류" } });
     await page.clock.runFor(5000);
     await expect(block.getByRole("alert")).toHaveText("합성 서버 오류");
@@ -947,8 +1018,7 @@ test.describe("analysis screen", () => {
     page,
   }) => {
     const { api, block, start, first } = await started(page);
-    await start.click();
-    await expect(block.getByRole("status")).toHaveCount(0);
+    await submitQueued(start, block);
     api.answerGet(notJson);
     await page.clock.runFor(5000);
     await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
@@ -983,6 +1053,7 @@ test.describe("analysis screen", () => {
       api.answerGet(reading({ status: "running", stage: "색인" }));
       if (failure === "lost") await retry.click();
       else await page.clock.runFor(5000);
+      await expect(block.getByRole("button", { name: "등록 완료", exact: true })).toBeDisabled();
       await expect(block.getByRole("status")).toHaveCount(0);
       api.answerGet(reading({ status: "done" }, syntheticProfile("screen-member", screenJobId)));
       await page.clock.runFor(5000);
@@ -1007,8 +1078,10 @@ test.describe("analysis screen", () => {
     await start.click();
     await expect(block.getByRole("status")).toHaveCount(0);
     await expect(block.getByRole("alert")).toHaveText(busy);
+    await expect(
+      block.getByRole("button", { name: "등록 완료", exact: true }),
+    ).toBeDisabled();
     expect(api.calls.get).toBe(first + 1);
-    await expect(start).toBeDisabled();
     return { api, block, first, readAgain };
   }
 
@@ -1062,14 +1135,19 @@ test.describe("analysis screen", () => {
       api.answerPost(post);
       api.answerGet(failedRead);
       await block
-        .getByRole("button", { name: "GitHub 등록", exact: true })
+        .getByRole("button", { name: "다시 분석", exact: true })
         .click();
+      const alert = block.getByRole("alert");
+      await expect(alert).toHaveText(
+        failedRead !== "lost" && failedRead.status === 500 ? "합성 조회 오류" : "연결을 확인해 주세요.",
+      );
       await expect.poll(() => api.calls.get).toBe(first + 1);
       await expect(block.getByRole("status")).toHaveCount(0);
       await expect(evidence).toHaveCount(0);
       api.answerGet(previous);
       await page.clock.runFor(5000);
       await expect.poll(() => api.calls.get).toBe(first + 2);
+      await expect(alert).toHaveCount(0);
       await expect(evidence).toHaveCount(0);
       api.answerGet(
         reading(
@@ -1082,6 +1160,7 @@ test.describe("analysis screen", () => {
         ),
       );
       await page.clock.runFor(5000);
+      await expect(block.getByRole("button", { name: "등록 완료", exact: true })).toBeDisabled();
       await expect(block.getByRole("status")).toHaveCount(0);
       await expect(evidence).toHaveCount(0);
       api.answerGet(
@@ -1146,7 +1225,7 @@ test.describe("analysis screen", () => {
       );
       const before = api.calls.get;
       await block
-        .getByRole("button", { name: "GitHub 등록", exact: true })
+        .getByRole("button", { name: "다시 분석", exact: true })
         .click();
       await expect.poll(() => api.calls.get).toBe(before + 1);
       await expect(evidence).toHaveCount(0);
@@ -1178,8 +1257,7 @@ test.describe("analysis screen", () => {
         return;
       }
       api.answerPost({ status: 202, json: { job: job({}) } });
-      await retry.click();
-      await expect(block.getByRole("status")).toHaveCount(0);
+      await submitQueued(retry, block);
       expect(api.calls.posts).toEqual([{ url: address }, { url: address }]);
       expect(api.calls.receipts[0]).toMatch(uuid);
       expect(api.calls.receipts[1]).not.toBe(api.calls.receipts[0]);
@@ -1210,10 +1288,9 @@ test.describe("analysis screen", () => {
     api.answerPost({ status: 409, json: { error: busy } });
     api.answerGet("lost");
     await start.click();
-    // 보내기가 다 끝난 뒤(곧바로 한 읽기가 끊긴 뒤)에 본다.
-    await expect(start).toBeEnabled();
-    expect(api.calls.get).toBe(first + 1);
     await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
+    await expect(start).toBeDisabled();
+    expect(api.calls.get).toBe(first + 1);
     await expect(block.getByRole("status")).toHaveCount(0);
   });
 
@@ -1316,13 +1393,19 @@ test.describe("analysis screen", () => {
       page,
       syntheticProfile("screen-member"),
     );
+    const register = block.getByRole("button", { name: "GitHub 등록", exact: true });
     await readAgain(1);
+    await expect(register).toBeDisabled();
+    for (let count = 2; count <= 4; count++) await readAgain(count);
+    await expect(block.getByRole("alert")).toHaveText("분석 결과를 불러오지 못했어요.");
+    const afterResultWait = api.calls.get;
+    expect(afterResultWait).toBe(first + 4);
     api.answerPost({ status: 409, json: { error: busy } });
     api.answerGet("lost");
-    await block.getByRole("button", { name: "GitHub 등록", exact: true }).click();
-    await expect.poll(() => api.calls.get).toBe(first + 2);
+    await register.click();
+    await expect.poll(() => api.calls.get).toBe(afterResultWait + 1);
     await expect(block.getByRole("alert")).toHaveText("연결을 확인해 주세요.");
-    for (let count = 3; count <= 6; count++) await readAgain(count);
+    for (let count = 6; count <= 9; count++) await readAgain(count);
     await expect(block.getByRole("status")).toHaveCount(0);
     await expect(block.getByRole("listitem")).toHaveCount(0);
     api.answerGet(
@@ -1332,13 +1415,13 @@ test.describe("analysis screen", () => {
         stage: "계산",
       }),
     );
-    await readAgain(7);
+    await readAgain(10);
     await expect(block.getByRole("status")).toHaveCount(0);
   });
 
   // 분석 칸의 경쟁자 안내와 2판 결과 표시. 안내 줄은 칸을 그릴 때 늘 있다(로그인 안내와 입력 칸 모두).
-  const notice = "★한 공고의 경쟁자 평균에 이름 없이 들어갑니다(3명 이상일 때)";
-  test("the block says starred postings use the result without names, for visitors and members", async ({
+  const notice = "지원한 공고의 경쟁자 평균에 이름 없이 들어갑니다(3명 이상일 때)";
+  test("the block says postings applied to use the result without names, for visitors and members", async ({
     page,
   }) => {
     await account(page, false);
@@ -1385,8 +1468,7 @@ test.describe("analysis screen", () => {
   // 수다. 시계는 started가 걸린 읽기가 없을 때 멈춘다(pauseAt이 걸린 타이머를 한 번 쏘지 않게).
   async function inPhase2Wait(page: Page) {
     const { api, block, start, first, readAgain } = await started(page);
-    await start.click();
-    await expect(block.getByRole("status")).toHaveCount(0);
+    await submitQueued(start, block);
     api.answerGet(
       reading({ status: "done", stage: "끝" }, inPhase2("running")),
     );
@@ -1502,8 +1584,7 @@ test.describe("analysis screen", () => {
         }),
       ),
     );
-    await start.click();
-    await expect(block.getByRole("status")).toHaveCount(0);
+    await submitQueued(start, block);
     await readAgain(1);
     await expect(block.getByRole("status")).toHaveCount(0);
     await expect(block.getByRole("listitem")).toHaveCount(0);
@@ -1644,8 +1725,7 @@ test.describe("analysis screen", () => {
     await settle(page);
     expect(api.calls.get).toBe(first);
 
-    await retry.click();
-    await expect(block.getByRole("status")).toHaveCount(0);
+    await submitQueued(retry, block);
     expect(api.calls.posts).toEqual([
       { url: "https://github.com/Synthetic-User" },
     ]);
@@ -1669,14 +1749,16 @@ test.describe("analysis screen", () => {
     ]) {
       api.answerPost({ status: reply.status, json: { error: reply.error } });
       await start.click();
-      // 보내기가 다 끝난 뒤에 본다: 409면 곧바로 한 번 읽는데, 그 답에 요청이 없어도 글은 남는다.
-      await expect(start).toBeEnabled();
       await expect(block.getByRole("alert")).toHaveText(reply.error);
+      if (reply.status === 409) await expect(start).toBeDisabled();
+      else await expect(start).toBeEnabled();
       await expect(input).toHaveValue(address);
       await expect(block.getByRole("status")).toHaveCount(0);
     }
     api.answerPost({ status: 401, json: { error: "로그인이 필요합니다." } });
-    await start.click();
+    const retry = block.getByRole("button", { name: "다시 시도", exact: true });
+    await expect(retry).toBeEnabled({ timeout: 15000 });
+    await retry.click();
     await expect(block.getByText("로그인이 필요합니다.")).toBeVisible();
     await expect(
       block.getByRole("link", { name: "로그인, 회원가입" }),
@@ -1711,7 +1793,7 @@ test.describe("analysis screen", () => {
     await page.goto("/analysis");
     const block = page.getByRole("region", { name: title });
     await block.getByPlaceholder("https://github.com/아이디").fill(address);
-    await block.getByRole("button", { name: "GitHub 등록", exact: true }).click();
+    await block.getByRole("button", { name: "다시 시도", exact: true }).click();
     await expect(block.getByRole("alert")).toHaveCount(2);
     await expect(block.getByRole("listitem")).toHaveText(summary);
     for (const width of [768, 390, 320]) {
@@ -1743,8 +1825,7 @@ test.describe("analysis screen", () => {
     const start = block.getByRole("button", { name: "GitHub 등록", exact: true });
     await expect(start).toBeEnabled();
     await page.clock.pauseAt(paused);
-    await start.click();
-    await expect(block.getByRole("status")).toHaveCount(0);
+    await submitQueued(start, block);
     api.answerGet(
       reading({
         status: "running",
@@ -1816,7 +1897,7 @@ test.describe("analysis screen", () => {
       },
       unknownAxes: { F: 2 },
       reference: {
-        kind: "SAVED_MEMBERS",
+        kind: "APPLIED_MEMBERS",
         count: 3,
         axes: { L: 50, B: 45, D: 41, O: 30, F: 20 },
       },
@@ -1864,7 +1945,10 @@ test.describe("analysis screen", () => {
       calls.versions.push(
         new URL(route.request().url()).searchParams.get("version"),
       );
-      return route.fulfill(current);
+      return route.fulfill({
+        ...current,
+        headers: { "x-lv-member-checked": "1" },
+      });
     });
     await page.route("**/api/lv-stat/analysis", (route) => {
       return route.fulfill(
@@ -1891,7 +1975,7 @@ test.describe("analysis screen", () => {
       page.getByRole("img", { name: "기본 역량 7각형" }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("link", { name: "역량 근거", exact: true }),
+      page.getByRole("button", { name: "기본 역량 근거", exact: true }),
     ).toHaveCount(0);
     await expect(radar.locator("[data-analysis-axis]")).toHaveCount(4);
     const highlight = radar.locator("[data-highlighted='true']");
@@ -2073,11 +2157,8 @@ test.describe("analysis screen", () => {
     await expect(
       page.getByText("저장된 LV를 불러오지 못했습니다."),
     ).toHaveCount(0);
-    // 회원의 기본 LV는 별도 차트에 남지만 공고 점수의 빈자리를 채우지는 않는다.
-    const basic = page.getByRole("region", { name: "기본 역량", exact: true });
-    await expect(basic.getByRole("img").locator("desc")).toContainText(
-      "LV 2.5",
-    );
+    await expect(page.getByRole("link", { name: "자료 등록, 분석" })).toHaveAttribute("href", "/analysis");
+    await expect(page.getByRole("img", { name: "기본 역량 7각형" })).toHaveCount(0);
     await expect(page.getByTestId("saved-level-radar")).toHaveCount(0);
   });
 
@@ -2108,9 +2189,10 @@ test.describe("analysis screen", () => {
     await expect(
       page.getByText("공고의 역량 키워드를 불러오지 못했습니다."),
     ).toBeVisible();
+    // 조회 실패는 자료 미등록을 뜻하지 않는다. 오류 안내와 미등록 안내를 함께 보이지 않는다.
     await expect(
       page.getByRole("heading", { name: unregistered, exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
   });
 
   test("on a posting with a classification version, a 400 from my-levels shows the level error", async ({
@@ -2175,7 +2257,7 @@ test.describe("analysis screen", () => {
           B: { score: 40, lines: 1, unknownLines: 0 },
         },
         unknownAxes: {},
-        reference: { kind: "SAVED_MEMBERS", count: 3, axes: { L: 55, B: 45 } },
+        reference: { kind: "APPLIED_MEMBERS", count: 3, axes: { L: 55, B: 45 } },
       }),
     });
     await page.goto(postingStats);

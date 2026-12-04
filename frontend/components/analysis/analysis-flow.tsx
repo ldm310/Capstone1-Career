@@ -11,6 +11,7 @@ import {
   GithubLvResult,
   useGithubLvAnalysis,
 } from "./github-lv-analysis";
+import { GithubAnalysisProgress } from "./github-analysis-progress";
 import { MemberEvidence } from "./member-evidence";
 
 type Source = {
@@ -20,8 +21,14 @@ type Source = {
   error?: string;
 };
 
-export function AnalysisFlow() {
-  const progressView = useSearchParams().get("view") === "progress";
+export function AnalysisFlow({
+  preferSavedResult = false,
+  savedPdfCount = 0,
+}: {
+  preferSavedResult?: boolean;
+  savedPdfCount?: number;
+}) {
+  const view = useSearchParams().get("view");
   const github = useGithubLvAnalysis();
   const [access, setAccess] = useState<"checking" | "member" | "visitor">(
     "checking",
@@ -51,17 +58,30 @@ export function AnalysisFlow() {
   const lock = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const done = sources.filter((source) => source.state === "done").length;
+  const completedPdfs = done || savedPdfCount;
+  const useDefaultView = preferSavedResult && view === null;
+  const checkingSavedResult =
+    useDefaultView &&
+    (access === "checking" || (access === "member" && github.checking));
+  const hasSavedResult =
+    Boolean(github.result && !github.busy) || savedPdfCount > 0;
+  const progressView =
+    view === "progress" ||
+    checkingSavedResult ||
+    (useDefaultView &&
+      access === "member" &&
+      sources.length === 0 &&
+      hasSavedResult);
 
   useEffect(() => {
-    if (progressView) heading.current?.focus();
-  }, [progressView]);
+    if (progressView && !checkingSavedResult) heading.current?.focus();
+  }, [progressView, checkingSavedResult]);
 
-  function openView(progress: boolean) {
+  function openView(nextView: "progress" | "input" | null) {
     // Keep selected File objects and the GitHub polling state across the view change.
     const destination = new URL(window.location.href);
-    if ((destination.searchParams.get("view") === "progress") === progress)
-      return;
-    if (progress) destination.searchParams.set("view", "progress");
+    if (destination.searchParams.get("view") === nextView) return;
+    if (nextView) destination.searchParams.set("view", nextView);
     else destination.searchParams.delete("view");
     window.history.pushState(null, "", destination);
   }
@@ -176,11 +196,13 @@ export function AnalysisFlow() {
 
   if (progressView) {
     const member = access === "member";
-    const pdfComplete = done > 0 && done === sources.length;
+    const pdfComplete = completedPdfs > 0 && done === sources.length;
     const working =
+      checkingSavedResult ||
       access === "checking" ||
       (member &&
         (busy || github.busy || (github.checking && sources.length === 0)));
+    const showGithubSteps = working && member && github.busy;
     const githubResult = !working && member ? github.result : null;
     const pdfFailed = sources.filter((source) => source.state === "failed");
     const githubFailure = member ? github.failedJob : null;
@@ -193,7 +215,8 @@ export function AnalysisFlow() {
     const failed =
       !working && !showLogin && Boolean(error || githubFailure || githubError);
     let title = "분석할 자료를 선택해 주세요";
-    if (working) title = "분석 진행 중";
+    if (checkingSavedResult) title = "분석 상태 확인 중";
+    else if (working) title = "분석 진행 중";
     else if (showLogin) title = "분석 결과를 보려면 로그인해 주세요";
     else if (failed) {
       if (githubFailure && error) title = "분석 실패";
@@ -204,11 +227,11 @@ export function AnalysisFlow() {
 
     return (
       <section
-        className={`analysis-flow analysis-run-view${working ? " is-running" : failed ? " is-failed" : ""}${githubResult ? " has-evidence" : ""}`}
+        className={`analysis-flow analysis-run-view${working ? " is-running" : failed ? " is-failed" : ""}${showGithubSteps ? " has-github-steps" : ""}${githubResult ? " has-evidence" : ""}`}
         aria-labelledby="analysis-run-title"
       >
         <header className="analysis-run-heading">
-          {working && (
+          {working && !showGithubSteps && (
             <span className="analysis-run-indicator" aria-hidden="true">
               <LoaderCircle className="analysis-spinner" size={44} />
             </span>
@@ -218,26 +241,25 @@ export function AnalysisFlow() {
               <CircleAlert size={40} />
             </span>
           )}
-          <h2 id="analysis-run-title" ref={heading} tabIndex={-1}>
+          <h2
+            id="analysis-run-title"
+            ref={heading}
+            tabIndex={-1}
+            className={showGithubSteps ? "sr-only" : undefined}
+          >
             {title}
           </h2>
         </header>
-        {working && (
+        {showGithubSteps && (
+          <GithubAnalysisProgress input={github.progressInput} />
+        )}
+        {working && (!showGithubSteps || busy || done > 0) && (
           <div role="status" className="analysis-run-status">
             {access === "checking" && <p>로그인 상태 확인 중</p>}
-            {(github.busy || github.result) && (
+            {!showGithubSteps && member && github.result && (
               <p>
                 <strong>GitHub</strong>
-                <span>
-                  {github.waitingForGithubQuota
-                    ? "호출 한도 대기"
-                    : github.progress || "분석 완료"}
-                </span>
-              </p>
-            )}
-            {github.waitingForGithubQuota && (
-              <p className="analysis-run-note">
-                호출 한도가 풀리면 자동으로 분석을 이어가요.
+                <span>분석 완료</span>
               </p>
             )}
             {(busy || done > 0) && (
@@ -249,6 +271,7 @@ export function AnalysisFlow() {
               </p>
             )}
             {member &&
+              !checkingSavedResult &&
               !github.busy &&
               !github.result &&
               !busy &&
@@ -299,23 +322,31 @@ export function AnalysisFlow() {
                 <MemberEvidence key={githubResult.jobId} embedded />
               </>
             )}
-            {done > 0 && (
+            {completedPdfs > 0 && (
               <div className="analysis-run-pdf">
                 <h3>{pdfComplete ? "PDF 분석 완료" : "처리된 PDF"}</h3>
-                <p>이력서 {done}개를 처리했어요.</p>
+                <p>이력서 {completedPdfs}개를 처리했어요.</p>
               </div>
             )}
           </>
         )}
         {!working && (
           <div className="analysis-run-actions">
-            <button
-              type="button"
-              className="analysis-primary analysis-home-link"
-              onClick={() => openView(false)}
-            >
-              자료 입력으로
-            </button>
+            {reported && !failed && !showLogin ? (
+              <Link className="analysis-primary analysis-home-link" href="/">
+                홈 화면 가기
+              </Link>
+            ) : (
+              <button
+                type="button"
+                className="analysis-primary analysis-home-link"
+                onClick={() =>
+                  openView(preferSavedResult && hasSavedResult ? "input" : null)
+                }
+              >
+                자료 입력으로
+              </button>
+            )}
             {failed && githubFailure && (
               <button
                 type="button"
@@ -356,7 +387,7 @@ export function AnalysisFlow() {
           <GithubLvRemoveControl
             analysis={github}
             onRemoved={() => {
-              if (!sources.length) openView(false);
+              if (!sources.length && !savedPdfCount) openView(null);
             }}
           />
         )}
@@ -488,7 +519,7 @@ export function AnalysisFlow() {
           access !== "member"
         }
         onClick={() => {
-          openView(true);
+          openView("progress");
           if (done < sources.length) void registerPdfs();
           else setError("");
         }}

@@ -40,11 +40,12 @@ test("public capability experience shows the highlighted radar and three focus b
   await expect(pulse).toHaveCSS("animation-iteration-count", "infinite");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(page.getByRole("meter")).toHaveCount(3);
-  const evidence = page.getByRole("region", { name: "판단 근거" });
+  await page.getByRole("button", { name: "공고별 세부 역량 근거" }).click();
+  const evidence = page.getByRole("region", { name: "공고별 세부 역량 근거" });
   await expect(evidence.getByRole("article")).toHaveCount(3);
   await expect(
     page
-      .getByRole("region", { name: "공고별 세부 역량" })
+      .getByRole("region", { name: "공고별 세부 역량", exact: true })
       .locator(".posting-focus-evidence"),
   ).toHaveCount(0);
   const cards = evidence.locator(".posting-focus-evidence-grid");
@@ -93,6 +94,7 @@ test("public capability experience shows the highlighted radar and three focus b
   );
   await page.getByRole("tab", { name: "역량 분석", exact: true }).click();
   await expect(chart).toBeVisible();
+  await page.getByRole("button", { name: "공고별 세부 역량 근거" }).click();
   await page.mouse.move(0, 0);
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 950 });
@@ -197,7 +199,8 @@ test("public posting uses its own focus criteria and keeps unscored bars pending
   ).toBeVisible();
   await expect(page.getByText("평가 대기")).toBeVisible();
   await expect(page.getByRole("meter")).toHaveCount(0);
-  const evidence = page.getByRole("region", { name: "판단 근거" });
+  await page.getByRole("button", { name: "공고별 세부 역량 근거" }).click();
+  const evidence = page.getByRole("region", { name: "공고별 세부 역량 근거" });
   await expect(evidence.getByRole("article")).toHaveCount(1);
   await expect(evidence.getByText("검색 API 성능 최적화")).toBeVisible();
   await expect(

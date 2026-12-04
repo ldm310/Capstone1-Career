@@ -36,18 +36,19 @@
   overflow-wrap: anywhere;
 }
 .job-summary-actions {
-  display: flex;
-  align-items: stretch;
-  gap: 12px;
+  display: grid;
+  gap: 8px;
   flex-shrink: 0;
 }
-.job-summary-action-buttons {
-  display: grid;
-  min-width: 114px;
-  gap: 8px;
+.job-summary-action-top {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
 }
-.job-summary .job-summary-action-buttons .job-save {
-  width: 100%;
+.job-summary .job-summary-action-top .job-save {
+  flex: 1;
+  min-width: 114px;
   justify-content: center;
 }
 .job-application-button {
@@ -100,10 +101,6 @@
   color: #c27c0e;
   border-color: #e9c98f;
 }
-.job-apply {
-  position: relative;
-  display: flex;
-}
 .job-summary .job-original-link {
   display: inline-flex;
   align-items: center;
@@ -130,13 +127,6 @@
   padding: 0 18px;
   border: 1px dashed #d3b48f;
   border-radius: 6px;
-}
-.job-apply .job-dday {
-  position: absolute;
-  top: -12px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 1;
 }
 .job-dday {
   padding: 2px 10px;
@@ -584,7 +574,6 @@
   .job-summary-actions {
     width: 100%;
   }
-  .job-apply,
   .job-summary .job-original-link {
     flex: 1;
     min-width: 0;

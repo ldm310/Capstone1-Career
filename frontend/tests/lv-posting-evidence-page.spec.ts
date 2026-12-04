@@ -6,9 +6,9 @@ import type {
 } from "@/types/lv-posting-evidence";
 import {
   buildPostingEvidenceHarness,
+  mockComparison,
   openPostingEvidenceHarness,
 } from "./helpers/posting-evidence-harness";
-import { fixtureJobs } from "./public-jobs-fixture";
 
 const jobId = "be:73";
 const route = "/comparison/evidence?job=be%3A73";
@@ -486,92 +486,147 @@ for (const width of [1440, 390, 320]) {
   );
 }
 
-test("공고에 역량 근거 링크 없이 직접 주소에서 같은 공고 탭으로 복귀한다", async ({
+const evidenceButton = (page: Page) =>
+  page.getByRole("button", { name: "기본 역량 근거", exact: true });
+const radarCard = (page: Page) =>
+  page.locator(".posting-competency-card").filter({
+    has: page.getByRole("heading", { name: "공고별 LV 비교" }),
+  });
+
+test("공고에서 두 종류의 근거를 교체해 보고 다른 공고의 근거도 연다", async ({
   page,
 }) => {
+  await mockComparison(page);
   await read(page);
-  const job = { ...fixtureJobs[0], id: jobId };
-  await page.route("**/api/jobs?id=*", (route) =>
-    route.fulfill({ json: { jobs: [job] } }),
-  );
-  await page.route("**/api/jobs/keywords?*", (route) =>
-    route.fulfill({
-      json: {
-        source: "SAVED_REVIEW",
-        version: "fixture",
-        keywords: [{ id: "m", text: "합성 항목", categoryCodes: ["L"] }],
-      },
-    }),
-  );
-  await page.route("**/api/career", (route) =>
-    route.fulfill({ json: { workspace: { runs: [], documents: [] } } }),
-  );
-  await page.route("**/api/growth", (route) =>
-    route.fulfill({ json: { growth: { reviews: [] } } }),
-  );
-  const levels = [
-    {
-      keywordId: "m",
-      text: "합성 항목",
-      categoryCodes: ["L"],
-      score: 35,
-      evaluationKind: "CONFIRMED",
-      referenceKind: null,
-      referenceScore: null,
-    },
-  ];
-  let source = "LV_STAT",
-    empty = false,
-    simulated = false;
-  await page.route("**/api/jobs/my-levels?*", (route) =>
-    route.fulfill({
-      json: {
-        source,
-        levels: empty ? [] : levels,
-        sources: [{ kind: "GITHUB", simulated }],
-        ...(source === "LV_STAT"
-          ? { axes: empty ? {} : { L: { score: 35, lines: 1 } } }
-          : {}),
-      },
-    }),
-  );
+  await read(page, other);
   await openPostingEvidenceHarness(page, harness, entry);
-  const link = page.getByRole("link", { name: "역량 근거", exact: true });
+  const basic = evidenceButton(page);
+  const specific = page.getByRole("button", { name: "공고별 세부 역량 근거" });
+  await expect(basic).toHaveAttribute("aria-expanded", "false");
+  await expect(specific).toHaveAttribute("aria-expanded", "false");
   await expect(
-    page.getByRole("heading", { name: "공고별 LV 비교" }),
-  ).toBeVisible();
-  await expect(link).toHaveCount(0);
-  await page.goto(route);
+    page.getByRole("region", { name: "공고별 세부 역량 근거" }),
+  ).toHaveCount(0);
+  await basic.click();
+  await expect(basic).toHaveAttribute("aria-expanded", "true");
+  await expect(page).toHaveURL(entry);
+  await expect(detail(page)).toContainText(first.text!);
+  await specific.click();
+  await expect(basic).toHaveAttribute("aria-expanded", "false");
+  await expect(specific).toHaveAttribute("aria-expanded", "true");
+  await expect(detail(page)).toHaveCount(0);
   await expect(
-    page.getByRole("region", { name: "선택한 요구사항" }),
-  ).toBeVisible();
-  empty = true;
-  await page.getByRole("link", { name: "비교 화면으로" }).click();
-  await expect(page).toHaveURL(new RegExp("/jobs\\?job=be%3A73&view=stats$"));
-  await expect(page.getByText(/현재 표시할 카테고리/)).toBeVisible();
-  await expect(link).toHaveCount(0);
-  source = "RDS";
-  empty = false;
-  await page.reload();
-  await expect(
-    page.getByRole("heading", { name: "공고별 LV 비교" }),
-  ).toBeVisible();
-  await expect(link).toHaveCount(0);
-  source = "LV_STAT";
-  simulated = true;
-  await page.reload();
-  await expect(
-    page.getByRole("heading", { name: "공고별 LV 비교" }),
-  ).toBeVisible();
-  await expect(link).toHaveCount(0);
-  await openPostingEvidenceHarness(page, harness, entry, false);
-  await expect(
-    page.getByRole("link", { name: "로그인, 회원가입" }),
-  ).toBeVisible();
-  await expect(link).toHaveCount(0);
-  await page.goto("/experience?view=stats");
-  await expect(
-    page.getByRole("region", { name: "역량 분석 예시" }),
-  ).toBeVisible();
-  await expect(link).toHaveCount(0);
+    page.getByRole("region", { name: "공고별 세부 역량 근거" }),
+  ).toContainText("합성 세부 역량 1");
+  await expect(page).toHaveURL(entry);
+  await specific.click();
+  await expect(specific).toHaveAttribute("aria-expanded", "false");
+  await page.evaluate(() => {
+    history.pushState(null, "", "?job=be%3A74&view=stats");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(basic).toHaveCount(1);
+  await basic.click();
+  await expect(detail(page)).toContainText(other.categories[0].items[0].text!);
+  await expect(page).toHaveURL("/jobs?job=be%3A74&view=stats");
 });
+
+test("작업공간 조회가 실패해도 회원 LV 카드에서 해당 공고의 근거를 연다", async ({
+  page,
+}) => {
+  await mockComparison(page);
+  await page.route("**/api/career", (r) =>
+    r.fulfill({ status: 503, json: {} }),
+  );
+  await read(page);
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(page.getByRole("alert")).toContainText(
+    "내 분석 자료를 불러오지 못했습니다.",
+  );
+  await evidenceButton(page).click();
+  await expect(page).toHaveURL(entry);
+  await expect(detail(page)).toContainText(first.text!);
+});
+
+test("축이 비어도 키보드로 현재 공고의 빈 근거 화면을 연다", async ({
+  page,
+}) => {
+  await mockComparison(page, { empty: true });
+  await read(page, { ...evidence, status: "no_scores", categories: [] });
+  await openPostingEvidenceHarness(page, harness, entry);
+  await expect(page.getByText(/현재 표시할 카테고리/)).toBeVisible();
+  const button = evidenceButton(page);
+  await button.focus();
+  await expect(button).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(entry);
+  await expect(page.getByText(/계산할 수 있는.*점수/)).toBeVisible();
+});
+
+for (const width of [1440, 375]) {
+  test(`${width}px에서 역량 근거가 LV 카드 오른쪽 맨 아래에 있다`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    await mockComparison(page);
+    await openPostingEvidenceHarness(page, harness, entry);
+    const card = radarCard(page);
+    const button = evidenceButton(page);
+    const details = page.getByRole("region", { name: "공고별 세부 역량" });
+    await expect(
+      card.getByRole("button", { name: "기본 역량 근거" }),
+    ).toBeVisible();
+    await expect(
+      details.getByRole("button", { name: "공고별 세부 역량 근거" }),
+    ).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const left = (await card.boundingBox())!;
+    const control = (await button.boundingBox())!;
+    const right = (await details.boundingBox())!;
+    for (const gap of [
+      left.x + left.width - (control.x + control.width),
+      left.y + left.height - (control.y + control.height),
+    ]) {
+      expect(gap).toBeGreaterThan(0);
+      expect(gap).toBeLessThanOrEqual(32);
+    }
+    if (width > 760) expect(right.x).toBeGreaterThan(left.x + left.width);
+    else expect(right.y).toBeGreaterThan(left.y + left.height);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+    await card.evaluate((element) =>
+      element.scrollIntoView({ block: "start" }),
+    );
+    await page.screenshot({
+      path: info.outputPath("posting-evidence-link.png"),
+    });
+  });
+}
+
+for (const [name, fixture, address, member, ready] of [
+  ["RDS", { source: "RDS" }, entry, true, "공고별 LV 비교"],
+  ["시뮬레이션", { simulated: true }, entry, true, "공고별 LV 비교"],
+  ["예시 키워드", { exampleKeywords: true }, entry, true, "공고별 LV 비교"],
+  ["예시 공고", { dummyJob: true }, entry, true, "공고별 LV 비교"],
+  ["데모 모드", {}, entry + "&demo=1", true, "공고별 LV 비교"],
+  [
+    "유효하지 않은 공고",
+    {},
+    "/jobs?job=be%3A0&view=stats",
+    true,
+    "공고별 LV 비교",
+  ],
+  ["자료 미등록", { source: "NONE" }, entry, true, "분석 자료 미등록"],
+  ["비회원", {}, entry, false, "개인 역량 분석"],
+  ["체험", {}, "/experience?view=stats", false, "기본 역량"],
+] as const) {
+  test(`${name} 화면에는 개인 기본 역량 근거 버튼이 없다`, async ({ page }) => {
+    await mockComparison(page, fixture);
+    await openPostingEvidenceHarness(page, harness, address, member);
+    await expect(
+      page.getByRole("heading", { name: ready, exact: true }),
+    ).toBeVisible();
+    await expect(evidenceButton(page)).toHaveCount(0);
+  });
+}

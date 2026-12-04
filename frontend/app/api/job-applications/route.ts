@@ -4,6 +4,7 @@ import {
   recordApplication,
   validApplicationJobId,
 } from "@/lib/server/job-applications";
+import { invalidateCompetitorProfiles } from "@/lib/server/lv-competitors";
 import {
   isGuest,
   jsonBody,
@@ -51,7 +52,10 @@ export async function POST(request: Request) {
       return response({ error: "잠시 후 다시 시도해 주세요." }, 429);
     }
     const result = await recordApplication(account.id, input.jobId);
-    if (result === "applied") return response({ applied: true });
+    if (result === "applied") {
+      invalidateCompetitorProfiles();
+      return response({ applied: true });
+    }
     if (result === "closed")
       return response({ closed: true, error: "마감된 공고예요." }, 409);
     return response({ error: "현재 지원할 수 없는 공고예요." }, 404);
