@@ -643,16 +643,19 @@ function History({
             <span>
               {variable?.label ?? event.variableId} ·{" "}
               {event.action === "apply"
-                ? event.source === "auto"
-                  ? "자동 근거 적용"
-                  : "관리자 근거 적용"
+                ? {
+                    llm: "LLM 추출",
+                    auto: "자동 근거 적용",
+                    admin: "관리자 근거 적용",
+                  }[event.source]
                 : event.action === "revoke"
                   ? "판정 취소"
                   : "판정 저장"}{" "}
               · {states[event.state]}
             </span>
             <small>
-              {stamp(event.at)} · 규칙 {event.revision}판
+              {stamp(event.at)}
+              {event.source !== "llm" && ` · 규칙 ${event.revision}판`}
             </small>
             {event.canRevoke && revoke && (
               <button

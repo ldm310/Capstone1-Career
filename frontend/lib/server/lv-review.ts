@@ -345,7 +345,79 @@ function publishedApplications(ob: Row, member: Member) {
     ? rows(ob.applications)
     : [];
 }
-async function observation(ns: string, member: Member): Promise<Row | null> {
+type Observation = Row & { modelEvents: Map<string, ReviewHistoryEvent> };
+const modelApplication = z.strictObject({
+  itemId: key,
+  decisionId: z.string().regex(/^llm-[a-f0-9]{64}$/),
+  revision: z.literal(1),
+  source: z.literal("llm"),
+  effect: z.enum(["applied", "needsEvidence"]),
+  variableId: key,
+  optionId: key,
+});
+// 같은 ID에 서로 다른 근거가 묶이면 어느 쪽도 발행하지 않는다.
+function uniqueRows(value: unknown, field: string) {
+  const index = new Map<string, Row | null>();
+  for (const row of rows(value)) {
+    const id = row[field];
+    if (idOk(id)) index.set(id, index.has(id) ? null : row);
+  }
+  return index;
+}
+async function publishedModelEvents(ns: string, member: Member, ob: Row) {
+  const events = new Map<string, ReviewHistoryEvent>();
+  if (
+    ob.phase2 !== "done" ||
+    !member.phase2Done ||
+    !Array.isArray(ob.modelApplications) ||
+    !ob.modelApplications.length
+  )
+    return events;
+  const cat = await catalog(ns);
+  if (cat.catalogRevision !== ob.catalogRevision) return events;
+  const items = uniqueRows(ob.items, "itemId");
+  const decisions = uniqueRows(ob.modelApplications, "decisionId");
+  for (const raw of uniqueRows(ob.modelApplications, "itemId").values()) {
+    const parsed = modelApplication.safeParse(raw);
+    if (!parsed.success) continue;
+    const app = parsed.data;
+    if (decisions.get(app.decisionId) !== raw) continue;
+    const item = items.get(app.itemId);
+    if (
+      !item ||
+      !isCategory(item.category) ||
+      !count(item.itemRevision) ||
+      item.reason !== "s5_pending" ||
+      (item.scope !== "common" && item.scope !== "individual") ||
+      (item.memberId !== undefined && item.memberId !== member.memberId) ||
+      (item.jobId !== undefined && item.jobId !== member.jobId) ||
+      (item.hasRemainingCandidates !== undefined &&
+        typeof item.hasRemainingCandidates !== "boolean") ||
+      item.observedVariable !== app.variableId ||
+      item.optionId !== app.optionId ||
+      !optionFor(cat, item)
+    )
+      continue;
+    events.set(app.itemId, {
+      action: "apply",
+      decisionId: app.decisionId,
+      revision: app.revision,
+      at: member.analyzedAt,
+      jobId: member.jobId,
+      itemId: app.itemId,
+      category: item.category,
+      variableId: app.variableId,
+      source: app.source,
+      state: app.effect,
+      canRevoke: false,
+    });
+  }
+  return events;
+}
+async function observation(
+  ns: string,
+  member: Member,
+): Promise<Observation | null> {
   const obj = await record(
     [...nsParts(ns), "members", member.memberId],
     member.jobId + ".json",
@@ -356,7 +428,11 @@ async function observation(ns: string, member: Member): Promise<Row | null> {
     idOk(obj.catalogRevision) &&
     matchesPublishedProfile(obj, member) &&
     Array.isArray(obj.items)
-    ? { ...obj, applications: publishedApplications(obj, member) }
+    ? {
+        ...obj,
+        applications: publishedApplications(obj, member),
+        modelEvents: await publishedModelEvents(ns, member, obj),
+      }
     : null;
 }
 async function ledger(ns: string) {
@@ -743,7 +819,7 @@ function appFor(ob: Row, item: Row, log: Ledger) {
 }
 function itemView(
   item: Row,
-  ob: Row,
+  ob: Observation,
   log: Ledger,
   cat?: ReviewCatalog,
 ): ReviewItem | null {
@@ -768,29 +844,36 @@ function itemView(
   const status =
     decision &&
     log.receipts.find((r) => r.requestId === decision.requestId)?.state;
-  const app = appFor(ob, item, log);
-  const state: ReviewItem["state"] =
-    app?.effect === "applied"
-      ? item.hasRemainingCandidates === true
-        ? "open"
-        : "applied"
-      : app?.effect === "needsEvidence" || status === "needsEvidence"
-        ? "needsEvidence"
-        : status === "needsReanalysis"
-          ? "needsReanalysis"
-          : status === "saved" || status === "queued" || status === "received"
-            ? "pending"
-            : [
-                  "phase2_cut",
-                  "candidate_omitted",
-                  "extract_failed",
-                  "finalize_failed",
-                  "legacy_profile",
-                ].includes(reason)
-              ? "needsReanalysis"
-              : item.scope === "unavailable"
-                ? "needsEvidence"
-                : "open";
+  const manualState =
+    status === "needsEvidence" || status === "needsReanalysis"
+      ? status
+      : status === "saved" || status === "queued" || status === "received"
+        ? "pending"
+        : undefined;
+  const effect =
+    appFor(ob, item, log)?.effect ??
+    manualState ??
+    ob.modelEvents.get(item.itemId)?.state;
+  let state: ReviewItem["state"];
+  if (effect === "applied")
+    state = item.hasRemainingCandidates === true ? "open" : "applied";
+  else if (
+    effect === "needsEvidence" ||
+    effect === "needsReanalysis" ||
+    effect === "pending"
+  )
+    state = effect;
+  else if (
+    [
+      "phase2_cut",
+      "candidate_omitted",
+      "extract_failed",
+      "finalize_failed",
+      "legacy_profile",
+    ].includes(reason)
+  )
+    state = "needsReanalysis";
+  else state = item.scope === "unavailable" ? "needsEvidence" : "open";
   return {
     itemId: item.itemId,
     itemRevision: item.itemRevision,
@@ -800,7 +883,7 @@ function itemView(
     title: (cat && optionFor(cat, item)?.label) ?? reasonTitles[reason],
   };
 }
-function memberView(m: Member, ob: Row | null, log: Ledger): ReviewMember {
+function memberView(m: Member, ob: Observation | null, log: Ledger): ReviewMember {
   const counts: ReviewMember["counts"] = {
     open: null,
     pending: null,
@@ -961,8 +1044,9 @@ async function history(
   ns: string,
   member: Member,
   log: Ledger,
+  current: Observation | null,
 ): Promise<ReviewHistoryEvent[]> {
-  const events: ReviewHistoryEvent[] = [];
+  const events = Array.from(current?.modelEvents.values() ?? []);
   if (!log.decisions.length) return events;
   const cat = await catalog(ns);
   const active = (row: Row) =>
@@ -1435,9 +1519,9 @@ async function submit(ns: string, actor: string, cmd: Command) {
     demand(cat.catalogRevision === cmd.catalogRevision, 409);
     checkLink(item, cmd, cat);
   } else if (cmd.action === "revoke") {
-    const event = (await history(ns, member, log)).find(
-      (e) => e.decisionId === cmd.decisionId,
-    );
+    const event = (
+      await history(ns, member, log, await observation(ns, member))
+    ).find((e) => e.decisionId === cmd.decisionId);
     demand(event, 404);
     demand(event.canRevoke, 409);
   }
@@ -1483,7 +1567,7 @@ async function getItems(ns: string, params: Record<string, string>) {
           : "unavailable",
       ...sources,
       choices: choices(row, opt, sources),
-      history: (await history(ns, member, log)).filter(
+      history: (await history(ns, member, log, ob)).filter(
         (e) => e.jobId === q.jobId && e.itemId === q.itemId,
       ),
     };
@@ -1531,7 +1615,7 @@ async function getDecisions(ns: string, params: Record<string, string>) {
   }
   const m = await findMember(ns, q.memberId);
   const { values, ...paging } = page(
-    await history(ns, m, await ledger(ns)),
+    await history(ns, m, await ledger(ns), await observation(ns, m)),
     q.offset,
   );
   return { memberId: m.memberId, jobId: m.jobId, ...paging, events: values };

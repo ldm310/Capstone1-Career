@@ -767,3 +767,133 @@ test("백엔드 성분별 실제 상한만 제공한다", async () => {
     );
   }
 });
+
+test("개인 근거는 검산된 해당 변수에만 LLM 추출 출처를 덧붙인다", async () => {
+  const p = profile();
+  p.categories.F.variables = {
+    api_calls: cell(1, 1),
+    data_io: cell(1, 1),
+    events: cell(10, 2),
+  };
+  const row = source("union", [{ name: "fixture/example", value: 1 }]);
+  const vars = { api_calls: row, data_io: row };
+  p.memberEvidence = snapshot(p, vars);
+  const before = await category(p, "F");
+  const api = before.items.find((i) => i.id === "api_calls")!;
+  p.memberEvidence = snapshot(p, {
+    ...vars,
+    api_calls: { ...row, sources: ["llm"] },
+  });
+  const after = await category(p, "F");
+  expect(after.items[0].sourceNote).toContain(api.sourceNote);
+  expect(after.items[0].sourceNote).toContain("LLM 추출");
+  expect(after).toEqual({
+    ...before,
+    items: [
+      { ...api, sourceNote: after.items[0].sourceNote },
+      ...before.items.slice(1),
+    ],
+  });
+  for (const patch of [
+    { sources: undefined },
+    { sources: ["admin", "llm"] },
+    { sources: "llm" },
+    { availability: "partial" },
+    { availability: "unavailable" },
+    { repositories: [{ name: "../bad", value: 1 }] },
+    { repositories: [{ name: "fixture/example", value: 2 }] },
+  ]) {
+    p.memberEvidence = snapshot(p, {
+      api_calls: { ...row, sources: ["llm"], ...patch },
+    });
+    expect((await category(p, "F")).items[0].sourceNote).not.toContain("LLM");
+  }
+  p.memberEvidence = {
+    ...snapshot(p, { api_calls: { ...row, sources: ["llm"] } }),
+    jobId: "previous",
+  };
+  expect((await category(p, "F")).items[0].sourceNote).not.toContain("LLM");
+});
+
+test("표시 상한 밖의 저장소까지 검산한 변수에는 일부 내역과 LLM 추출을 함께 표시한다", async () => {
+  const p = profile();
+  const repositories = Array.from({ length: 41 }, (_, i) => ({
+    name: "fixture/repo-" + i,
+    value: 1,
+  }));
+  for (const [last, valid] of [
+    [1, true],
+    [11, false],
+  ] as const) {
+    repositories[40].value = last;
+    p.memberEvidence = snapshot(p, {
+      api_calls: { ...source("union", repositories), sources: ["llm"] },
+    });
+    const item = (await category(p, "F")).items[0];
+    expect(item.sources).toHaveLength(40);
+    expect(item.sourceNote).toContain("일부");
+    expect(item.sourceNote.includes("LLM 추출")).toBe(valid);
+  }
+});
+
+test("백엔드 점수의 LLM 추출 출처는 저장한 득점·근거가 검산되면 표시한다", async () => {
+  const p = profile();
+  const score = {
+    earned: 2,
+    max: 8,
+    cap: null,
+    ownPointsZero: false,
+    checks: [{ id: "SEC4", points: 2, repositories: [{ name: repo }] }],
+  };
+  for (const [points, expected] of [
+    [2, true],
+    [3, false],
+  ] as const) {
+    p.memberEvidence = snapshot(p, {
+      "backend.login": {
+        ...source("score", []),
+        sources: ["llm"],
+        score: {
+          ...score,
+          checks: [{ ...score.checks[0], points }],
+        },
+      },
+    });
+    const item = (await category(p, "B")).items.find(
+      (i) => i.id === "backend.login",
+    )!;
+    expect(item.sourceNote.includes("LLM 추출")).toBe(expected);
+  }
+});
+
+test("백엔드 점수의 표시 상한 밖 근거도 모델 출처 검산에 포함한다", async () => {
+  const p = profile();
+  const repositories = Array.from({ length: 41 }, (_, i) => ({
+    name: "fixture/repo-" + i,
+  }));
+  for (const [last, valid] of [
+    ["fixture/other", true],
+    ["../bad", false],
+  ] as const) {
+    repositories[40].name = last;
+    p.memberEvidence = snapshot(p, {
+      "backend.login": {
+        ...source("score", []),
+        sources: ["llm"],
+        score: {
+          earned: 2,
+          max: 8,
+          cap: null,
+          ownPointsZero: false,
+          checks: [{ id: "SEC4", points: 2, repositories }],
+        },
+      },
+    });
+    const item = (await category(p, "B")).items.find(
+      (i) => i.id === "backend.login",
+    )!;
+    expect(item.checks?.[0].repositories).toHaveLength(40);
+    expect(item.sourceNote).toContain("일부");
+    expect(item.sourceNote.includes("LLM 추출")).toBe(valid);
+  }
+});

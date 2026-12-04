@@ -157,7 +157,7 @@ export interface ReviewHistoryEvent {
   itemId: string;
   category: LvCategoryCode;
   variableId: string;
-  source: "admin" | "auto";
+  source: "admin" | "auto" | "llm";
   state: ReviewState;
   canRevoke: boolean;
 }
