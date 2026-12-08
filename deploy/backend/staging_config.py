@@ -1,4 +1,4 @@
-"""Staging-only deployment settings. Secrets stay in env/private files, never logs."""
+"""Staging deployment settings, plus the production web profile on main. Secrets stay in env/private files, never logs."""
 import argparse
 import json
 import os
@@ -11,6 +11,10 @@ import urllib.request
 from urllib.parse import quote
 
 BACKEND_URL = 'http://127.0.0.1:18081'
+# Which branch may configure which web profile. Staging stays develop-only; production (main) shares the same RDS and
+# the staging backend but keeps its members and notices in its own namespace (2026-12-08, team decision).
+TARGETS = {'staging': {'ref': 'develop', 'namespace': 'staging', 'port': 3001},
+           'production': {'ref': 'main', 'namespace': 'production', 'port': 3000}}
 
 
 class ConfigError(ValueError):
@@ -69,10 +73,12 @@ def web_env(path):
     atomic_write(path, '\n'.join(lines) + '\n')
 
 
-def profile_env(path, ca_path, environment):
-    """Reuse the designated staging RDS credentials, without logging or shell sourcing."""
-    if environment.get('GITHUB_REF_NAME') != 'develop':
-        raise ConfigError('Only develop may configure the staging profile database')
+def profile_env(path, ca_path, environment, target='staging'):
+    """Reuse the designated RDS credentials for the staging (develop) or production (main) web, without logging or shell sourcing."""
+    if target not in TARGETS:
+        raise ConfigError('Unknown web target')
+    if environment.get('GITHUB_REF_NAME') != TARGETS[target]['ref']:
+        raise ConfigError(f"Only {TARGETS[target]['ref']} may configure the {target} profile database")
     required = ('RDS_HOST', 'RDS_PASSWORD', 'RDS_USERNAME', 'RDS_DATABASE')
     if any(not environment.get(key) for key in required):
         raise ConfigError('Existing staging RDS host, password, username and database are required')
@@ -95,7 +101,7 @@ def profile_env(path, ca_path, environment):
     if kakao:
         redirect = environment.get('KAKAO_REDIRECT_URI', '')
         if not redirect.startswith('https://') or not redirect.endswith('/api/auth/kakao/callback'):
-            raise ConfigError('A staging HTTPS Kakao callback URI is required')
+            raise ConfigError(f'A {target} HTTPS Kakao callback URI is required')
         kakao['KAKAO_REDIRECT_URI'] = redirect
         for value in kakao.values():
             quoted(value)
@@ -103,7 +109,7 @@ def profile_env(path, ca_path, environment):
     lines = [line for line in original.splitlines() if not any(re.match(r'^\s*(?:export\s+)?' + key + r'\s*=', line) for key in owned)]
     user, password = quote(environment['RDS_USERNAME'], safe=''), quote(environment['RDS_PASSWORD'], safe='')
     values = {'CAREER_PROFILE_DATABASE_URL': f'postgresql://{user}:{password}@{host}:{port}/{database}',
-              'CAREER_PROFILE_CA_FILE': str(Path(ca_path).resolve()), 'CAREER_PROFILE_NAMESPACE': 'staging',
+              'CAREER_PROFILE_CA_FILE': str(Path(ca_path).resolve()), 'CAREER_PROFILE_NAMESPACE': TARGETS[target]['namespace'],
               'CAREER_ACCOUNT_STORE': 'rds', 'CAREER_DATA_DIR': str(Path(path).resolve().parent), **kakao}
     atomic_write(ca_path, ca.decode('ascii'))
     lines += [f'{key}={quoted(value)}' for key, value in values.items()]
@@ -123,27 +129,27 @@ def verify_backend():
     return {'rdsPostings': postings['totalElements']}
 
 
-def verify_web():
-    base = 'http://127.0.0.1:3001'
+def verify_web(target='staging'):
+    base = f"http://127.0.0.1:{TARGETS[target]['port']}"
     assert len(read_json(base + '/api/skill-categories')['categories']) == 10, 'Web/backend bridge failed'
     jobs = read_json(base + '/api/jobs?limit=24')
     count = sum(job['id'].startswith('be:') for job in jobs['jobs'])
-    assert count > 0, 'Staging still shows no backend postings'
+    assert count > 0, f'{target.capitalize()} still shows no backend postings'
     return {'backendJobsOnPage': count, 'filteredFeedTotal': jobs['total']}
 
 
-def verify_profile():
-    notices = read_json('http://127.0.0.1:3001/api/notices')
-    assert isinstance(notices.get('notices'), list), 'Staging notice database is unavailable'
-    return {'stagingNotices': len(notices['notices'])}
+def verify_profile(target='staging'):
+    notices = read_json(f"http://127.0.0.1:{TARGETS[target]['port']}/api/notices")
+    assert isinstance(notices.get('notices'), list), f'{target.capitalize()} notice database is unavailable'
+    return {f'{target}Notices': len(notices['notices'])}
 
 
-def wait_for_web(attempts=4, delay=15):
+def wait_for_web(attempts=4, delay=15, target='staging'):
     # The first feed fetch can fail while the app warms up. Its failure cache
     # expires after 30 seconds; retry without accepting a dummy-only response.
     for attempt in range(1, attempts + 1):
         try:
-            return {**verify_web(), 'verificationAttempt': attempt}
+            return {**verify_web(target), 'verificationAttempt': attempt}
         except (AssertionError, OSError, ValueError):
             if attempt == attempts:
                 raise
@@ -180,6 +186,8 @@ def main():
     parser.add_argument('action', choices=['backend-env', 'web-env', 'profile-env', 'verify-profile', 'verify-backend', 'verify-web', 'diagnostics'])
     parser.add_argument('--path', type=Path)
     parser.add_argument('--ca-path', type=Path)
+    parser.add_argument('--target', choices=sorted(TARGETS), default='staging',
+                        help='profile-env·verify-web·verify-profile: staging(develop, 3001) 또는 production(main, 3000)')
     args = parser.parse_args()
     if args.action in ('backend-env', 'web-env') and not args.path:
         parser.error('--path is required')
@@ -190,13 +198,13 @@ def main():
     elif args.action == 'profile-env':
         if not args.path or not args.ca_path:
             parser.error('--path and --ca-path are required')
-        profile_env(args.path, args.ca_path, os.environ)
+        profile_env(args.path, args.ca_path, os.environ, args.target)
     elif args.action == 'verify-profile':
-        print(json.dumps(verify_profile()))
+        print(json.dumps(verify_profile(args.target)))
     elif args.action == 'diagnostics':
         print(json.dumps(diagnostics()))
     else:
-        print(json.dumps(verify_backend() if args.action == 'verify-backend' else wait_for_web()))
+        print(json.dumps(verify_backend() if args.action == 'verify-backend' else wait_for_web(target=args.target)))
 
 
 if __name__ == '__main__':

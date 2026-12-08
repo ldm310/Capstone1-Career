@@ -40,9 +40,12 @@ if [ ! -f "$rel/.built" ]; then
   touch "$rel/.built"
 fi
 
-# Provision only the dedicated staging app tables. No production/crawler changes.
+# Provision the app tables of this environment's namespace (staging·production, same RDS). No crawler changes.
+# Production does not move the old site's SQLite accounts (2026-12-08: the old site may be discarded).
 if [ "$env" = staging ]; then
   (cd "$rel/frontend" && node scripts/setup-community.mjs --env-file "$data/.env" --seed-demo-from local-review --migrate-accounts --report-file "$data/profile-setup-report.json")
+elif grep -q '^CAREER_PROFILE_DATABASE_URL=' "$data/.env" 2>/dev/null; then
+  (cd "$rel/frontend" && node scripts/setup-community.mjs --env-file "$data/.env" --seed-demo-from local-review --report-file "$data/profile-setup-report.json")
 fi
 
 # 2) 서비스 설정: 이 환경의 current/frontend 에서, 이 환경의 데이터·포트로(처음 한 번 만들거나 고침)

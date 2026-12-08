@@ -158,6 +158,49 @@ class StagingConfigTest(unittest.TestCase):
                     config.wait_for_web()
         self.assertEqual(verify.call_count, 4)
 
+    CA = b'-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----'
+
+    def test_production_profile_needs_main_and_keeps_its_own_namespace(self):
+        """운영(main)은 같은 RDS 를 쓰되 회원·공지는 production 구분값으로 따로. develop 은 운영을 설정할 수 없다."""
+        settings = {**self.profile_settings(), 'GITHUB_REF_NAME': 'main'}
+        with patch.object(config.urllib.request, 'urlopen', return_value=io.BytesIO(self.CA)):
+            config.profile_env(self.path, Path(self.temp.name)/'ca.pem', settings, 'production')
+        values = {key: json.loads(value) for key, value in (line.split('=', 1) for line in self.path.read_text().splitlines())}
+        self.assertEqual(values['CAREER_PROFILE_NAMESPACE'], 'production')
+        self.assertEqual(values['CAREER_ACCOUNT_STORE'], 'rds')
+        self.path.write_text('original')
+        with self.assertRaises(ValueError):
+            config.profile_env(self.path, Path(self.temp.name)/'ca.pem', self.profile_settings(), 'production')   # develop
+        with self.assertRaises(ValueError):
+            config.profile_env(self.path, Path(self.temp.name)/'ca.pem', settings, 'unknown')
+        self.assertEqual(self.path.read_text(), 'original')
+
+    def test_production_kakao_callback_must_be_https(self):
+        settings = {**self.profile_settings(), 'GITHUB_REF_NAME': 'main', 'KAKAO_REST_API_KEY': 'k', 'KAKAO_CLIENT_SECRET': 's',
+                    'KAKAO_REDIRECT_URI': 'https://example.test/api/auth/kakao/callback'}
+        with patch.object(config.urllib.request, 'urlopen', return_value=io.BytesIO(self.CA)):
+            config.profile_env(self.path, Path(self.temp.name)/'ca.pem', settings, 'production')
+        self.assertIn('KAKAO_REDIRECT_URI="https://example.test/api/auth/kakao/callback"', self.path.read_text())
+        with patch.object(config.urllib.request, 'urlopen', return_value=io.BytesIO(self.CA)):
+            with self.assertRaises(ValueError):
+                config.profile_env(self.path, Path(self.temp.name)/'ca.pem', {**settings, 'KAKAO_REDIRECT_URI': 'http://x/api/auth/kakao/callback'}, 'production')
+
+    def test_web_checks_use_the_target_port(self):
+        seen = []
+        def response(url):
+            seen.append(url)
+            if url.endswith('/api/skill-categories'):
+                return {'categories': list(range(10))}
+            if '/api/jobs' in url:
+                return {'total': 1, 'jobs': [{'id': 'be:1'}]}
+            return {'notices': []}
+        with patch.object(config, 'read_json', side_effect=response):
+            config.verify_web('production')
+            config.verify_profile('production')
+            config.verify_web()
+        self.assertTrue(all(u.startswith('http://127.0.0.1:3000/') for u in seen[:3]))
+        self.assertTrue(all(u.startswith('http://127.0.0.1:3001/') for u in seen[3:]))
+
 
 if __name__ == '__main__':
     unittest.main()
