@@ -250,13 +250,6 @@
   border-radius: 999px;
   background: #e8eff5;
 }
-.posting-focus-track.is-pending {
-  background: repeating-linear-gradient(
-    135deg,
-    #edf3f7 0 6px,
-    #e4ecf2 6px 12px
-  );
-}
 .posting-focus-track > span {
   display: block;
   width: var(--focus-score);

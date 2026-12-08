@@ -169,6 +169,35 @@ for (const width of [375, 1440]) {
   });
 }
 
+test("세부 기준이 먼저 도착하면 내 LV 조회를 기다리는 동안에도 세부 역량 카드에 로딩을 표시한다", async ({
+  page,
+}) => {
+  await setup(page);
+  const savedLevels = Promise.withResolvers<void>();
+  await page.route("**/api/jobs/my-levels?*", async (r) => {
+    await savedLevels.promise;
+    await r.fallback();
+  });
+  const methods: string[] = [];
+  await page.route(endpoint, (r) => {
+    methods.push(r.request().method());
+    return r.fulfill({ headers: checked, json: { evaluation: completed } });
+  });
+  await openPostingEvidenceHarness(page, harness, entry);
+  try {
+    const loading = card(page).getByRole("status");
+    await expect(loading).toContainText("로딩 중");
+    await expect(loading.locator(".loading-ring")).toBeVisible();
+    await expect(card(page).getByRole("meter")).toHaveCount(0);
+    expect(methods).toEqual([]);
+  } finally {
+    savedLevels.resolve();
+  }
+  await expect(card(page).getByRole("meter")).toHaveCount(2);
+  await expect(card(page).getByRole("status")).toHaveCount(0);
+  expect(new Set(methods)).toEqual(new Set(["GET"]));
+});
+
 test("처음에만 예약하고 진행 중에 5초마다 조회하며 실패한 평가를 클릭으로 재시도한다", async ({
   page,
 }) => {
@@ -571,6 +600,8 @@ test("차단·작업자 중단·설정 꺼짐과 조회 실패를 0점으로 처
     });
     await openPostingEvidenceHarness(page, harness, entry);
     await expect(card(page)).toContainText(message);
+    await expect(card(page)).not.toContainText(/미평가|평가 대기/);
+    await expect(card(page).locator(".loading-ring")).toHaveCount(0);
     await expect(card(page).getByRole("meter")).toHaveCount(0);
     await expect(card(page).getByRole("link")).toHaveCount(0);
     await expect(card(page).getByText(zeroExplanation)).toHaveCount(0);

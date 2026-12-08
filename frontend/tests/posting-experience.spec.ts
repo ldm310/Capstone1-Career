@@ -134,7 +134,7 @@ test("old onboarding URL opens the same posting experience", async ({
   ).toBeVisible();
 });
 
-test("public posting uses its own focus criteria and keeps unscored bars pending", async ({
+test("public posting shows its focus criteria without unevaluated bars", async ({
   page,
 }) => {
   await page.route("**/api/jobs?id=**", (route) =>
@@ -206,7 +206,7 @@ test("public posting uses its own focus criteria and keeps unscored bars pending
     name: "공고별 세부 역량",
     exact: true,
   });
-  await expect(detail.getByText("평가 대기", { exact: true })).toBeVisible();
+  await expect(detail.locator(".posting-focus-track")).toHaveCount(0);
   await expect(detail.locator(".loading-spinner")).toHaveCount(0);
   await expect(page.getByRole("meter")).toHaveCount(0);
   await page.getByRole("button", { name: "공고별 세부 역량 근거" }).click();

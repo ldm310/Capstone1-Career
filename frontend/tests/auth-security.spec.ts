@@ -150,6 +150,22 @@ test("Naver signup logs in without a required password and preserves provider id
   }
 });
 
+test("Naver status controls the login button without a preparation notice", async ({ page }) => {
+  let configured = false;
+  await page.route("**/api/auth/naver/status", (route) =>
+    route.fulfill({ json: { configured } }),
+  );
+  const button = page.getByRole("button", { name: "네이버 로그인" });
+  const notice = page.getByText("네이버 로그인 연결 준비 중", { exact: true });
+  await page.goto("/sign-in");
+  await expect(button).toBeDisabled();
+  await expect(notice).toHaveCount(0);
+  configured = true;
+  await page.reload();
+  await expect(button).toBeEnabled();
+  await expect(notice).toHaveCount(0);
+});
+
 test("Naver rejects missing email, forged state and email-only links to existing accounts", async ({
   page,
 }) => {

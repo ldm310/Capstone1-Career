@@ -291,6 +291,10 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
   const [attempt, setAttempt] = useState<{ mode: DetailAdmissionMode }>({
     mode: "first",
   });
+  const [focusReadyFor, setFocusReadyFor] = useState<{
+    jobId: string;
+    attempt: typeof attempt;
+  }>();
   const refreshComparison = useCallback(
     (mode: DetailAdmissionMode = "first") => {
       setResult(null);
@@ -315,27 +319,36 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
       return { response, data: await response.json() };
     };
     (async () => {
+      const focusRequest = jobId.startsWith("be:")
+        ? read(`/api/jobs/focus?jobId=${encodeURIComponent(jobId)}`).then(
+            ({ response, data }) => {
+              const items = response.ok ? data?.items : undefined;
+              if (!validFocus(items)) return undefined;
+              if (items.length && !controller.signal.aborted)
+                setFocusReadyFor({ jobId, attempt });
+              return items;
+            },
+          )
+        : null;
       const [keywordResult, accountResult, focusResult] =
         await Promise.allSettled([
           read(`/api/jobs/keywords?jobId=${encodeURIComponent(jobId)}`),
           read("/api/account"),
-          jobId.startsWith("be:")
-            ? read(`/api/jobs/focus?jobId=${encodeURIComponent(jobId)}`)
-            : null,
+          focusRequest,
         ]);
       if (controller.signal.aborted) return;
       const keywordData =
         keywordResult.status === "fulfilled" ? keywordResult.value : null;
       const account =
         accountResult.status === "fulfilled" ? accountResult.value : null;
-      const focus =
-        focusResult.status === "fulfilled" ? focusResult.value : null;
       const keywords =
         keywordData?.response.ok && Array.isArray(keywordData.data.keywords)
           ? (keywordData.data.keywords as PostingKeyword[])
           : [];
-      const focusItems = focus?.response.ok ? focus.data?.items : undefined;
-      const criteria = validFocus(focusItems) ? focusItems : undefined;
+      const criteria =
+        focusResult.status === "fulfilled"
+          ? (focusResult.value ?? undefined)
+          : undefined;
       const current: Result = {
         jobId,
         viewer: "visitor",
@@ -481,6 +494,8 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
     };
   }, [jobId, attempt, refreshComparison]);
   const current = result?.jobId === jobId ? result : null;
+  const checkingDetail =
+    focusReadyFor?.jobId === jobId && focusReadyFor.attempt === attempt;
   // 분석 결과로 계산한 답(LV_STAT)은 공고 문장과 관계없이 우리 줄 기록에서 나온다. 그래서 공고 문장 키워드를 읽지 못했거나
   // 분류된 문장이 없다는 줄은 보이지 않는다.
   const fromAnalysis = current?.saved?.source === "LV_STAT";
@@ -560,7 +575,19 @@ export function PersonalJobComparison({ job }: { job: PublicJob }) {
       aria-label="역량 분석"
     >
       {!current ? (
-        <LoadingSpinner inline />
+        checkingDetail ? (
+          <PostingCompetencies
+            radar={
+              <div className="posting-competency-heading">
+                <h3>공고별 LV 비교</h3>
+              </div>
+            }
+            items={[]}
+            evaluationProgress="평가 상태를 확인하고 있어요."
+          />
+        ) : (
+          <LoadingSpinner inline />
+        )
       ) : (
         <>
           <PostingCompetencies

@@ -309,9 +309,6 @@ export function SignInForm({
       {!initialRegistration && !kakaoReady && (
         <p className="kakao-login-note">카카오 로그인 연결 준비 중</p>
       )}
-      {!initialRegistration && !naverReady && (
-        <p className="kakao-login-note">네이버 로그인 연결 준비 중</p>
-      )}
       {mode === "login" && (
         <Link className="auth-secondary-link" href="/forgot-password">
           비밀번호 찾기
