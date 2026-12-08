@@ -174,20 +174,11 @@ export function PostingCompetencies({
                 <li key={seq}>
                   <div className="posting-focus-heading">
                     <h4>{focus}</h4>
-                    <span>
-                      {score === undefined
-                        ? evaluationStatus
-                          ? "미평가"
-                          : "평가 대기"
-                        : formatPostingLvLabel(postingLv(score))}
-                    </span>
+                    {score !== undefined && (
+                      <span>{formatPostingLvLabel(postingLv(score))}</span>
+                    )}
                   </div>
-                  {score === undefined ? (
-                    <div
-                      className="posting-focus-track is-pending"
-                      aria-hidden="true"
-                    />
-                  ) : (
+                  {score !== undefined && (
                     <div
                       className="posting-focus-track"
                       role="meter"
