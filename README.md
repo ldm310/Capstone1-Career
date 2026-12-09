@@ -180,7 +180,9 @@ macOS/Linux에서는 `./gradlew test`를 사용합니다. 결과 보고서는 `b
 ## 관리자 설정 (저장소 주인 `ldm310`, 한 번)
 
 1. Settings → Secrets and variables → Actions → Secrets
-   - `RDS_HOST`, `RDS_PASSWORD`: RDS 주소와 마스터 암호(job-skill 마이그레이션)
+   - `RDS_HOST`: RDS 주소
+   - `RDS_PASSWORD`: 웹(스테이징·운영)이 RDS에 접속하는 계정(Variables `RDS_USERNAME`)의 암호
+   - `JOB_SKILL_RDS_PASSWORD`: RDS 마스터(`career`) 암호 — main CD 의 job-skill 마이그레이션 전용(표를 만들 권한이 필요, 2026-12-09)
    - `STAGING_LV_GITHUB_TOKEN`(선택): LV 분석 작업자가 GitHub API에 쓰는 공개 레포 읽기 전용 토큰. 없으면 GitHub API를 시간당 60번만 부른다([deploy/lv-stat/README.md](deploy/lv-stat/README.md))
    - `STAGING_LV_ANTHROPIC_API_KEY`(선택): LV 분석 작업자의 줄 분류 LLM 전용 워크스페이스 키. 없으면 줄 분류는 규칙만 쓴다([deploy/lv-stat/README.md](deploy/lv-stat/README.md))
    - Variables 탭의 `STAGING_LV_LLM`(선택, 비밀 아님): 줄 분류 LLM 스위치 `on`·`off`. 기본(없음)은 꺼짐이고, 예상 비용을 승인한 뒤에만 `on`으로 둔다([deploy/lv-stat/README.md](deploy/lv-stat/README.md))
