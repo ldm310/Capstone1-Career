@@ -1,0 +1,3138 @@
+{
+  "synthetic": true,
+  "catalog": {
+    "schema": "lv-review-catalog/1",
+    "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+    "categories": [
+      {
+        "code": "L",
+        "label": "프로그래밍 활용",
+        "variables": [
+          {
+            "id": "prog.commits",
+            "label": "언어별 커밋",
+            "description": "해당 언어의 본인 변경 커밋을 센다.",
+            "unit": "커밋",
+            "dedupe": "동일 언어의 같은 커밋",
+            "usage": "score",
+            "options": [],
+            "parameter": "language"
+          },
+          {
+            "id": "prog.lines",
+            "label": "언어별 바꾼 줄",
+            "description": "본인이 바꾼 코드 줄을 언어별로 센다.",
+            "unit": "줄",
+            "dedupe": "사본 프로젝트와 같은 변경",
+            "usage": "score",
+            "options": [],
+            "parameter": "language"
+          },
+          {
+            "id": "prog.period",
+            "label": "언어별 기간",
+            "description": "언어별 활동일과 기존 유효 기간으로 계산한다.",
+            "unit": "일",
+            "dedupe": "겹치는 활동 구간",
+            "usage": "score",
+            "options": [],
+            "parameter": "language"
+          }
+        ]
+      },
+      {
+        "code": "O",
+        "label": "운영 배포",
+        "variables": [
+          {
+            "id": "deploy.repos",
+            "label": "배포 레포",
+            "description": "본인 배포와 실제로 활성화된 외부 배포 단위를 확인한다.",
+            "unit": "레포",
+            "dedupe": "같은 배포 프로젝트",
+            "usage": "score",
+            "options": [
+              {
+                "id": "deploy.step@1",
+                "label": "배포 명령과 실행 대상",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {"key": "deployments", "type": "unitList", "required": true, "allowed": {"anchorKind": "deployment", "min": 1, "max": 1}},
+                  {"key": "kind", "type": "enum", "required": true, "allowed": ["server", "k8s", "cloud", "paas", "iac", "selfhosted", "pages"]}
+                ],
+                "requiredFactKinds": ["deployment", "activation"]
+              },
+              {
+                "id": "deploy.file_unparsed@1",
+                "label": "배포 명령과 실행 대상",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {"key": "deployments", "type": "unitList", "required": true, "allowed": {"anchorKind": "deployment", "min": 1, "max": 1}},
+                  {"key": "kind", "type": "enum", "required": true, "allowed": ["server", "k8s", "cloud", "paas", "iac", "selfhosted", "pages"]}
+                ],
+                "requiredFactKinds": ["deployment", "activation"]
+              },
+              {
+                "id": "deploy.repo_missed@1",
+                "label": "배포 명령과 실행 대상",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {"key": "deployments", "type": "unitList", "required": true, "allowed": {"anchorKind": "deployment", "min": 1, "max": 1}},
+                  {"key": "kind", "type": "enum", "required": true, "allowed": ["server", "k8s", "cloud", "paas", "iac", "selfhosted", "pages"]}
+                ],
+                "requiredFactKinds": ["deployment", "activation"]
+              }
+            ]
+          },
+          {
+            "id": "deploy.period",
+            "label": "배포 기간",
+            "description": "확인한 배포의 워크플로 시작일과 본인 마지막 커밋 날짜를 기존 계산기로 합친다.",
+            "unit": "일",
+            "dedupe": "겹치는 배포 기간",
+            "usage": "score",
+            "options": []
+          }
+        ]
+      },
+      {
+        "code": "B",
+        "label": "백엔드 개발",
+        "variables": [
+          {
+            "id": "backend.gate",
+            "label": "백엔드 게이트",
+            "description": "본인 백엔드 코드 50줄 이상이며 서버 API가 데이터베이스까지 연결된다.",
+            "unit": "레포",
+            "dedupe": "같은 레포",
+            "usage": "gate",
+            "options": [
+              {
+                "id": "gate_db",
+                "label": "API와 실제 데이터베이스의 연결",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "handler", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["handler", "db_access", "authored_backend", "stack"]
+              },
+              {
+                "id": "gate_other_stack",
+                "label": "API와 실제 데이터베이스의 연결",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "handler", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["handler", "db_access", "authored_backend", "stack"]
+              }
+            ]
+          },
+          {
+            "id": "backend.login",
+            "label": "로그인·보안",
+            "description": "로그인·보안 하위 항목의 분자·분모와 상한을 기존 판정식으로 계산한다.",
+            "unit": "성분 LV",
+            "dedupe": "레포별 하위 항목",
+            "usage": "score",
+            "options": []
+          },
+          {
+            "id": "backend.login.SEC1",
+            "label": "기본 인증 흐름",
+            "description": "기본 인증 흐름에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "sec1_flow",
+                "label": "기본 인증 흐름",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "auth_flow", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["auth_flow", "credential_storage"]
+              }
+            ],
+            "parentId": "backend.login"
+          },
+          {
+            "id": "backend.login.SEC2",
+            "label": "쓰기 API 접근 제어",
+            "description": "쓰기 API 접근 제어에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "sec2_routes",
+                "label": "쓰기 API 접근 제어",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "write_routes", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["write_routes", "auth_check", "scope_coverage"]
+              }
+            ],
+            "parentId": "backend.login"
+          },
+          {
+            "id": "backend.login.SEC3",
+            "label": "역할별 권한",
+            "description": "역할별 권한에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "sec3_role",
+                "label": "역할별 권한",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "role_check", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["role_check", "handler"]
+              }
+            ],
+            "parentId": "backend.login"
+          },
+          {
+            "id": "backend.login.SEC4",
+            "label": "작성자 본인 확인",
+            "description": "작성자 본인 확인에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "sec4_api",
+                "label": "작성자 본인 확인",
+                "verdicts": ["accept", "fail", "exempt", "needs_evidence"],
+                "semanticFields": [
+                  {"key": "kind", "type": "enum", "required": true, "allowed": ["owned", "self", "admin", "none"]},
+                  {"key": "target_in", "type": "enum", "required": true, "allowed": ["path", "query", "body", "none"]},
+                  {"key": "owner_check", "type": "enum", "required": true, "allowed": ["yes", "no"]},
+                  {"key": "shape", "type": "enum", "required": true, "allowed": ["compare", "owner_query", "guard", "preauthorize", "password_only", "other", "none"]}
+                ],
+                "requiredFactKinds": ["owner_api"]
+              }
+            ],
+            "parentId": "backend.login"
+          },
+          {
+            "id": "backend.login.SEC5",
+            "label": "토큰·세션 수명",
+            "description": "토큰·세션 수명에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "sec5_life",
+                "label": "토큰·세션 수명",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "session_lifetime", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["session_lifetime", "logout"]
+              }
+            ],
+            "parentId": "backend.login"
+          },
+          {
+            "id": "backend.login.SEC6",
+            "label": "비밀값 관리",
+            "description": "비밀값 관리에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [],
+            "parentId": "backend.login"
+          },
+          {
+            "id": "backend.login.SEC7",
+            "label": "보안 테스트",
+            "description": "보안 테스트에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "sec7_other_user",
+                "label": "보안 테스트",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "other_user_request", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["other_user_request", "assertion"]
+              }
+            ],
+            "parentId": "backend.login"
+          },
+          {
+            "id": "backend.login.SEC-C1",
+            "label": "사용자 입력과 SQL 실행",
+            "description": "사용자 입력과 SQL 실행에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "상한",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "cap",
+            "options": [
+              {
+                "id": "cap_sql",
+                "label": "사용자 입력과 SQL 실행",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "request_input", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["request_input", "sql_execution"]
+              }
+            ],
+            "parentId": "backend.login"
+          },
+          {
+            "id": "backend.login.SEC-C2",
+            "label": "평문 비밀번호 저장",
+            "description": "평문 비밀번호 저장에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "상한",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "cap",
+            "options": [
+              {
+                "id": "cap_plain",
+                "label": "평문 비밀번호 저장",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "credential_input", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["credential_input", "storage_call"]
+              }
+            ],
+            "parentId": "backend.login"
+          },
+          {
+            "id": "backend.login.SEC-C3",
+            "label": "쿠키 인증과 CORS 설정",
+            "description": "쿠키 인증과 CORS 설정에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "상한",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "cap",
+            "options": [
+              {
+                "id": "cap_cors",
+                "label": "쿠키 인증과 CORS 설정",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "cookie_auth", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["cookie_auth", "cors_config", "activation"]
+              }
+            ],
+            "parentId": "backend.login"
+          },
+          {
+            "id": "backend.was",
+            "label": "WAS",
+            "description": "WAS 하위 항목의 분자·분모와 상한을 기존 판정식으로 계산한다.",
+            "unit": "성분 LV",
+            "dedupe": "레포별 하위 항목",
+            "usage": "score",
+            "options": []
+          },
+          {
+            "id": "backend.was.WAS1",
+            "label": "서버 기본",
+            "description": "서버 기본에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [],
+            "parentId": "backend.was"
+          },
+          {
+            "id": "backend.was.WAS2",
+            "label": "환경별 설정",
+            "description": "환경별 설정에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [],
+            "parentId": "backend.was"
+          },
+          {
+            "id": "backend.was.WAS3",
+            "label": "운영 실행",
+            "description": "운영 실행에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [],
+            "parentId": "backend.was"
+          },
+          {
+            "id": "backend.was.WAS4",
+            "label": "백그라운드 작업",
+            "description": "백그라운드 작업에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [],
+            "parentId": "backend.was"
+          },
+          {
+            "id": "backend.was.WAS5",
+            "label": "공통 처리",
+            "description": "공통 처리에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "was5_purpose",
+                "label": "공통 처리",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "purpose",
+                    "type": "enum",
+                    "required": true,
+                    "allowed": [
+                      "rate-limit",
+                      "timing",
+                      "cache",
+                      "response-wrap",
+                      "idempotency",
+                      "locale",
+                      "encoding",
+                      "lock",
+                      "audit",
+                      "xss",
+                      "retry",
+                      "maintenance",
+                      "timeout",
+                      "tenant",
+                      "version",
+                      "view-count"
+                    ]
+                  },
+                  {"key": "handlers", "type": "unitList", "required": true, "allowed": {"anchorKind": "handler", "min": 3, "max": 32}}
+                ],
+                "requiredFactKinds": ["component", "handler"]
+              }
+            ],
+            "parentId": "backend.was"
+          },
+          {
+            "id": "backend.was.WAS-C1",
+            "label": "운영 환경의 개발 설정",
+            "description": "운영 환경의 개발 설정에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "상한",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "cap",
+            "options": [
+              {
+                "id": "cap_was",
+                "label": "운영 환경의 개발 설정",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "deployment", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["deployment", "unsafe_config"]
+              }
+            ],
+            "parentId": "backend.was"
+          },
+          {
+            "id": "backend.api",
+            "label": "API",
+            "description": "API 하위 항목의 분자·분모와 상한을 기존 판정식으로 계산한다.",
+            "unit": "성분 LV",
+            "dedupe": "레포별 하위 항목",
+            "usage": "score",
+            "options": []
+          },
+          {
+            "id": "backend.api.API1",
+            "label": "실질 API",
+            "description": "실질 API에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [],
+            "parentId": "backend.api"
+          },
+          {
+            "id": "backend.api.API2",
+            "label": "주소 규칙",
+            "description": "주소 규칙에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [],
+            "parentId": "backend.api"
+          },
+          {
+            "id": "backend.api.API3",
+            "label": "입력 검사",
+            "description": "입력 검사에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "API3.input_check",
+                "label": "입력 검사",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "input", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["input", "validation"]
+              }
+            ],
+            "parentId": "backend.api"
+          },
+          {
+            "id": "backend.api.API4",
+            "label": "응답 필드 선택",
+            "description": "응답 필드 선택에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "API4.response_shape",
+                "label": "응답 필드 선택",
+                "verdicts": ["accept", "fail", "exempt", "needs_evidence"],
+                "semanticFields": [{"key": "shape", "type": "enum", "required": true, "allowed": ["fields", "model", "no_db"]}],
+                "requiredFactKinds": ["response"]
+              }
+            ],
+            "parentId": "backend.api"
+          },
+          {
+            "id": "backend.api.API5",
+            "label": "오류 응답 통일",
+            "description": "오류 응답 통일에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [],
+            "parentId": "backend.api"
+          },
+          {
+            "id": "backend.api.API6",
+            "label": "페이지 나누기",
+            "description": "페이지 나누기에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [],
+            "parentId": "backend.api"
+          },
+          {
+            "id": "backend.api.API7",
+            "label": "외부 API 호출",
+            "description": "외부 API 호출에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "API7.external_call",
+                "label": "외부 API 호출",
+                "verdicts": ["accept", "fail", "exempt", "needs_evidence"],
+                "semanticFields": [
+                  {"key": "callType", "type": "enum", "required": true, "allowed": ["external", "internal"]},
+                  {"key": "timeout", "type": "enum", "required": true, "allowed": ["yes", "no", "unknown"]},
+                  {"key": "failureHandling", "type": "enum", "required": true, "allowed": ["yes", "no", "unknown"]}
+                ],
+                "requiredFactKinds": ["external_call"],
+                "conditionalFactKinds": {
+                  "callType:internal": ["internal_destination"],
+                  "timeout:yes": ["timeout"],
+                  "timeout:no": ["timeout_absent"],
+                  "failureHandling:yes": ["failure_handler"],
+                  "failureHandling:no": ["failure_absent"]
+                }
+              }
+            ],
+            "parentId": "backend.api"
+          },
+          {
+            "id": "backend.api.API8",
+            "label": "캐시",
+            "description": "캐시에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "API8.cache",
+                "label": "캐시",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "cache", "min": 1, "max": 1}},
+                  {"key": "cacheType", "type": "enum", "required": true, "allowed": ["db", "external"]}
+                ],
+                "requiredFactKinds": ["cache", "expiry", "activation"],
+                "conditionalFactKinds": {"cacheType:db": ["invalidation"]}
+              }
+            ],
+            "parentId": "backend.api"
+          },
+          {
+            "id": "backend.api.API9",
+            "label": "API 테스트",
+            "description": "API 테스트에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "API9.test_cover",
+                "label": "API 테스트",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "handler", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["handler", "assertion"]
+              }
+            ],
+            "parentId": "backend.api"
+          },
+          {
+            "id": "backend.api.API-C1",
+            "label": "응답의 비밀번호 필드",
+            "description": "응답의 비밀번호 필드에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "상한",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "cap",
+            "options": [
+              {
+                "id": "API-C1.password_response",
+                "label": "응답의 비밀번호 필드",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "response", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["response", "credential_field"]
+              }
+            ],
+            "parentId": "backend.api"
+          },
+          {
+            "id": "backend.log",
+            "label": "로그",
+            "description": "로그 하위 항목의 분자·분모와 상한을 기존 판정식으로 계산한다.",
+            "unit": "성분 LV",
+            "dedupe": "레포별 하위 항목",
+            "usage": "score",
+            "options": []
+          },
+          {
+            "id": "backend.log.LOG1",
+            "label": "로깅 라이브러리",
+            "description": "로깅 라이브러리에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [],
+            "parentId": "backend.log"
+          },
+          {
+            "id": "backend.log.LOG2",
+            "label": "예외 로그",
+            "description": "예외 로그에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "LOG2.exception_log",
+                "label": "예외 로그",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "exception_handler", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["exception_handler", "scope_coverage"]
+              }
+            ],
+            "parentId": "backend.log"
+          },
+          {
+            "id": "backend.log.LOG3",
+            "label": "요청 로그",
+            "description": "요청 로그에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "LOG3.request_log",
+                "label": "요청 로그",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "request_log", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["request_log", "scope_coverage"]
+              }
+            ],
+            "parentId": "backend.log"
+          },
+          {
+            "id": "backend.log.LOG4",
+            "label": "로그 설정",
+            "description": "로그 설정에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "LOG4.log_config",
+                "label": "로그 설정",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "active_config", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["active_config", "log_level", "retention"]
+              }
+            ],
+            "parentId": "backend.log"
+          },
+          {
+            "id": "backend.log.LOG5",
+            "label": "요청 추적 ID",
+            "description": "요청 추적 ID에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "LOG5.trace_id",
+                "label": "요청 추적 ID",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "request_id", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["request_id", "formatter"]
+              }
+            ],
+            "parentId": "backend.log"
+          },
+          {
+            "id": "backend.log.LOG6",
+            "label": "원인 찾은 기록",
+            "description": "원인 찾은 기록에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "하위 항목",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "component",
+            "options": [
+              {
+                "id": "LOG6.cause_record",
+                "label": "원인 찾은 기록",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "causeWhere", "type": "enum", "required": true, "allowed": ["message", "pr", "doc"]}],
+                "requiredFactKinds": ["bugfix", "cause", "regression"]
+              }
+            ],
+            "parentId": "backend.log"
+          },
+          {
+            "id": "backend.log.LOG-C1",
+            "label": "민감값이 남는 로그",
+            "description": "민감값이 남는 로그에 연결된 동일 범위의 근거를 확인한다.",
+            "unit": "상한",
+            "dedupe": "레포·해당 판정 단위",
+            "usage": "cap",
+            "options": [
+              {
+                "id": "LOG-C1.secret_log",
+                "label": "민감값이 남는 로그",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "log_call", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["log_call", "sensitive_field"]
+              }
+            ],
+            "parentId": "backend.log"
+          },
+          {
+            "id": "database.depth",
+            "label": "DB 깊이",
+            "description": "데이터베이스 카테고리의 깊이 값을 백엔드 성분으로 재사용한다.",
+            "unit": "성분 LV",
+            "dedupe": "원래 카테고리 계산",
+            "usage": "derived",
+            "options": []
+          },
+          {
+            "id": "deploy.lv",
+            "label": "운영 배포 LV",
+            "description": "운영 배포 카테고리의 레포 수와 기간에서 계산한 LV를 재사용한다.",
+            "unit": "성분 LV",
+            "dedupe": "원래 카테고리 계산",
+            "usage": "derived",
+            "options": []
+          },
+          {
+            "id": "backend.extras",
+            "label": "부가 기술 영역",
+            "description": "게이트 통과 레포에서 사용한 부가 영역을 기록한다.",
+            "unit": "영역",
+            "dedupe": "같은 영역",
+            "usage": "supplemental",
+            "options": []
+          },
+          {
+            "id": "backend.extras.EXT1",
+            "label": "파일 저장소",
+            "description": "서버 코드의 실제 호출 또는 활성화 설정을 확인한다.",
+            "unit": "영역",
+            "dedupe": "같은 영역",
+            "usage": "supplemental",
+            "options": [
+              {
+                "id": "EXT.area",
+                "label": "파일 저장소",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "active_use", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["active_use"]
+              }
+            ],
+            "parentId": "backend.extras"
+          },
+          {
+            "id": "backend.extras.EXT2",
+            "label": "실시간 통신",
+            "description": "서버 코드의 실제 호출 또는 활성화 설정을 확인한다.",
+            "unit": "영역",
+            "dedupe": "같은 영역",
+            "usage": "supplemental",
+            "options": [
+              {
+                "id": "EXT.area",
+                "label": "실시간 통신",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "active_use", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["active_use"]
+              }
+            ],
+            "parentId": "backend.extras"
+          },
+          {
+            "id": "backend.extras.EXT3",
+            "label": "API 문서",
+            "description": "서버 코드의 실제 호출 또는 활성화 설정을 확인한다.",
+            "unit": "영역",
+            "dedupe": "같은 영역",
+            "usage": "supplemental",
+            "options": [
+              {
+                "id": "EXT.area",
+                "label": "API 문서",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "active_use", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["active_use"]
+              }
+            ],
+            "parentId": "backend.extras"
+          },
+          {
+            "id": "backend.extras.EXT4",
+            "label": "소셜 로그인",
+            "description": "서버 코드의 실제 호출 또는 활성화 설정을 확인한다.",
+            "unit": "영역",
+            "dedupe": "같은 영역",
+            "usage": "supplemental",
+            "options": [
+              {
+                "id": "EXT.area",
+                "label": "소셜 로그인",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "active_use", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["active_use"]
+              }
+            ],
+            "parentId": "backend.extras"
+          }
+        ]
+      },
+      {
+        "code": "E",
+        "label": "데이터 엔지니어",
+        "variables": [
+          {
+            "id": "dataeng.dags",
+            "label": "DAG 수",
+            "description": "실제 DAG 정의와 본인 변경 근거를 확인한다.",
+            "unit": "DAG",
+            "dedupe": "같은 사람의 DAG ID. ID가 없으면 프로젝트·파일·정의 위치",
+            "usage": "score",
+            "options": [
+              {
+                "id": "de.dag_count",
+                "label": "DAG 정의",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "dags", "type": "unitList", "required": true, "allowed": {"anchorKind": "dag", "min": 1, "max": 32}}],
+                "requiredFactKinds": ["dag"]
+              }
+            ]
+          },
+          {"id": "dataeng.period", "label": "활동 기간", "description": "데이터 엔지니어 코드에 남긴 본인 변경 기간을 합친다.", "unit": "일", "dedupe": "겹치는 활동 기간", "usage": "score", "options": []},
+          {
+            "id": "dataeng.py_sql",
+            "label": "Python·SQL 사용",
+            "description": "본인 데이터 처리에서 사용한 언어를 기록한다.",
+            "unit": "언어",
+            "dedupe": "같은 언어",
+            "usage": "supplemental",
+            "options": [
+              {
+                "id": "de.sql_use",
+                "label": "SQL 사용",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "sql_use", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["sql_use"]
+              }
+            ]
+          },
+          {
+            "id": "dataeng.extras",
+            "label": "부가 기술",
+            "description": "데이터 처리에 실제 사용한 부가 기술을 기록한다.",
+            "unit": "기술",
+            "dedupe": "같은 기술",
+            "usage": "supplemental",
+            "options": [
+              {
+                "id": "de.extra_use",
+                "label": "데이터 처리 기술",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "technology", "type": "enum", "required": true, "allowed": ["Spark", "Kafka", "dbt", "Databricks", "Snowflake", "BigQuery", "Iceberg", "Hadoop"]}],
+                "requiredFactKinds": ["active_use"]
+              }
+            ]
+          },
+          {
+            "id": "stats.tech_records",
+            "label": "기술별 사용 기록",
+            "description": "Airflow와 데이터 처리 부가 기술이 확인된 레포를 기술별 계산에 쓴다.",
+            "unit": "레포별 기술",
+            "dedupe": "레포·기술",
+            "usage": "posting",
+            "options": []
+          }
+        ]
+      },
+      {
+        "code": "D",
+        "label": "데이터베이스",
+        "variables": [
+          {
+            "id": "database.depth",
+            "label": "DB 깊이",
+            "description": "조건을 충족한 깊이 중 가장 높은 단계를 사용한다.",
+            "unit": "깊이 조건",
+            "dedupe": "같은 깊이",
+            "usage": "score",
+            "options": [
+              {
+                "id": "db.depth.unruled",
+                "label": "DB 사용 기준",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "operations",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "db_operation", "min": 1, "max": 32, "enums": {"criterion": ["connection", "table_design", "index", "transaction", "tuning"]}}
+                  }
+                ],
+                "requiredFactKinds": ["db_operation"],
+                "conditionalFactKinds": {"operations.criterion:tuning": ["tuning", "scope_coverage"]}
+              },
+              {
+                "id": "db.tx.ambiguous",
+                "label": "같은 트랜잭션에 묶인 쓰기",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "transaction", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["transaction", "db_write"]
+              },
+              {
+                "id": "db.tuning.prisma_list",
+                "label": "관계 목록 조회 최적화",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "list_query", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["list_query", "tuning", "scope_coverage"]
+              },
+              {
+                "id": "db.tuning.docdb",
+                "label": "관계 목록 조회 최적화",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "list_query", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["list_query", "tuning", "scope_coverage"]
+              }
+            ]
+          },
+          {
+            "id": "database.tables",
+            "label": "설계 테이블",
+            "description": "본인이 정의한 테이블이나 컬렉션 스키마를 확인한다.",
+            "unit": "테이블",
+            "dedupe": "프로젝트 안의 정규 테이블 정의",
+            "usage": "score",
+            "options": [
+              {
+                "id": "db.tables.unruled",
+                "label": "테이블 정의",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "tables", "type": "unitList", "required": true, "allowed": {"anchorKind": "table", "min": 1, "max": 32}}],
+                "requiredFactKinds": ["table"]
+              }
+            ]
+          },
+          {"id": "database.period", "label": "DB 활동 기간", "description": "본인의 DB 변경 기록으로 활동 기간을 잰다.", "unit": "일", "dedupe": "겹치는 활동 기간", "usage": "score", "options": []},
+          {
+            "id": "database.extras",
+            "label": "부가 DB 기술",
+            "description": "주 DB 이외에 실제 사용하는 데이터베이스를 기록한다.",
+            "unit": "기술",
+            "dedupe": "같은 부가 DB",
+            "usage": "supplemental",
+            "options": [
+              {
+                "id": "db.extras.trace",
+                "label": "부가 DB 사용",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "active_use", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["active_use"]
+              }
+            ]
+          },
+          {
+            "id": "database.posting_db",
+            "label": "공고 DB 매칭 재료",
+            "description": "사용이 확인된 데이터베이스 이름을 기록한다.",
+            "unit": "기술",
+            "dedupe": "같은 DB 이름",
+            "usage": "posting",
+            "options": []
+          }
+        ]
+      },
+      {
+        "code": "F",
+        "label": "프론트엔드 앱",
+        "variables": [
+          {
+            "id": "api_calls",
+            "label": "API 연동",
+            "description": "화면에서 실제 전송한 요청을 프로젝트별로 모은다.",
+            "unit": "요청",
+            "dedupe": "프로젝트·메서드·정규 경로 또는 SDK·대상·동작",
+            "usage": "score",
+            "options": [
+              {
+                "id": "fe.api_url",
+                "label": "화면 API 요청",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "routes",
+                    "type": "routeList",
+                    "required": false,
+                    "allowed": {"anchorKind": "request", "min": 1, "max": 1, "enums": {"method": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]}}
+                  },
+                  {
+                    "key": "baas",
+                    "type": "unitList",
+                    "required": false,
+                    "allowed": {
+                      "anchorKind": "request",
+                      "min": 1,
+                      "max": 1,
+                      "enums": {
+                        "sdk": ["supabase", "firebase"],
+                        "operation": [
+                          "call",
+                          "copy",
+                          "createSignedUploadUrl",
+                          "createSignedUrl",
+                          "createSignedUrls",
+                          "delete",
+                          "download",
+                          "insert",
+                          "list",
+                          "move",
+                          "remove",
+                          "select",
+                          "update",
+                          "upload",
+                          "uploadToSignedUrl",
+                          "upsert",
+                          "add",
+                          "addDoc",
+                          "confirmPasswordReset",
+                          "createUserWithEmailAndPassword",
+                          "deleteDoc",
+                          "deleteObject",
+                          "deleteUser",
+                          "doc.add",
+                          "doc.delete",
+                          "doc.get",
+                          "doc.onSnapshot",
+                          "doc.set",
+                          "doc.update",
+                          "get",
+                          "getBlob",
+                          "getBytes",
+                          "getCountFromServer",
+                          "getDoc",
+                          "getDocFromServer",
+                          "getDocs",
+                          "getDocsFromServer",
+                          "getDownloadURL",
+                          "getMetadata",
+                          "listAll",
+                          "onChildAdded",
+                          "onChildChanged",
+                          "onChildRemoved",
+                          "onSnapshot",
+                          "onValue",
+                          "push",
+                          "reauthenticateWithCredential",
+                          "sendEmailVerification",
+                          "sendPasswordResetEmail",
+                          "set",
+                          "setDoc",
+                          "signInAnonymously",
+                          "signInWithCredential",
+                          "signInWithCustomToken",
+                          "signInWithEmailAndPassword",
+                          "signInWithPhoneNumber",
+                          "signInWithPopup",
+                          "signInWithRedirect",
+                          "signOut",
+                          "updateDoc",
+                          "updateEmail",
+                          "updatePassword",
+                          "updateProfile",
+                          "uploadBytes",
+                          "uploadBytesResumable",
+                          "uploadString",
+                          "verifyPasswordResetCode"
+                        ]
+                      },
+                      "identifiers": ["collection"],
+                      "targetIdentifier": "collection",
+                      "boundEnums": {"operation": "baasOperation"}
+                    }
+                  }
+                ],
+                "requiredFactKinds": ["request"],
+                "sdkOperations": {
+                  "supabase": [
+                    "call",
+                    "copy",
+                    "createSignedUploadUrl",
+                    "createSignedUrl",
+                    "createSignedUrls",
+                    "delete",
+                    "download",
+                    "insert",
+                    "list",
+                    "move",
+                    "remove",
+                    "select",
+                    "update",
+                    "upload",
+                    "uploadToSignedUrl",
+                    "upsert"
+                  ],
+                  "firebase": [
+                    "add",
+                    "addDoc",
+                    "call",
+                    "confirmPasswordReset",
+                    "createUserWithEmailAndPassword",
+                    "delete",
+                    "deleteDoc",
+                    "deleteObject",
+                    "deleteUser",
+                    "doc.add",
+                    "doc.delete",
+                    "doc.get",
+                    "doc.onSnapshot",
+                    "doc.set",
+                    "doc.update",
+                    "get",
+                    "getBlob",
+                    "getBytes",
+                    "getCountFromServer",
+                    "getDoc",
+                    "getDocFromServer",
+                    "getDocs",
+                    "getDocsFromServer",
+                    "getDownloadURL",
+                    "getMetadata",
+                    "listAll",
+                    "onChildAdded",
+                    "onChildChanged",
+                    "onChildRemoved",
+                    "onSnapshot",
+                    "onValue",
+                    "push",
+                    "reauthenticateWithCredential",
+                    "remove",
+                    "sendEmailVerification",
+                    "sendPasswordResetEmail",
+                    "set",
+                    "setDoc",
+                    "signInAnonymously",
+                    "signInWithCredential",
+                    "signInWithCustomToken",
+                    "signInWithEmailAndPassword",
+                    "signInWithPhoneNumber",
+                    "signInWithPopup",
+                    "signInWithRedirect",
+                    "signOut",
+                    "update",
+                    "updateDoc",
+                    "updateEmail",
+                    "updatePassword",
+                    "updateProfile",
+                    "uploadBytes",
+                    "uploadBytesResumable",
+                    "uploadString",
+                    "verifyPasswordResetCode"
+                  ]
+                },
+                "sdkTargetOperations": {
+                  "supabase": {
+                    "collection": ["delete", "insert", "select", "update", "upsert"],
+                    "storage:": ["copy", "createSignedUploadUrl", "createSignedUrl", "createSignedUrls", "download", "list", "move", "remove", "update", "upload", "uploadToSignedUrl"],
+                    "rpc:": ["call"],
+                    "invoke:": ["call"],
+                    "auth": []
+                  },
+                  "firebase": {
+                    "collection": [
+                      "add",
+                      "addDoc",
+                      "delete",
+                      "deleteDoc",
+                      "doc.add",
+                      "doc.delete",
+                      "doc.get",
+                      "doc.onSnapshot",
+                      "doc.set",
+                      "doc.update",
+                      "get",
+                      "getCountFromServer",
+                      "getDoc",
+                      "getDocFromServer",
+                      "getDocs",
+                      "getDocsFromServer",
+                      "onSnapshot",
+                      "set",
+                      "setDoc",
+                      "update",
+                      "updateDoc"
+                    ],
+                    "auth": [
+                      "confirmPasswordReset",
+                      "createUserWithEmailAndPassword",
+                      "deleteUser",
+                      "reauthenticateWithCredential",
+                      "sendEmailVerification",
+                      "sendPasswordResetEmail",
+                      "signInAnonymously",
+                      "signInWithCredential",
+                      "signInWithCustomToken",
+                      "signInWithEmailAndPassword",
+                      "signInWithPhoneNumber",
+                      "signInWithPopup",
+                      "signInWithRedirect",
+                      "signOut",
+                      "updateEmail",
+                      "updatePassword",
+                      "updateProfile",
+                      "verifyPasswordResetCode"
+                    ],
+                    "storage": ["deleteObject", "getBlob", "getBytes", "getDownloadURL", "getMetadata", "listAll", "uploadBytes", "uploadBytesResumable", "uploadString"],
+                    "rtdb:": ["get", "onChildAdded", "onChildChanged", "onChildRemoved", "onValue", "push", "remove", "set", "update"],
+                    "functions:": ["call"]
+                  }
+                },
+                "excludedAuthOperations": ["getSession", "onAuthStateChange", "startAutoRefresh", "stopAutoRefresh"]
+              },
+              {
+                "id": "fe.api_file",
+                "label": "화면 API 요청",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "routes",
+                    "type": "routeList",
+                    "required": false,
+                    "allowed": {"anchorKind": "request", "min": 1, "max": 32, "enums": {"method": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]}}
+                  },
+                  {
+                    "key": "baas",
+                    "type": "unitList",
+                    "required": false,
+                    "allowed": {
+                      "anchorKind": "request",
+                      "min": 1,
+                      "max": 32,
+                      "enums": {
+                        "sdk": ["supabase", "firebase"],
+                        "operation": [
+                          "call",
+                          "copy",
+                          "createSignedUploadUrl",
+                          "createSignedUrl",
+                          "createSignedUrls",
+                          "delete",
+                          "download",
+                          "insert",
+                          "list",
+                          "move",
+                          "remove",
+                          "select",
+                          "update",
+                          "upload",
+                          "uploadToSignedUrl",
+                          "upsert",
+                          "add",
+                          "addDoc",
+                          "confirmPasswordReset",
+                          "createUserWithEmailAndPassword",
+                          "deleteDoc",
+                          "deleteObject",
+                          "deleteUser",
+                          "doc.add",
+                          "doc.delete",
+                          "doc.get",
+                          "doc.onSnapshot",
+                          "doc.set",
+                          "doc.update",
+                          "get",
+                          "getBlob",
+                          "getBytes",
+                          "getCountFromServer",
+                          "getDoc",
+                          "getDocFromServer",
+                          "getDocs",
+                          "getDocsFromServer",
+                          "getDownloadURL",
+                          "getMetadata",
+                          "listAll",
+                          "onChildAdded",
+                          "onChildChanged",
+                          "onChildRemoved",
+                          "onSnapshot",
+                          "onValue",
+                          "push",
+                          "reauthenticateWithCredential",
+                          "sendEmailVerification",
+                          "sendPasswordResetEmail",
+                          "set",
+                          "setDoc",
+                          "signInAnonymously",
+                          "signInWithCredential",
+                          "signInWithCustomToken",
+                          "signInWithEmailAndPassword",
+                          "signInWithPhoneNumber",
+                          "signInWithPopup",
+                          "signInWithRedirect",
+                          "signOut",
+                          "updateDoc",
+                          "updateEmail",
+                          "updatePassword",
+                          "updateProfile",
+                          "uploadBytes",
+                          "uploadBytesResumable",
+                          "uploadString",
+                          "verifyPasswordResetCode"
+                        ]
+                      },
+                      "identifiers": ["collection"],
+                      "targetIdentifier": "collection",
+                      "boundEnums": {"operation": "baasOperation"}
+                    }
+                  }
+                ],
+                "requiredFactKinds": ["request"],
+                "sdkOperations": {
+                  "supabase": [
+                    "call",
+                    "copy",
+                    "createSignedUploadUrl",
+                    "createSignedUrl",
+                    "createSignedUrls",
+                    "delete",
+                    "download",
+                    "insert",
+                    "list",
+                    "move",
+                    "remove",
+                    "select",
+                    "update",
+                    "upload",
+                    "uploadToSignedUrl",
+                    "upsert"
+                  ],
+                  "firebase": [
+                    "add",
+                    "addDoc",
+                    "call",
+                    "confirmPasswordReset",
+                    "createUserWithEmailAndPassword",
+                    "delete",
+                    "deleteDoc",
+                    "deleteObject",
+                    "deleteUser",
+                    "doc.add",
+                    "doc.delete",
+                    "doc.get",
+                    "doc.onSnapshot",
+                    "doc.set",
+                    "doc.update",
+                    "get",
+                    "getBlob",
+                    "getBytes",
+                    "getCountFromServer",
+                    "getDoc",
+                    "getDocFromServer",
+                    "getDocs",
+                    "getDocsFromServer",
+                    "getDownloadURL",
+                    "getMetadata",
+                    "listAll",
+                    "onChildAdded",
+                    "onChildChanged",
+                    "onChildRemoved",
+                    "onSnapshot",
+                    "onValue",
+                    "push",
+                    "reauthenticateWithCredential",
+                    "remove",
+                    "sendEmailVerification",
+                    "sendPasswordResetEmail",
+                    "set",
+                    "setDoc",
+                    "signInAnonymously",
+                    "signInWithCredential",
+                    "signInWithCustomToken",
+                    "signInWithEmailAndPassword",
+                    "signInWithPhoneNumber",
+                    "signInWithPopup",
+                    "signInWithRedirect",
+                    "signOut",
+                    "update",
+                    "updateDoc",
+                    "updateEmail",
+                    "updatePassword",
+                    "updateProfile",
+                    "uploadBytes",
+                    "uploadBytesResumable",
+                    "uploadString",
+                    "verifyPasswordResetCode"
+                  ]
+                },
+                "sdkTargetOperations": {
+                  "supabase": {
+                    "collection": ["delete", "insert", "select", "update", "upsert"],
+                    "storage:": ["copy", "createSignedUploadUrl", "createSignedUrl", "createSignedUrls", "download", "list", "move", "remove", "update", "upload", "uploadToSignedUrl"],
+                    "rpc:": ["call"],
+                    "invoke:": ["call"],
+                    "auth": []
+                  },
+                  "firebase": {
+                    "collection": [
+                      "add",
+                      "addDoc",
+                      "delete",
+                      "deleteDoc",
+                      "doc.add",
+                      "doc.delete",
+                      "doc.get",
+                      "doc.onSnapshot",
+                      "doc.set",
+                      "doc.update",
+                      "get",
+                      "getCountFromServer",
+                      "getDoc",
+                      "getDocFromServer",
+                      "getDocs",
+                      "getDocsFromServer",
+                      "onSnapshot",
+                      "set",
+                      "setDoc",
+                      "update",
+                      "updateDoc"
+                    ],
+                    "auth": [
+                      "confirmPasswordReset",
+                      "createUserWithEmailAndPassword",
+                      "deleteUser",
+                      "reauthenticateWithCredential",
+                      "sendEmailVerification",
+                      "sendPasswordResetEmail",
+                      "signInAnonymously",
+                      "signInWithCredential",
+                      "signInWithCustomToken",
+                      "signInWithEmailAndPassword",
+                      "signInWithPhoneNumber",
+                      "signInWithPopup",
+                      "signInWithRedirect",
+                      "signOut",
+                      "updateEmail",
+                      "updatePassword",
+                      "updateProfile",
+                      "verifyPasswordResetCode"
+                    ],
+                    "storage": ["deleteObject", "getBlob", "getBytes", "getDownloadURL", "getMetadata", "listAll", "uploadBytes", "uploadBytesResumable", "uploadString"],
+                    "rtdb:": ["get", "onChildAdded", "onChildChanged", "onChildRemoved", "onValue", "push", "remove", "set", "update"],
+                    "functions:": ["call"]
+                  }
+                },
+                "excludedAuthOperations": ["getSession", "onAuthStateChange", "startAutoRefresh", "stopAutoRefresh"]
+              }
+            ]
+          },
+          {
+            "id": "data_io",
+            "label": "데이터 송수신",
+            "description": "같은 API 호출에 로딩 표시와 사용자에게 보이는 오류 또는 재시도 처리가 있다.",
+            "unit": "API",
+            "dedupe": "같은 프로젝트의 API 키",
+            "usage": "score",
+            "options": [
+              {
+                "id": "fe.data_io",
+                "label": "요청·로딩·오류의 연결",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "requests", "type": "unitList", "required": true, "allowed": {"anchorKind": "request", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["request", "loading", "error_ui"]
+              }
+            ]
+          },
+          {
+            "id": "events",
+            "label": "이벤트 처리",
+            "description": "실제 등록된 처리 함수나 인라인 핸들러를 센다.",
+            "unit": "핸들러",
+            "dedupe": "프로젝트의 같은 처리 함수 또는 인라인 등록",
+            "usage": "score",
+            "options": [
+              {
+                "id": "fe.events_file",
+                "label": "이벤트 등록",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "events", "type": "unitList", "required": true, "allowed": {"anchorKind": "event", "min": 1, "max": 32}}],
+                "requiredFactKinds": ["event"]
+              }
+            ]
+          },
+          {"id": "ui_tech", "label": "화면 기술", "description": "화면 구현에 쓴 언어·스타일 기술을 기록한다.", "unit": "기술", "dedupe": "같은 기술", "usage": "supplemental", "options": []}
+        ]
+      },
+      {
+        "code": "A",
+        "label": "AI 기술",
+        "variables": [
+          {
+            "id": "ai.integrations",
+            "label": "AI 연동",
+            "description": "본인이 실제로 호출한 제공자와 API 종류를 확인한다.",
+            "unit": "제공자·종류",
+            "dedupe": "같은 제공자와 API 종류 쌍",
+            "usage": "score",
+            "options": [
+              {
+                "id": "ai.integration",
+                "label": "AI 호출 제공자와 종류",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "integrations",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {
+                      "anchorKind": "ai_call",
+                      "min": 1,
+                      "max": 32,
+                      "enums": {
+                        "provider": [
+                          "AWS Bedrock",
+                          "Anthropic",
+                          "Cohere",
+                          "DeepFace(로컬)",
+                          "DeepSeek",
+                          "EasyOCR(로컬)",
+                          "ElevenLabs",
+                          "Gemini",
+                          "Google Cloud NL",
+                          "Google Cloud Speech",
+                          "Google Cloud TTS",
+                          "Google Cloud Vision",
+                          "Groq",
+                          "Hugging Face API",
+                          "Hugging Face(로컬)",
+                          "HyperCLOVA X",
+                          "Instructor(LLM)",
+                          "Kakao Brain",
+                          "LangChain4j",
+                          "LiteLLM",
+                          "LlamaIndex",
+                          "ML Kit(로컬)",
+                          "MediaPipe(로컬)",
+                          "Mistral",
+                          "Naver Clova AI",
+                          "ONNX(로컬)",
+                          "Ollama",
+                          "OpenAI",
+                          "OpenRouter",
+                          "Perplexity",
+                          "Replicate",
+                          "Spring AI",
+                          "Stability",
+                          "TensorFlow Lite(로컬)",
+                          "TensorFlow.js(로컬)",
+                          "Tesseract(로컬)",
+                          "Together",
+                          "Upstage",
+                          "Vercel AI SDK",
+                          "Whisper(로컬)",
+                          "YOLO(로컬)",
+                          "face-api(로컬)",
+                          "pyannote(로컬)",
+                          "xAI"
+                        ],
+                        "kind": [
+                          "chat",
+                          "embedding",
+                          "fine-tuning",
+                          "image-generation",
+                          "model-inference",
+                          "model-run",
+                          "moderation",
+                          "nlp",
+                          "realtime",
+                          "rerank",
+                          "speech",
+                          "speech-to-text",
+                          "text-to-speech",
+                          "vision"
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "requiredFactKinds": ["ai_call"]
+              }
+            ]
+          },
+          {
+            "id": "ai.techniques",
+            "label": "AI 기법",
+            "description": "본인 구현에서 확인된 LLM·ML 기법의 기존 단계를 적용한다.",
+            "unit": "기법",
+            "dedupe": "같은 기법",
+            "usage": "score",
+            "options": [
+              {
+                "id": "ai.technique.rag",
+                "label": "RAG(검색한 문서를 프롬프트에 넣어 생성)",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "techniques", "type": "unitList", "required": true, "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["rag"]}}}],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.embedding_search",
+                "label": "임베딩 검색(벡터 저장·유사도 검색)",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["embedding_search"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.tool_calling",
+                "label": "도구 호출(function calling)",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["tool_calling"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.agent",
+                "label": "에이전트(여러 단계 도구 루프)",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "techniques", "type": "unitList", "required": true, "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["agent"]}}}],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.mcp",
+                "label": "MCP 서버·클라이언트",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "techniques", "type": "unitList", "required": true, "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["mcp"]}}}],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.structured_output",
+                "label": "구조화 출력(JSON 스키마·파서)",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["structured_output"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.prompt_template",
+                "label": "프롬프트 템플릿 관리",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["prompt_template"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.prompt_chain",
+                "label": "프롬프트 체인(앞 LLM 결과를 다음 LLM 입력으로)",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["prompt_chain"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.llm_eval",
+                "label": "LLM 평가",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "techniques", "type": "unitList", "required": true, "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["llm_eval"]}}}],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.fine_tuning",
+                "label": "LLM 미세 조정",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["fine_tuning"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.model_training",
+                "label": "ML 모델 학습",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["model_training"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.data_split",
+                "label": "데이터 나누기",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {"key": "techniques", "type": "unitList", "required": true, "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["data_split"]}}}
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.preprocess_pipeline",
+                "label": "전처리 파이프라인",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["preprocess_pipeline"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.hyperparam_search",
+                "label": "하이퍼파라미터 탐색",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["hyperparam_search"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.cross_validation",
+                "label": "교차 검증",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["cross_validation"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.transfer_learning",
+                "label": "전이 학습",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["transfer_learning"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.eval_metrics",
+                "label": "평가 지표",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["eval_metrics"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.model_save",
+                "label": "모델 저장",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {"key": "techniques", "type": "unitList", "required": true, "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["model_save"]}}}
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.serving",
+                "label": "모델 서빙(학습 모델을 API·화면에서 추론)",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "techniques", "type": "unitList", "required": true, "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["serving"]}}}],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.data_versioning",
+                "label": "데이터 버전 관리(DVC 등)",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {"anchorKind": "technique", "min": 1, "max": 32, "enums": {"technique": ["data_versioning"]}}
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              },
+              {
+                "id": "ai.technique.any",
+                "label": "구현된 AI 기법",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [
+                  {
+                    "key": "techniques",
+                    "type": "unitList",
+                    "required": true,
+                    "allowed": {
+                      "anchorKind": "technique",
+                      "min": 1,
+                      "max": 32,
+                      "enums": {
+                        "technique": [
+                          "rag",
+                          "embedding_search",
+                          "tool_calling",
+                          "agent",
+                          "mcp",
+                          "structured_output",
+                          "prompt_template",
+                          "prompt_chain",
+                          "llm_eval",
+                          "fine_tuning",
+                          "model_training",
+                          "data_split",
+                          "preprocess_pipeline",
+                          "hyperparam_search",
+                          "cross_validation",
+                          "transfer_learning",
+                          "eval_metrics",
+                          "model_save",
+                          "serving",
+                          "data_versioning"
+                        ]
+                      }
+                    }
+                  }
+                ],
+                "requiredFactKinds": ["technique"]
+              }
+            ]
+          },
+          {
+            "id": "ai.features",
+            "label": "AI 기능",
+            "description": "사용자 진입점이 AI 호출 결과를 쓰는지 확인한다.",
+            "unit": "진입점",
+            "dedupe": "같은 프로젝트의 사용자 진입점",
+            "usage": "score",
+            "options": [
+              {
+                "id": "ai.feature",
+                "label": "AI 호출과 진입점",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "features", "type": "unitList", "required": true, "allowed": {"anchorKind": "entrypoint", "min": 1, "max": 32}}],
+                "requiredFactKinds": ["entrypoint", "ai_call"]
+              }
+            ]
+          },
+          {
+            "id": "ai.verified_prs",
+            "label": "검증된 AI PR",
+            "description": "현재 서비스 기준은 본인 PR의 분석 브랜치 머지와 AI 작성 근거다. 리뷰 승인 여부는 미검증이다.",
+            "unit": "PR",
+            "dedupe": "같은 레포의 같은 PR",
+            "usage": "posting",
+            "options": [
+              {
+                "id": "ai.pr",
+                "label": "AI 도구와 PR 검증",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "prs", "type": "unitList", "required": true, "allowed": {"anchorKind": "pull_request", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["pull_request", "ai_activity", "merged_commit"]
+              }
+            ]
+          },
+          {
+            "id": "ai.tool_trace",
+            "label": "AI 도구 사용 흔적",
+            "description": "본인 활동에 연결된 도구 흔적을 공고별 AI 도구 판정에 쓴다.",
+            "unit": "사용 여부",
+            "dedupe": "도구 사용 여부",
+            "usage": "posting",
+            "options": [
+              {
+                "id": "ai.tool_trace",
+                "label": "본인 AI 도구 활동",
+                "verdicts": ["accept", "fail", "needs_evidence"],
+                "semanticFields": [{"key": "units", "type": "unitList", "required": true, "allowed": {"anchorKind": "ai_activity", "min": 1, "max": 1}}],
+                "requiredFactKinds": ["ai_activity"]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "observations": [
+    {
+      "schema": "lv-review-observation/1",
+      "memberId": "11111111111111111111111111111111",
+      "jobId": "00000000-0000-4000-8000-000000000001",
+      "analyzedAt": "2026-11-29T00:00:00.000Z",
+      "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+      "ruleRevision": 0,
+      "summary": [
+        {"category": "L", "unknown": 0},
+        {"category": "O", "unknown": 0},
+        {"category": "B", "unknown": 0},
+        {"category": "E", "unknown": 0},
+        {"category": "D", "unknown": 0},
+        {"category": "F", "unknown": 1},
+        {"category": "A", "unknown": 0}
+      ],
+      "items": [
+        {
+          "itemId": "item-1",
+          "itemRevision": 1,
+          "category": "F",
+          "observedVariable": "api_calls",
+          "optionId": "fe.api_url",
+          "reason": "s5_pending",
+          "facts": [{"id": "fact-1", "kind": "request", "role": "call", "relation": "request_flow", "sourceRefIds": ["ref-1"]}],
+          "sourceRefs": [
+            {
+              "id": "ref-1",
+              "repoId": 900001,
+              "repoFullName": "fixture-example/sample-1",
+              "public": true,
+              "commit": "1111111111111111111111111111111111111111",
+              "path": "src/client.ts",
+              "start": 4,
+              "end": 8
+            },
+            {
+              "id": "config-ref-1",
+              "repoId": 900001,
+              "repoFullName": "fixture-example/sample-1",
+              "public": true,
+              "commit": "1111111111111111111111111111111111111111",
+              "path": "src/client.ts",
+              "start": 1,
+              "end": 2
+            }
+          ],
+          "context": {
+            "template": "fe.api_url",
+            "meterRevision": "fe.1",
+            "definitionRevision": "defs.1",
+            "evidenceRevision": "evidence.1",
+            "authorship": "verified_lines",
+            "analysisScope": "full",
+            "scopeDigest": "639211d3f8ce352b5169438186c2b4423edfffd8bb9f8d47d6d7e223e13b1a2c",
+            "complete": true,
+            "anchors": [
+              {
+                "kind": "request",
+                "role": "call",
+                "relation": "request_flow",
+                "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
+                "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
+                "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
+                "start": 4,
+                "end": 4
+              }
+            ],
+            "references": [
+              {
+                "kind": "config",
+                "role": "client_config",
+                "relation": "request_flow",
+                "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
+                "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
+                "digest": "6add23d03adf6c5dfc469ea401031bb3b5cf03a0c76ebee6265c7ab938858e9b",
+                "start": 1,
+                "end": 2
+              }
+            ]
+          },
+          "scope": "common",
+          "localUnits": [{"factId": "fact-1", "unitId": "unit-1", "repo": "repo-1", "project": "project-1"}]
+        }
+      ],
+      "applications": []
+    },
+    {
+      "schema": "lv-review-observation/1",
+      "memberId": "22222222222222222222222222222222",
+      "jobId": "00000000-0000-4000-8000-000000000002",
+      "analyzedAt": "2026-11-29T00:00:00.000Z",
+      "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+      "ruleRevision": 0,
+      "summary": [
+        {"category": "L", "unknown": 0},
+        {"category": "O", "unknown": 0},
+        {"category": "B", "unknown": 0},
+        {"category": "E", "unknown": 0},
+        {"category": "D", "unknown": 0},
+        {"category": "F", "unknown": 1},
+        {"category": "A", "unknown": 0}
+      ],
+      "items": [
+        {
+          "itemId": "item-2",
+          "itemRevision": 1,
+          "category": "F",
+          "observedVariable": "api_calls",
+          "optionId": "fe.api_url",
+          "reason": "s5_pending",
+          "facts": [{"id": "fact-2", "kind": "request", "role": "call", "relation": "request_flow", "sourceRefIds": ["ref-2"]}],
+          "sourceRefs": [
+            {
+              "id": "ref-2",
+              "repoId": 900002,
+              "repoFullName": "fixture-example/sample-2",
+              "public": true,
+              "commit": "2222222222222222222222222222222222222222",
+              "path": "src/client.ts",
+              "start": 4,
+              "end": 8
+            },
+            {
+              "id": "config-ref-2",
+              "repoId": 900002,
+              "repoFullName": "fixture-example/sample-2",
+              "public": true,
+              "commit": "2222222222222222222222222222222222222222",
+              "path": "src/client.ts",
+              "start": 1,
+              "end": 2
+            }
+          ],
+          "context": {
+            "template": "fe.api_url",
+            "meterRevision": "fe.1",
+            "definitionRevision": "defs.1",
+            "evidenceRevision": "evidence.1",
+            "authorship": "verified_lines",
+            "analysisScope": "full",
+            "scopeDigest": "639211d3f8ce352b5169438186c2b4423edfffd8bb9f8d47d6d7e223e13b1a2c",
+            "complete": true,
+            "anchors": [
+              {
+                "kind": "request",
+                "role": "call",
+                "relation": "request_flow",
+                "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
+                "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
+                "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
+                "start": 4,
+                "end": 4
+              }
+            ],
+            "references": [
+              {
+                "kind": "config",
+                "role": "client_config",
+                "relation": "request_flow",
+                "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
+                "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
+                "digest": "6add23d03adf6c5dfc469ea401031bb3b5cf03a0c76ebee6265c7ab938858e9b",
+                "start": 1,
+                "end": 2
+              }
+            ]
+          },
+          "scope": "common",
+          "localUnits": [{"factId": "fact-2", "unitId": "unit-2", "repo": "repo-2", "project": "project-2"}]
+        }
+      ],
+      "applications": []
+    }
+  ],
+  "request": {
+    "schema": "lv-review-request/1",
+    "requestId": "00000000-0000-4000-8000-000000000003",
+    "actor": "fixture-reviewer",
+    "namespaceKey": "119f116400d8645611cc1b5683344649c9ea4c4aab656645ad8a5491954676ba",
+    "submittedAt": "2026-11-29T00:00:00.000Z",
+    "command": {
+      "memberId": "11111111111111111111111111111111",
+      "jobId": "00000000-0000-4000-8000-000000000001",
+      "requestId": "00000000-0000-4000-8000-000000000003",
+      "action": "link",
+      "itemId": "item-1",
+      "expectedItemRevision": 1,
+      "expectedRuleRevision": 0,
+      "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+      "variableId": "api_calls",
+      "optionId": "fe.api_url",
+      "verdict": "accept",
+      "selectedFactIds": ["fact-1"],
+      "semantic": {"routes": [{"anchorFactId": "fact-1", "method": "GET", "path": "/items/{x}"}]}
+    }
+  },
+  "ledger": {
+    "schema": "lv-review-ledger/1",
+    "revision": 1,
+    "decisions": [
+      {
+        "decisionId": "decision-1",
+        "revision": 1,
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "actor": "fixture-reviewer",
+        "at": "2026-11-29T00:00:00.000Z",
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "itemId": "item-1",
+        "variableId": "api_calls",
+        "optionId": "fe.api_url",
+        "verdict": "accept",
+        "semantic": {"routes": [{"anchorFactId": "fact-1", "method": "GET", "path": "/items/{x}"}]},
+        "selectedFactIds": ["fact-1"],
+        "scope": "common",
+        "matcher": {
+          "contextKey": "e1082334c57e2894d481718c33aaeb0bb3c5e9568a955a7448906f2902ad0ba8",
+          "context": {
+            "template": "fe.api_url",
+            "meterRevision": "fe.1",
+            "definitionRevision": "defs.1",
+            "evidenceRevision": "evidence.1",
+            "authorship": "verified_lines",
+            "analysisScope": "full",
+            "scopeDigest": "639211d3f8ce352b5169438186c2b4423edfffd8bb9f8d47d6d7e223e13b1a2c",
+            "complete": true,
+            "anchors": [
+              {
+                "kind": "request",
+                "role": "call",
+                "relation": "request_flow",
+                "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
+                "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
+                "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
+                "start": 4,
+                "end": 4
+              }
+            ],
+            "references": [
+              {
+                "kind": "config",
+                "role": "client_config",
+                "relation": "request_flow",
+                "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
+                "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
+                "digest": "6add23d03adf6c5dfc469ea401031bb3b5cf03a0c76ebee6265c7ab938858e9b",
+                "start": 1,
+                "end": 2
+              }
+            ]
+          },
+          "selectedAnchors": [
+            {
+              "kind": "request",
+              "role": "call",
+              "relation": "request_flow",
+              "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
+              "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
+              "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
+              "start": 4,
+              "end": 4
+            }
+          ],
+          "semantic": {
+            "routes": [
+              {
+                "anchor": {
+                  "kind": "request",
+                  "role": "call",
+                  "relation": "request_flow",
+                  "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
+                  "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
+                  "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
+                  "start": 4,
+                  "end": 4
+                },
+                "method": "GET",
+                "path": "/items/{x}"
+              }
+            ]
+          }
+        },
+        "active": true,
+        "supersedes": null
+      }
+    ],
+    "receipts": {
+      "00000000-0000-4000-8000-000000000003": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "state": "saved",
+        "code": null,
+        "decisionId": "decision-1",
+        "revision": 1,
+        "targetJobId": "00000000-0000-4000-8000-000000000006",
+        "observedJobId": null,
+        "commandDigest": "67f1d85534fb85e268bea03c73c4d65096c6023cc7d7cd5ee33792252a435318"
+      }
+    }
+  },
+  "commands": [
+    {
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "api_calls",
+        "optionId": "fe.api_url",
+        "verdict": "accept",
+        "selectedFactIds": ["fact-1"],
+        "semantic": {"routes": [{"anchorFactId": "fact-1", "method": "GET", "path": "/items/{x}"}]}
+      },
+      "receipt": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "state": "received",
+        "code": null,
+        "decisionId": null,
+        "revision": null,
+        "targetJobId": null,
+        "observedJobId": null
+      }
+    },
+    {
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000004",
+        "action": "revoke",
+        "decisionId": "decision-1",
+        "expectedRuleRevision": 1
+      },
+      "receipt": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000004",
+        "state": "received",
+        "code": null,
+        "decisionId": null,
+        "revision": null,
+        "targetJobId": null,
+        "observedJobId": null
+      }
+    },
+    {
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000005",
+        "action": "reanalyse"
+      },
+      "receipt": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000005",
+        "state": "received",
+        "code": null,
+        "decisionId": null,
+        "revision": null,
+        "targetJobId": null,
+        "observedJobId": null
+      }
+    }
+  ],
+  "invalidCommands": [
+    {
+      "case": "incompatible_variable",
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "events",
+        "optionId": "fe.api_url",
+        "verdict": "accept",
+        "selectedFactIds": ["fact-1"],
+        "semantic": {"routes": [{"anchorFactId": "fact-1", "method": "GET", "path": "/items/{x}"}]}
+      }
+    },
+    {
+      "case": "missing_units",
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "api_calls",
+        "optionId": "fe.api_url",
+        "verdict": "accept",
+        "selectedFactIds": ["fact-1"],
+        "semantic": {}
+      }
+    },
+    {
+      "case": "foreign_anchor",
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "api_calls",
+        "optionId": "fe.api_url",
+        "verdict": "accept",
+        "selectedFactIds": ["fact-1"],
+        "semantic": {"routes": [{"anchorFactId": "fact-2", "method": "GET", "path": "/items"}]}
+      }
+    },
+    {
+      "case": "non_homogeneous_units",
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "api_calls",
+        "optionId": "fe.api_url",
+        "verdict": "accept",
+        "selectedFactIds": ["fact-1"],
+        "semantic": {"routes": [{"anchorFactId": "fact-1", "method": "GET", "path": "/items/{x}"}, {"anchorFactId": "fact-1", "provider": "OpenAI", "kind": "chat"}]}
+      }
+    },
+    {
+      "case": "method_out_of_range",
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "api_calls",
+        "optionId": "fe.api_url",
+        "verdict": "accept",
+        "selectedFactIds": ["fact-1"],
+        "semantic": {"routes": [{"anchorFactId": "fact-1", "method": "UNKNOWN", "path": "/items"}]}
+      }
+    },
+    {
+      "case": "final_lv",
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "api_calls",
+        "optionId": "fe.api_url",
+        "verdict": "accept",
+        "selectedFactIds": ["fact-1"],
+        "semantic": {"lv": 5}
+      }
+    },
+    {
+      "case": "unexpected_final_lv",
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "api_calls",
+        "optionId": "fe.api_url",
+        "verdict": "accept",
+        "selectedFactIds": ["fact-1"],
+        "semantic": {"routes": [{"anchorFactId": "fact-1", "method": "GET", "path": "/items/{x}"}]},
+        "lv": 5
+      }
+    }
+  ],
+  "negativeContexts": [
+    {
+      "case": "different_meter",
+      "context": {
+        "template": "fe.api_url",
+        "meterRevision": "fe.2",
+        "definitionRevision": "defs.1",
+        "evidenceRevision": "evidence.1",
+        "authorship": "verified_lines",
+        "analysisScope": "full",
+        "scopeDigest": "639211d3f8ce352b5169438186c2b4423edfffd8bb9f8d47d6d7e223e13b1a2c",
+        "complete": true,
+        "anchors": [
+          {
+            "kind": "request",
+            "role": "call",
+            "relation": "request_flow",
+            "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
+            "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
+            "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
+            "start": 4,
+            "end": 4
+          }
+        ],
+        "references": [
+          {
+            "kind": "config",
+            "role": "client_config",
+            "relation": "request_flow",
+            "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
+            "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
+            "digest": "6add23d03adf6c5dfc469ea401031bb3b5cf03a0c76ebee6265c7ab938858e9b",
+            "start": 1,
+            "end": 2
+          }
+        ]
+      },
+      "expectedKey": "c44ae506d742beee933ea0c0781a71d14807c4a699b9aa53f75b558917e0df6e"
+    },
+    {
+      "case": "unverified_author",
+      "context": {
+        "template": "fe.api_url",
+        "meterRevision": "fe.1",
+        "definitionRevision": "defs.1",
+        "evidenceRevision": "evidence.1",
+        "authorship": "unverified",
+        "analysisScope": "full",
+        "scopeDigest": "639211d3f8ce352b5169438186c2b4423edfffd8bb9f8d47d6d7e223e13b1a2c",
+        "complete": true,
+        "anchors": [
+          {
+            "kind": "request",
+            "role": "call",
+            "relation": "request_flow",
+            "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
+            "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
+            "digest": "7edb360f06acaef2cc80dba16cf563f199d347db4443da04da0c8173e3f9e4ed",
+            "start": 4,
+            "end": 4
+          }
+        ],
+        "references": [
+          {
+            "kind": "config",
+            "role": "client_config",
+            "relation": "request_flow",
+            "pathDigest": "14033ea30603b0aa08a4339b352f2e6b6a6fdd64cace10853ed46cfbd05f3427",
+            "sourceDigest": "ba8df55a7d5c3de90cea83d89ad4612cce846e63ca23bcebce761ba2b97598ba",
+            "digest": "6add23d03adf6c5dfc469ea401031bb3b5cf03a0c76ebee6265c7ab938858e9b",
+            "start": 1,
+            "end": 2
+          }
+        ]
+      },
+      "expectedKey": null
+    }
+  ],
+  "applications": [{"itemId": "item-2", "decisionId": "decision-1", "revision": 1, "source": "auto", "effect": "applied"}],
+  "semanticExamples": {
+    "API4.response_shape": {"shape": "fields"},
+    "fe.data_io": {"requests": [{"anchorFactId": "request-fact"}]},
+    "ai.integration": {"integrations": [{"anchorFactId": "call-fact", "provider": "OpenAI", "kind": "chat"}]}
+  },
+  "http": {
+    "memberPage": {
+      "offset": 0,
+      "pageSize": 20,
+      "total": 2,
+      "members": [
+        {
+          "memberId": "11111111111111111111111111111111",
+          "jobId": "00000000-0000-4000-8000-000000000001",
+          "label": "회원 1",
+          "analyzedAt": "2026-11-29T00:00:00.000Z",
+          "newAnalysisPending": false,
+          "detailAvailability": "available",
+          "counts": {"open": 1, "pending": 0, "needsEvidence": 0, "needsReanalysis": 0}
+        },
+        {
+          "memberId": "22222222222222222222222222222222",
+          "jobId": "00000000-0000-4000-8000-000000000002",
+          "label": "회원 2",
+          "analyzedAt": "2026-11-29T00:00:00.000Z",
+          "newAnalysisPending": false,
+          "detailAvailability": "available",
+          "counts": {"open": 1, "pending": 0, "needsEvidence": 0, "needsReanalysis": 0}
+        }
+      ]
+    },
+    "itemPage": {
+      "memberId": "11111111111111111111111111111111",
+      "jobId": "00000000-0000-4000-8000-000000000001",
+      "offset": 0,
+      "pageSize": 20,
+      "total": 1,
+      "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+      "ruleRevision": 0,
+      "detailAvailability": "available",
+      "summary": [
+        {"category": "L", "unknown": 0},
+        {"category": "O", "unknown": 0},
+        {"category": "B", "unknown": 0},
+        {"category": "E", "unknown": 0},
+        {"category": "D", "unknown": 0},
+        {"category": "F", "unknown": 1},
+        {"category": "A", "unknown": 0}
+      ],
+      "items": [{"itemId": "item-1", "itemRevision": 1, "category": "F", "state": "open", "reason": "s5_pending", "title": "화면 API 요청"}]
+    },
+    "legacyItemPage": {
+      "memberId": "11111111111111111111111111111111",
+      "jobId": "00000000-0000-4000-8000-000000000001",
+      "offset": 0,
+      "pageSize": 20,
+      "total": 0,
+      "catalogRevision": null,
+      "ruleRevision": 0,
+      "detailAvailability": "needsReanalysis",
+      "summary": [
+        {"category": "L", "unknown": 0},
+        {"category": "O", "unknown": 0},
+        {"category": "B", "unknown": 0},
+        {"category": "E", "unknown": 0},
+        {"category": "D", "unknown": 0},
+        {"category": "F", "unknown": 1},
+        {"category": "A", "unknown": 0}
+      ],
+      "items": []
+    },
+    "itemDetail": {
+      "memberId": "11111111111111111111111111111111",
+      "jobId": "00000000-0000-4000-8000-000000000001",
+      "itemId": "item-1",
+      "itemRevision": 1,
+      "category": "F",
+      "state": "open",
+      "reason": "s5_pending",
+      "title": "화면 API 요청",
+      "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+      "ruleRevision": 0,
+      "scope": "common",
+      "facts": [{"id": "fact-1", "kind": "request", "label": "요청 호출", "sourceRefIds": ["ref-1"]}],
+      "relations": [],
+      "sources": [
+        {"id": "ref-1", "label": "고정 커밋의 요청 근거", "url": "https://github.com/fixture-example/sample-1/blob/1111111111111111111111111111111111111111/src/client.ts#L4-L8"}
+      ],
+      "choices": [
+        {
+          "variableId": "api_calls",
+          "optionId": "fe.api_url",
+          "availability": "available",
+          "verdicts": ["accept", "fail", "needs_evidence"],
+          "semanticFields": [
+            {
+              "key": "routes",
+              "type": "routeList",
+              "required": false,
+              "allowed": {"anchorKind": "request", "min": 1, "max": 1, "enums": {"method": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]}}
+            },
+            {
+              "key": "baas",
+              "type": "unitList",
+              "required": false,
+              "allowed": {
+                "anchorKind": "request",
+                "min": 1,
+                "max": 1,
+                "enums": {
+                  "sdk": ["supabase", "firebase"],
+                  "operation": [
+                    "call",
+                    "copy",
+                    "createSignedUploadUrl",
+                    "createSignedUrl",
+                    "createSignedUrls",
+                    "delete",
+                    "download",
+                    "insert",
+                    "list",
+                    "move",
+                    "remove",
+                    "select",
+                    "update",
+                    "upload",
+                    "uploadToSignedUrl",
+                    "upsert",
+                    "add",
+                    "addDoc",
+                    "confirmPasswordReset",
+                    "createUserWithEmailAndPassword",
+                    "deleteDoc",
+                    "deleteObject",
+                    "deleteUser",
+                    "doc.add",
+                    "doc.delete",
+                    "doc.get",
+                    "doc.onSnapshot",
+                    "doc.set",
+                    "doc.update",
+                    "get",
+                    "getBlob",
+                    "getBytes",
+                    "getCountFromServer",
+                    "getDoc",
+                    "getDocFromServer",
+                    "getDocs",
+                    "getDocsFromServer",
+                    "getDownloadURL",
+                    "getMetadata",
+                    "listAll",
+                    "onChildAdded",
+                    "onChildChanged",
+                    "onChildRemoved",
+                    "onSnapshot",
+                    "onValue",
+                    "push",
+                    "reauthenticateWithCredential",
+                    "sendEmailVerification",
+                    "sendPasswordResetEmail",
+                    "set",
+                    "setDoc",
+                    "signInAnonymously",
+                    "signInWithCredential",
+                    "signInWithCustomToken",
+                    "signInWithEmailAndPassword",
+                    "signInWithPhoneNumber",
+                    "signInWithPopup",
+                    "signInWithRedirect",
+                    "signOut",
+                    "updateDoc",
+                    "updateEmail",
+                    "updatePassword",
+                    "updateProfile",
+                    "uploadBytes",
+                    "uploadBytesResumable",
+                    "uploadString",
+                    "verifyPasswordResetCode"
+                  ]
+                },
+                "identifiers": ["collection"],
+                "targetIdentifier": "collection",
+                "boundEnums": {"operation": "baasOperation"}
+              }
+            }
+          ],
+          "factIds": ["fact-1"]
+        }
+      ],
+      "history": []
+    },
+    "historyPage": {
+      "memberId": "11111111111111111111111111111111",
+      "jobId": "00000000-0000-4000-8000-000000000001",
+      "offset": 0,
+      "pageSize": 20,
+      "total": 1,
+      "events": [
+        {
+          "decisionId": "decision-1",
+          "revision": 1,
+          "at": "2026-11-29T00:00:00.000Z",
+          "jobId": "00000000-0000-4000-8000-000000000001",
+          "itemId": "item-1",
+          "category": "F",
+          "variableId": "api_calls",
+          "source": "admin",
+          "state": "saved",
+          "action": "link",
+          "canRevoke": true
+        }
+      ]
+    },
+    "receipt": {
+      "memberId": "11111111111111111111111111111111",
+      "jobId": "00000000-0000-4000-8000-000000000001",
+      "requestId": "00000000-0000-4000-8000-000000000003",
+      "state": "received",
+      "code": null,
+      "decisionId": null,
+      "revision": null,
+      "targetJobId": null,
+      "observedJobId": null
+    }
+  },
+  "optionCases": [
+    {
+      "case": "api7_verified_absence",
+      "item": {
+        "itemId": "item-1",
+        "itemRevision": 1,
+        "category": "B",
+        "observedVariable": "backend.api.API7",
+        "optionId": "API7.external_call",
+        "reason": "s5_pending",
+        "facts": [
+          {"id": "f0", "kind": "external_call", "role": "external_call", "relation": "example_unit", "sourceRefIds": ["ref-1"]},
+          {"id": "f1", "kind": "timeout_absent", "role": "timeout_absent", "relation": "example_unit", "sourceRefIds": ["ref-1"]},
+          {"id": "f2", "kind": "failure_handler", "role": "failure_handler", "relation": "example_unit", "sourceRefIds": ["ref-1"]}
+        ],
+        "sourceRefs": [
+          {
+            "id": "ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 4,
+            "end": 8
+          },
+          {
+            "id": "config-ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 1,
+            "end": 2
+          }
+        ],
+        "context": null,
+        "scope": "individual",
+        "localUnits": [{"factId": "f0", "unitId": "example-unit", "repo": "repo-1", "project": "project-1"}]
+      },
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "backend.api.API7",
+        "optionId": "API7.external_call",
+        "verdict": "fail",
+        "selectedFactIds": ["f0", "f1", "f2"],
+        "semantic": {"callType": "external", "timeout": "no", "failureHandling": "yes"}
+      },
+      "valid": true
+    },
+    {
+      "case": "api7_incomplete",
+      "item": {
+        "itemId": "item-1",
+        "itemRevision": 1,
+        "category": "B",
+        "observedVariable": "backend.api.API7",
+        "optionId": "API7.external_call",
+        "reason": "s5_pending",
+        "facts": [{"id": "f0", "kind": "external_call", "role": "external_call", "relation": "example_unit", "sourceRefIds": ["ref-1"]}],
+        "sourceRefs": [
+          {
+            "id": "ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 4,
+            "end": 8
+          },
+          {
+            "id": "config-ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 1,
+            "end": 2
+          }
+        ],
+        "context": null,
+        "scope": "individual",
+        "localUnits": [{"factId": "f0", "unitId": "example-unit", "repo": "repo-1", "project": "project-1"}]
+      },
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "backend.api.API7",
+        "optionId": "API7.external_call",
+        "verdict": "fail",
+        "selectedFactIds": ["f0"],
+        "semantic": {"callType": "external", "timeout": "no", "failureHandling": "yes"}
+      },
+      "valid": false
+    },
+    {
+      "case": "api8_active_external",
+      "item": {
+        "itemId": "item-1",
+        "itemRevision": 1,
+        "category": "B",
+        "observedVariable": "backend.api.API8",
+        "optionId": "API8.cache",
+        "reason": "s5_pending",
+        "facts": [
+          {"id": "f0", "kind": "cache", "role": "cache", "relation": "example_unit", "sourceRefIds": ["ref-1"]},
+          {"id": "f1", "kind": "expiry", "role": "expiry", "relation": "example_unit", "sourceRefIds": ["ref-1"]},
+          {"id": "f2", "kind": "activation", "role": "activation", "relation": "example_unit", "sourceRefIds": ["ref-1"]}
+        ],
+        "sourceRefs": [
+          {
+            "id": "ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 4,
+            "end": 8
+          },
+          {
+            "id": "config-ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 1,
+            "end": 2
+          }
+        ],
+        "context": null,
+        "scope": "individual",
+        "localUnits": [{"factId": "f0", "unitId": "example-unit", "repo": "repo-1", "project": "project-1"}]
+      },
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "backend.api.API8",
+        "optionId": "API8.cache",
+        "verdict": "accept",
+        "selectedFactIds": ["f0", "f1", "f2"],
+        "semantic": {"cacheType": "external", "units": [{"anchorFactId": "f0"}]}
+      },
+      "valid": true
+    },
+    {
+      "case": "api8_missing_invalidation",
+      "item": {
+        "itemId": "item-1",
+        "itemRevision": 1,
+        "category": "B",
+        "observedVariable": "backend.api.API8",
+        "optionId": "API8.cache",
+        "reason": "s5_pending",
+        "facts": [
+          {"id": "f0", "kind": "cache", "role": "cache", "relation": "example_unit", "sourceRefIds": ["ref-1"]},
+          {"id": "f1", "kind": "expiry", "role": "expiry", "relation": "example_unit", "sourceRefIds": ["ref-1"]},
+          {"id": "f2", "kind": "activation", "role": "activation", "relation": "example_unit", "sourceRefIds": ["ref-1"]}
+        ],
+        "sourceRefs": [
+          {
+            "id": "ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 4,
+            "end": 8
+          },
+          {
+            "id": "config-ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 1,
+            "end": 2
+          }
+        ],
+        "context": null,
+        "scope": "individual",
+        "localUnits": [{"factId": "f0", "unitId": "example-unit", "repo": "repo-1", "project": "project-1"}]
+      },
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "backend.api.API8",
+        "optionId": "API8.cache",
+        "verdict": "accept",
+        "selectedFactIds": ["f0", "f1", "f2"],
+        "semantic": {"cacheType": "db", "units": [{"anchorFactId": "f0"}]}
+      },
+      "valid": false
+    },
+    {
+      "case": "db_tuning_coverage",
+      "item": {
+        "itemId": "item-1",
+        "itemRevision": 1,
+        "category": "D",
+        "observedVariable": "database.depth",
+        "optionId": "db.depth.unruled",
+        "reason": "s5_pending",
+        "facts": [
+          {"id": "f0", "kind": "db_operation", "role": "db_operation", "relation": "example_unit", "sourceRefIds": ["ref-1"]},
+          {"id": "f1", "kind": "tuning", "role": "tuning", "relation": "example_unit", "sourceRefIds": ["ref-1"]},
+          {"id": "f2", "kind": "scope_coverage", "role": "scope_coverage", "relation": "example_unit", "sourceRefIds": ["ref-1"]}
+        ],
+        "sourceRefs": [
+          {
+            "id": "ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 4,
+            "end": 8
+          },
+          {
+            "id": "config-ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 1,
+            "end": 2
+          }
+        ],
+        "context": null,
+        "scope": "individual",
+        "localUnits": [{"factId": "f0", "unitId": "example-unit", "repo": "repo-1", "project": "project-1"}]
+      },
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "database.depth",
+        "optionId": "db.depth.unruled",
+        "verdict": "accept",
+        "selectedFactIds": ["f0", "f1", "f2"],
+        "semantic": {"operations": [{"anchorFactId": "f0", "criterion": "tuning"}]}
+      },
+      "valid": true
+    },
+    {
+      "case": "db_tuning_unverified",
+      "item": {
+        "itemId": "item-1",
+        "itemRevision": 1,
+        "category": "D",
+        "observedVariable": "database.depth",
+        "optionId": "db.depth.unruled",
+        "reason": "s5_pending",
+        "facts": [{"id": "f0", "kind": "db_operation", "role": "db_operation", "relation": "example_unit", "sourceRefIds": ["ref-1"]}],
+        "sourceRefs": [
+          {
+            "id": "ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 4,
+            "end": 8
+          },
+          {
+            "id": "config-ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 1,
+            "end": 2
+          }
+        ],
+        "context": null,
+        "scope": "individual",
+        "localUnits": [{"factId": "f0", "unitId": "example-unit", "repo": "repo-1", "project": "project-1"}]
+      },
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "database.depth",
+        "optionId": "db.depth.unruled",
+        "verdict": "accept",
+        "selectedFactIds": ["f0"],
+        "semantic": {"operations": [{"anchorFactId": "f0", "criterion": "tuning"}]}
+      },
+      "valid": false
+    },
+    {
+      "case": "firestore_get_count",
+      "item": {
+        "itemId": "item-1",
+        "itemRevision": 1,
+        "category": "F",
+        "observedVariable": "api_calls",
+        "optionId": "fe.api_url",
+        "reason": "s5_pending",
+        "facts": [{"id": "f0", "kind": "request", "role": "request", "relation": "example_unit", "sourceRefIds": ["ref-1"]}],
+        "sourceRefs": [
+          {
+            "id": "ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 4,
+            "end": 8
+          },
+          {
+            "id": "config-ref-1",
+            "repoId": 900001,
+            "repoFullName": "fixture-example/sample-1",
+            "public": true,
+            "commit": "1111111111111111111111111111111111111111",
+            "path": "src/client.ts",
+            "start": 1,
+            "end": 2
+          }
+        ],
+        "context": null,
+        "scope": "individual",
+        "localUnits": [{"factId": "f0", "unitId": "example-unit", "repo": "repo-1", "project": "project-1"}]
+      },
+      "command": {
+        "memberId": "11111111111111111111111111111111",
+        "jobId": "00000000-0000-4000-8000-000000000001",
+        "requestId": "00000000-0000-4000-8000-000000000003",
+        "action": "link",
+        "itemId": "item-1",
+        "expectedItemRevision": 1,
+        "expectedRuleRevision": 0,
+        "catalogRevision": "4b8727416407b7c2f4c9c7cc8cb298497bc03b9efb938e54875cc2cb48f3f585",
+        "variableId": "api_calls",
+        "optionId": "fe.api_url",
+        "verdict": "accept",
+        "selectedFactIds": ["f0"],
+        "semantic": {"baas": [{"anchorFactId": "f0", "sdk": "firebase", "collection": "items", "operation": "getCountFromServer"}]}
+      },
+      "valid": true
+    }
+  ]
+}

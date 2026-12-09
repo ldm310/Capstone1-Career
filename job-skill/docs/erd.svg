@@ -1,0 +1,470 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1860" height="1254" viewBox="0 0 1860 1254">
+<style>
+  text { font-family: "Malgun Gothic", "Apple SD Gothic Neo", Arial, sans-serif; fill: #1a1a1a; dominant-baseline: central; }
+  .title { font-size: 24px; font-weight: 700; }
+  .zt  { font-size: 15px; font-weight: 700; fill: #555; }
+  .tn  { font-size: 15px; font-weight: 700; }
+  .col { font-size: 13px; }
+  .hint { font-size: 11.5px; fill: #888; text-anchor: end; }
+  .key { font-size: 9.5px; font-weight: 700; text-anchor: middle; }
+  .lg  { font-size: 13px; }
+  .rel { fill: none; stroke: #1a1a1a; stroke-width: 1.3; }
+</style>
+<defs>
+<marker id="one" viewBox="-26 -9 28 18" refX="0" refY="0" markerWidth="28" markerHeight="18" markerUnits="userSpaceOnUse" orient="auto"><path d="M-6,-7 L-6,7 M-11,-7 L-11,7" stroke="#1a1a1a" stroke-width="1.3" fill="none"/></marker>
+<marker id="oneS" viewBox="-26 -9 28 18" refX="0" refY="0" markerWidth="28" markerHeight="18" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M-6,-7 L-6,7 M-11,-7 L-11,7" stroke="#1a1a1a" stroke-width="1.3" fill="none"/></marker>
+<marker id="zone" viewBox="-26 -9 28 18" refX="0" refY="0" markerWidth="28" markerHeight="18" markerUnits="userSpaceOnUse" orient="auto"><path d="M-6,-7 L-6,7" stroke="#1a1a1a" stroke-width="1.3" fill="none"/><circle cx="-15" cy="0" r="4" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/></marker>
+<marker id="zoneS" viewBox="-26 -9 28 18" refX="0" refY="0" markerWidth="28" markerHeight="18" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M-6,-7 L-6,7" stroke="#1a1a1a" stroke-width="1.3" fill="none"/><circle cx="-15" cy="0" r="4" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/></marker>
+<marker id="omany" viewBox="-26 -9 28 18" refX="0" refY="0" markerWidth="28" markerHeight="18" markerUnits="userSpaceOnUse" orient="auto"><path d="M-12,0 L0,-7 M-12,0 L0,0 M-12,0 L0,7" stroke="#1a1a1a" stroke-width="1.3" fill="none"/><path d="M-16,-7 L-16,7" stroke="#1a1a1a" stroke-width="1.3" fill="none"/></marker>
+<marker id="omanyS" viewBox="-26 -9 28 18" refX="0" refY="0" markerWidth="28" markerHeight="18" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M-12,0 L0,-7 M-12,0 L0,0 M-12,0 L0,7" stroke="#1a1a1a" stroke-width="1.3" fill="none"/><path d="M-16,-7 L-16,7" stroke="#1a1a1a" stroke-width="1.3" fill="none"/></marker>
+<marker id="zmany" viewBox="-26 -9 28 18" refX="0" refY="0" markerWidth="28" markerHeight="18" markerUnits="userSpaceOnUse" orient="auto"><path d="M-12,0 L0,-7 M-12,0 L0,0 M-12,0 L0,7" stroke="#1a1a1a" stroke-width="1.3" fill="none"/><circle cx="-18" cy="0" r="4" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/></marker>
+<marker id="zmanyS" viewBox="-26 -9 28 18" refX="0" refY="0" markerWidth="28" markerHeight="18" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M-12,0 L0,-7 M-12,0 L0,0 M-12,0 L0,7" stroke="#1a1a1a" stroke-width="1.3" fill="none"/><circle cx="-18" cy="0" r="4" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#555"/></marker>
+</defs>
+<rect width="1860" height="1254" fill="#fff"/>
+<rect x="20" y="20" width="1820" height="1214" fill="none" stroke="#999" stroke-width="1"/>
+<text class="title" x="44" y="58">채용공고 DB 구조 (ERD)</text>
+<rect x="40" y="90" width="590" height="504" fill="none" stroke="#888" stroke-width="1.1" stroke-dasharray="6 4"/><text class="zt" x="52" y="110">① 수집</text>
+<rect x="640" y="90" width="1190" height="504" fill="none" stroke="#888" stroke-width="1.1" stroke-dasharray="6 4"/><text class="zt" x="652" y="110">② 추출 결과</text>
+<rect x="630" y="614" width="1200" height="270" fill="none" stroke="#888" stroke-width="1.1" stroke-dasharray="6 4"/><text class="zt" x="642" y="634">③ 표준화 사전</text>
+<rect x="630" y="904" width="1200" height="260" fill="none" stroke="#888" stroke-width="1.1" stroke-dasharray="6 4"/><text class="zt" x="642" y="924">④ 사전 변경 기록</text>
+<path class="rel" d="M310,186.0 H335 V210.0 H360" marker-start="url(#oneS)" marker-end="url(#omany)"/>
+<path class="rel" d="M360,330.0 H340 V320.0 H310" marker-start="url(#oneS)" marker-end="url(#zmany)"/>
+<path class="rel" d="M610,186.0 H622 V210.0 H660" marker-start="url(#oneS)" marker-end="url(#zmany)"/>
+<path class="rel" d="M910,186.0 H935 V210.0 H960" marker-start="url(#oneS)" marker-end="url(#zmany)"/>
+<path class="rel" d="M1210,186.0 H1235 V210.0 H1260" marker-start="url(#oneS)" marker-end="url(#zmany)"/>
+<path class="rel" d="M1510,186.0 H1525 V210.0 H1560" marker-start="url(#oneS)" marker-end="url(#zmany)"/>
+<path class="rel" d="M1685,294 V340" marker-start="url(#oneS)" marker-end="url(#zmany)"/>
+<path class="rel" d="M1685,664 V470" marker-start="url(#zoneS)" marker-end="url(#zmany)"/>
+<path class="rel" d="M1085,664 V604 H1535 V234.0 H1560" marker-start="url(#oneS)" marker-end="url(#zmany)"/>
+<path class="rel" d="M1560,710.0 H1510" marker-start="url(#oneS)" marker-end="url(#omany)"/>
+<path class="rel" d="M1210,710.0 H1235 V734.0 H1260" marker-start="url(#oneS)" marker-end="url(#zmany)"/>
+<rect x="60" y="140" width="250" height="82" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="60" y="140" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="72" y="157.0">회사</text>
+<rect x="68" y="178.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="79.0" y="186.5" style="fill:#fff">PK</text>
+<text class="col" x="98" y="186.0" style="font-weight:700;">회사ID</text>
+<line x1="60" y1="198.0" x2="310" y2="198.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="98" y="210.0" style="">회사 이름</text>
+<text class="hint" x="300" y="210.0">예: (주)예시소프트</text>
+<rect x="360" y="140" width="250" height="442" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="360" y="140" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="372" y="157.0">공고</text>
+<rect x="368" y="178.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="379.0" y="186.5" style="fill:#fff">PK</text>
+<text class="col" x="398" y="186.0" style="font-weight:700;">공고ID</text>
+<line x1="360" y1="198.0" x2="610" y2="198.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="368" y="202.0" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="379.0" y="210.5" style="fill:#1a1a1a">FK</text>
+<text class="col" x="398" y="210.0" style="">회사ID</text>
+<line x1="360" y1="222.0" x2="610" y2="222.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="368" y="226.0" width="22" height="16" rx="3" fill="#fff" stroke="#777" stroke-width="1"/>
+<text class="key" x="379.0" y="234.5" style="fill:#777">UK</text>
+<text class="col" x="398" y="234.0" style="">사이트</text>
+<text class="hint" x="600" y="234.0">사람인</text>
+<line x1="360" y1="246.0" x2="610" y2="246.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="368" y="250.0" width="22" height="16" rx="3" fill="#fff" stroke="#777" stroke-width="1"/>
+<text class="key" x="379.0" y="258.5" style="fill:#777">UK</text>
+<text class="col" x="398" y="258.0" style="">사이트 공고번호</text>
+<text class="hint" x="600" y="258.0">예: 55249798</text>
+<line x1="360" y1="270.0" x2="610" y2="270.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="282.0" style="">제목</text>
+<line x1="360" y1="294.0" x2="610" y2="294.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="306.0" style="">사람인 직무 분류</text>
+<text class="hint" x="600" y="306.0">백엔드</text>
+<line x1="360" y1="318.0" x2="610" y2="318.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="330.0" style="">경력 조건</text>
+<text class="hint" x="600" y="330.0">신입 · 경력</text>
+<line x1="360" y1="342.0" x2="610" y2="342.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="354.0" style="">최소 요구 연수</text>
+<text class="hint" x="600" y="354.0">0~3만 수집</text>
+<line x1="360" y1="366.0" x2="610" y2="366.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="378.0" style="">고용 형태</text>
+<text class="hint" x="600" y="378.0">정규직</text>
+<line x1="360" y1="390.0" x2="610" y2="390.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="402.0" style="">공고 형태</text>
+<text class="hint" x="600" y="402.0">글/이미지/섞임</text>
+<line x1="360" y1="414.0" x2="610" y2="414.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="426.0" style="">상태</text>
+<text class="hint" x="600" y="426.0">진행/마감</text>
+<line x1="360" y1="438.0" x2="610" y2="438.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="450.0" style="">마감일</text>
+<line x1="360" y1="462.0" x2="610" y2="462.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="474.0" style="">본문 HTML</text>
+<text class="hint" x="600" y="474.0">웹 상세 화면용</text>
+<line x1="360" y1="486.0" x2="610" y2="486.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="498.0" style="">원본 해시</text>
+<text class="hint" x="600" y="498.0">바뀜 확인용</text>
+<line x1="360" y1="510.0" x2="610" y2="510.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="522.0" style="">수집 시각</text>
+<line x1="360" y1="534.0" x2="610" y2="534.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="546.0" style="">마지막 확인 시각</text>
+<text class="hint" x="600" y="546.0">본문 받은 시각</text>
+<line x1="360" y1="558.0" x2="610" y2="558.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="570.0" style="">기술 카테고리</text>
+<text class="hint" x="600" y="570.0">7개 중, 예: 백엔드·DB</text>
+<rect x="60" y="250" width="250" height="154" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="60" y="250" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="72" y="267.0">공고 이미지</text>
+<rect x="68" y="288.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="79.0" y="296.5" style="fill:#fff">PK</text>
+<text class="col" x="98" y="296.0" style="font-weight:700;">이미지ID</text>
+<line x1="60" y1="308.0" x2="310" y2="308.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="68" y="312.0" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="79.0" y="320.5" style="fill:#1a1a1a">FK</text>
+<text class="col" x="98" y="320.0" style="">공고ID</text>
+<line x1="60" y1="332.0" x2="310" y2="332.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="98" y="344.0" style="">순서</text>
+<text class="hint" x="300" y="344.0">1, 2, 3…</text>
+<line x1="60" y1="356.0" x2="310" y2="356.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="98" y="368.0" style="">이미지 주소</text>
+<text class="hint" x="300" y="368.0">원본 서버, 웹이 씀</text>
+<line x1="60" y1="380.0" x2="310" y2="380.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="98" y="392.0" style="">남김 여부</text>
+<text class="hint" x="300" y="392.0">rule base 결과</text>
+<rect x="660" y="140" width="250" height="442" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="660" y="140" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="672" y="157.0">추출 실행</text>
+<rect x="668" y="178.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="679.0" y="186.5" style="fill:#fff">PK</text>
+<text class="col" x="698" y="186.0" style="font-weight:700;">실행ID</text>
+<line x1="660" y1="198.0" x2="910" y2="198.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="668" y="202.0" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="679.0" y="210.5" style="fill:#1a1a1a">FK</text>
+<text class="col" x="698" y="210.0" style="">공고ID</text>
+<line x1="660" y1="222.0" x2="910" y2="222.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="234.0" style="">모델</text>
+<text class="hint" x="900" y="234.0">gpt-5.6-luna</text>
+<line x1="660" y1="246.0" x2="910" y2="246.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="258.0" style="">프롬프트 버전</text>
+<text class="hint" x="900" y="258.0">예: v3</text>
+<line x1="660" y1="270.0" x2="910" y2="270.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="282.0" style="">사전 판</text>
+<text class="hint" x="900" y="282.0">사전 지문</text>
+<line x1="660" y1="294.0" x2="910" y2="294.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="306.0" style="">입력 해시</text>
+<text class="hint" x="900" y="306.0">같은 입력 확인</text>
+<line x1="660" y1="318.0" x2="910" y2="318.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="330.0" style="">입력 토큰</text>
+<line x1="660" y1="342.0" x2="910" y2="342.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="354.0" style="">출력 토큰</text>
+<line x1="660" y1="366.0" x2="910" y2="366.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="378.0" style="">비용</text>
+<text class="hint" x="900" y="378.0">예: $0.004</text>
+<line x1="660" y1="390.0" x2="910" y2="390.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="402.0" style="">다시 부름</text>
+<text class="hint" x="900" y="402.0">참/거짓</text>
+<line x1="660" y1="414.0" x2="910" y2="414.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="426.0" style="">확인 필요 사유</text>
+<text class="hint" x="900" y="426.0">비면 확인 불필요</text>
+<line x1="660" y1="438.0" x2="910" y2="438.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="450.0" style="">확인 결과</text>
+<text class="hint" x="900" y="450.0">정상/제외/다시</text>
+<line x1="660" y1="462.0" x2="910" y2="462.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="474.0" style="">피드백</text>
+<text class="hint" x="900" y="474.0">다시일 때 꼭</text>
+<line x1="660" y1="486.0" x2="910" y2="486.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="498.0" style="">확인 시각</text>
+<line x1="660" y1="510.0" x2="910" y2="510.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="522.0" style="">표준화 전 답</text>
+<text class="hint" x="900" y="522.0">LLM이 준 그대로</text>
+<line x1="660" y1="534.0" x2="910" y2="534.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="546.0" style="">현재 사용</text>
+<text class="hint" x="900" y="546.0">참/거짓</text>
+<line x1="660" y1="558.0" x2="910" y2="558.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="570.0" style="">실행 시각</text>
+<rect x="960" y="140" width="250" height="274" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="960" y="140" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="972" y="157.0">모집 단위</text>
+<rect x="968" y="178.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="979.0" y="186.5" style="fill:#fff">PK</text>
+<text class="col" x="998" y="186.0" style="font-weight:700;">단위ID</text>
+<line x1="960" y1="198.0" x2="1210" y2="198.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="968" y="202.0" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="979.0" y="210.5" style="fill:#1a1a1a">FK</text>
+<text class="col" x="998" y="210.0" style="">실행ID</text>
+<line x1="960" y1="222.0" x2="1210" y2="222.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="234.0" style="">순서</text>
+<line x1="960" y1="246.0" x2="1210" y2="246.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="258.0" style="">이름</text>
+<text class="hint" x="1200" y="258.0">서버 개발자 (경력)</text>
+<line x1="960" y1="270.0" x2="1210" y2="270.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="282.0" style="">IT 직무</text>
+<text class="hint" x="1200" y="282.0">참/거짓</text>
+<line x1="960" y1="294.0" x2="1210" y2="294.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="306.0" style="">직무</text>
+<text class="hint" x="1200" y="306.0">백엔드/데이터 엔지니어/그 외</text>
+<line x1="960" y1="318.0" x2="1210" y2="318.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="330.0" style="">경력 구분</text>
+<text class="hint" x="1200" y="330.0">신입/경력/신입·경력</text>
+<line x1="960" y1="342.0" x2="1210" y2="342.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="354.0" style="">연수</text>
+<text class="hint" x="1200" y="354.0">예: 3년 이상</text>
+<line x1="960" y1="366.0" x2="1210" y2="366.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="378.0" style="">최소 연수</text>
+<text class="hint" x="1200" y="378.0">예: 3</text>
+<line x1="960" y1="390.0" x2="1210" y2="390.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="402.0" style="">최대 연수</text>
+<text class="hint" x="1200" y="402.0">없으면 비움</text>
+<rect x="1260" y="140" width="250" height="178" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="1260" y="140" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="1272" y="157.0">항목</text>
+<rect x="1268" y="178.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="1279.0" y="186.5" style="fill:#fff">PK</text>
+<text class="col" x="1298" y="186.0" style="font-weight:700;">항목ID</text>
+<line x1="1260" y1="198.0" x2="1510" y2="198.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="1268" y="202.0" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="1279.0" y="210.5" style="fill:#1a1a1a">FK</text>
+<text class="col" x="1298" y="210.0" style="">단위ID</text>
+<line x1="1260" y1="222.0" x2="1510" y2="222.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="1298" y="234.0" style="">칸</text>
+<text class="hint" x="1500" y="234.0">필수/우대/업무/기타</text>
+<line x1="1260" y1="246.0" x2="1510" y2="246.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="1298" y="258.0" style="">순서</text>
+<line x1="1260" y1="270.0" x2="1510" y2="270.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="1298" y="282.0" style="">개조식 한 줄</text>
+<text class="hint" x="1500" y="282.0">MySQL 등 DB 경험</text>
+<line x1="1260" y1="294.0" x2="1510" y2="294.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="1298" y="306.0" style="">근거</text>
+<text class="hint" x="1500" y="306.0">공고 원문 그대로</text>
+<rect x="1560" y="140" width="250" height="154" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="1560" y="140" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="1572" y="157.0">요건</text>
+<rect x="1568" y="178.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="1579.0" y="186.5" style="fill:#fff">PK</text>
+<text class="col" x="1598" y="186.0" style="font-weight:700;">요건ID</text>
+<line x1="1560" y1="198.0" x2="1810" y2="198.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="1568" y="202.0" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="1579.0" y="210.5" style="fill:#1a1a1a">FK</text>
+<text class="col" x="1598" y="210.0" style="">항목ID</text>
+<line x1="1560" y1="222.0" x2="1810" y2="222.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="1568" y="226.0" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="1579.0" y="234.5" style="fill:#1a1a1a">FK</text>
+<text class="col" x="1598" y="234.0" style="">능력ID</text>
+<line x1="1560" y1="246.0" x2="1810" y2="246.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="1598" y="258.0" style="">기타 이름</text>
+<text class="hint" x="1800" y="258.0">능력이 '기타'일 때</text>
+<line x1="1560" y1="270.0" x2="1810" y2="270.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="1598" y="282.0" style="">관계</text>
+<text class="hint" x="1800" y="282.0">예시/택1/모두/능력만</text>
+<rect x="1560" y="340" width="250" height="130" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="1560" y="340" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="1572" y="357.0">요건 기술</text>
+<rect x="1568" y="378.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="1579.0" y="386.5" style="fill:#fff">PK</text>
+<text class="col" x="1598" y="386.0" style="font-weight:700;">요건기술ID</text>
+<line x1="1560" y1="398.0" x2="1810" y2="398.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="1568" y="402.0" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="1579.0" y="410.5" style="fill:#1a1a1a">FK</text>
+<text class="col" x="1598" y="410.0" style="">요건ID</text>
+<line x1="1560" y1="422.0" x2="1810" y2="422.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="1568" y="426.0" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="1579.0" y="434.5" style="fill:#1a1a1a">FK</text>
+<text class="col" x="1598" y="434.0" style="">기술ID</text>
+<text class="hint" x="1800" y="434.0">사전에 없으면 비움</text>
+<line x1="1560" y1="446.0" x2="1810" y2="446.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="1598" y="458.0" style="">적힌 이름</text>
+<text class="hint" x="1800" y="458.0">예: 스프링 부트</text>
+<rect x="960" y="664" width="250" height="178" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="960" y="664" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="972" y="681.0">능력</text>
+<rect x="968" y="702.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="979.0" y="710.5" style="fill:#fff">PK</text>
+<text class="col" x="998" y="710.0" style="font-weight:700;">능력ID</text>
+<line x1="960" y1="722.0" x2="1210" y2="722.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="968" y="726.0" width="22" height="16" rx="3" fill="#fff" stroke="#777" stroke-width="1"/>
+<text class="key" x="979.0" y="734.5" style="fill:#777">UK</text>
+<text class="col" x="998" y="734.0" style="">이름</text>
+<text class="hint" x="1200" y="734.0">관계형 DB</text>
+<line x1="960" y1="746.0" x2="1210" y2="746.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="758.0" style="">묶음</text>
+<text class="hint" x="1200" y="758.0">데이터</text>
+<line x1="960" y1="770.0" x2="1210" y2="770.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="968" y="774.0" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="979.0" y="782.5" style="fill:#1a1a1a">FK</text>
+<text class="col" x="998" y="782.0" style="">상위 능력ID</text>
+<text class="hint" x="1200" y="782.0">→ 데이터베이스</text>
+<line x1="960" y1="794.0" x2="1210" y2="794.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="806.0" style="">별칭 목록</text>
+<text class="hint" x="1200" y="806.0">RDBMS, RDB</text>
+<line x1="960" y1="818.0" x2="1210" y2="818.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="830.0" style="">사용 여부</text>
+<text class="hint" x="1200" y="830.0">참/거짓</text>
+<rect x="1260" y="664" width="250" height="106" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="1260" y="664" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="1272" y="681.0">기술-능력</text>
+<rect x="1268" y="702.0" width="38" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="1287.0" y="710.5" style="fill:#fff">PK·FK</text>
+<text class="col" x="1312" y="710.0" style="font-weight:700;">기술ID</text>
+<text class="hint" x="1500" y="710.0">MySQL</text>
+<line x1="1260" y1="722.0" x2="1510" y2="722.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="1268" y="726.0" width="38" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="1287.0" y="734.5" style="fill:#fff">PK·FK</text>
+<text class="col" x="1312" y="734.0" style="font-weight:700;">능력ID</text>
+<text class="hint" x="1500" y="734.0">관계형 DB</text>
+<line x1="1260" y1="746.0" x2="1510" y2="746.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="1298" y="758.0" style="">대표 능력</text>
+<text class="hint" x="1500" y="758.0">참/거짓</text>
+<rect x="1560" y="664" width="250" height="154" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="1560" y="664" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="1572" y="681.0">기술</text>
+<rect x="1568" y="702.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="1579.0" y="710.5" style="fill:#fff">PK</text>
+<text class="col" x="1598" y="710.0" style="font-weight:700;">기술ID</text>
+<line x1="1560" y1="722.0" x2="1810" y2="722.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="1568" y="726.0" width="22" height="16" rx="3" fill="#fff" stroke="#777" stroke-width="1"/>
+<text class="key" x="1579.0" y="734.5" style="fill:#777">UK</text>
+<text class="col" x="1598" y="734.0" style="">이름</text>
+<text class="hint" x="1800" y="734.0">Spring Boot</text>
+<line x1="1560" y1="746.0" x2="1810" y2="746.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="1568" y="750.0" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="1579.0" y="758.5" style="fill:#1a1a1a">FK</text>
+<text class="col" x="1598" y="758.0" style="">상위 기술ID</text>
+<text class="hint" x="1800" y="758.0">EC2 → AWS</text>
+<line x1="1560" y1="770.0" x2="1810" y2="770.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="1598" y="782.0" style="">별칭 목록</text>
+<text class="hint" x="1800" y="782.0">스프링 부트</text>
+<line x1="1560" y1="794.0" x2="1810" y2="794.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="1598" y="806.0" style="">사용 여부</text>
+<text class="hint" x="1800" y="806.0">참/거짓</text>
+
+<rect x="660" y="664" width="250" height="106" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="660" y="664" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="672" y="681.0">스킬이 아닌 낱말</text>
+<rect x="668" y="702.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="679.0" y="710.5" style="fill:#fff">PK</text>
+<text class="col" x="698" y="710.0" style="font-weight:700;">낱말ID</text>
+<line x1="660" y1="722.0" x2="910" y2="722.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="668" y="726.0" width="22" height="16" rx="3" fill="#fff" stroke="#777" stroke-width="1"/>
+<text class="key" x="679.0" y="734.5" style="fill:#777">UK</text>
+<text class="col" x="698" y="734.0" style="">낱말</text>
+<text class="hint" x="900" y="734.0">예: Claude, CTO</text>
+<line x1="660" y1="746.0" x2="910" y2="746.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="668" y="750.0" width="22" height="16" rx="3" fill="#fff" stroke="#777" stroke-width="1"/>
+<text class="key" x="679.0" y="758.5" style="fill:#777">UK</text>
+<text class="col" x="698" y="758.0" style="">종류</text>
+<text class="hint" x="900" y="758.0">예: 기술 아님</text>
+<rect x="660" y="792" width="250" height="82" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="660" y="792" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="672" y="809.0">사전 판</text>
+<rect x="668" y="830.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="679.0" y="838.5" style="fill:#fff">PK</text>
+<text class="col" x="698" y="838.0" style="font-weight:700;">사전 판</text>
+<text class="hint" x="900" y="838.0">예: 3f2a9c81d04b</text>
+<line x1="660" y1="850.0" x2="910" y2="850.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="698" y="862.0" style="">처음 쓴 시각</text>
+<rect x="960" y="944" width="250" height="202" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="960" y="944" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="972" y="961.0">사전 변경 기록</text>
+<rect x="968" y="982.0" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="979.0" y="990.5" style="fill:#fff">PK</text>
+<text class="col" x="998" y="990.0" style="font-weight:700;">기록ID</text>
+<line x1="960" y1="1002.0" x2="1210" y2="1002.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="1014.0" style="">바꾼 시각</text>
+<line x1="960" y1="1026.0" x2="1210" y2="1026.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="1038.0" style="">바꾼 사람</text>
+<text class="hint" x="1200" y="1038.0">예: dongmin</text>
+<line x1="960" y1="1050.0" x2="1210" y2="1050.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="1062.0" style="">표</text>
+<text class="hint" x="1200" y="1062.0">예: 기술</text>
+<line x1="960" y1="1074.0" x2="1210" y2="1074.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="1086.0" style="">동작</text>
+<text class="hint" x="1200" y="1086.0">넣기/고치기/지우기</text>
+<line x1="960" y1="1098.0" x2="1210" y2="1098.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="1110.0" style="">예전 값</text>
+<text class="hint" x="1200" y="1110.0">줄 전체</text>
+<line x1="960" y1="1122.0" x2="1210" y2="1122.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="998" y="1134.0" style="">새 값</text>
+<text class="hint" x="1200" y="1134.0">줄 전체</text>
+<path d="M1085,886 V941" fill="none" stroke="#555" stroke-width="1.3" stroke-dasharray="5 4" marker-end="url(#arr)"/>
+<text class="lg" x="1097" y="920" style="fill:#555">트리거</text>
+<text class="lg" x="1240" y="979" style="fill:#555">사전 표 4개에서 줄이 바뀔 때마다 DB 가 스스로 한 줄 남긴다(트리거)</text>
+<text class="lg" x="1240" y="1005" style="fill:#555">(능력 · 기술 · 기술-능력 · 스킬이 아닌 낱말)</text>
+<text class="lg" x="1240" y="1031" style="fill:#555">바꾼 사람 = DB 접속 계정 (예: dongmin, 파이프라인은 career)</text>
+<text class="lg" x="1240" y="1057" style="fill:#555">값이 그대로인 고치기는 남기지 않음 · 표 통째로 비우기는 막음</text>
+<text class="lg" x="1240" y="1083" style="fill:#555">팀원은 읽기만 · 잘못 고쳤으면 예전 값을 보고 되돌린다</text>
+<rect x="40" y="614" width="580" height="376" fill="none" stroke="#888" stroke-width="1.1" stroke-dasharray="6 4"/><text class="zt" x="52" y="634">⑤ 회사에 맞춘 평가</text>
+<path class="rel" d="M60,186.0 H48 V700.0 H60" marker-start="url(#oneS)" marker-end="url(#zone)"/>
+<path class="rel" d="M485,582 V654" marker-start="url(#oneS)" marker-end="url(#zmany)"/>
+<path class="rel" d="M690,582 V600 H625 V748.0 H610" marker-start="url(#oneS)" marker-end="url(#zmany)"/>
+<rect x="60" y="654" width="250" height="202" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="60" y="654" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="72" y="671.0">회사 정보</text>
+<rect x="68" y="692" width="38" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="87.0" y="700.5" style="fill:#fff">PK·FK</text>
+<text class="col" x="112" y="700.0" style="font-weight:700;">회사ID</text>
+<line x1="60" y1="712.0" x2="310" y2="712.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="98" y="724.0" style="">찾음 여부</text>
+<text class="hint" x="300" y="724.0">참/거짓</text>
+<line x1="60" y1="736.0" x2="310" y2="736.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="98" y="748.0" style="">사업 요약</text>
+<text class="hint" x="300" y="748.0">2~3문장</text>
+<line x1="60" y1="760.0" x2="310" y2="760.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="98" y="772.0" style="">출처 주소 목록</text>
+<text class="hint" x="300" y="772.0">웹 주소 1~3개</text>
+<line x1="60" y1="784.0" x2="310" y2="784.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="98" y="796.0" style="">모델</text>
+<text class="hint" x="300" y="796.0">gpt-5.6-luna</text>
+<line x1="60" y1="808.0" x2="310" y2="808.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="98" y="820.0" style="">지시문 판</text>
+<text class="hint" x="300" y="820.0">지시문 지문</text>
+<line x1="60" y1="832.0" x2="310" y2="832.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="98" y="844.0" style="">검색 시각</text>
+<rect x="360" y="654" width="250" height="298" fill="#fff" stroke="#1a1a1a" stroke-width="1.3"/>
+<rect x="360" y="654" width="250" height="34" fill="#efefef" stroke="#1a1a1a" stroke-width="1.3"/>
+<text class="tn" x="372" y="671.0">더 볼 쪽</text>
+<rect x="368" y="692" width="38" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="387.0" y="700.5" style="fill:#fff">PK·FK</text>
+<text class="col" x="412" y="700.0" style="font-weight:700;">공고ID</text>
+<line x1="360" y1="712.0" x2="610" y2="712.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="368" y="716" width="22" height="16" rx="3" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="379.0" y="724.5" style="fill:#fff">PK</text>
+<text class="col" x="398" y="724.0" style="font-weight:700;">순서</text>
+<text class="hint" x="600" y="724.0">1~3</text>
+<line x1="360" y1="736.0" x2="610" y2="736.0" stroke="#e3e3e3" stroke-width="1"/>
+<rect x="368" y="740" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a" stroke-width="1"/>
+<text class="key" x="379.0" y="748.5" style="fill:#1a1a1a">FK</text>
+<text class="col" x="398" y="748.0" style="">실행ID</text>
+<text class="hint" x="600" y="748.0">만들 때 본 실행</text>
+<line x1="360" y1="760.0" x2="610" y2="760.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="772.0" style="">더 볼 쪽</text>
+<text class="hint" x="600" y="772.0">예: 쿠폰 중복 막기</text>
+<line x1="360" y1="784.0" x2="610" y2="784.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="796.0" style="">기준 한 줄</text>
+<text class="hint" x="600" y="796.0">~하는 코드를 짜 봤나</text>
+<line x1="360" y1="808.0" x2="610" y2="808.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="820.0" style="">이유</text>
+<text class="hint" x="600" y="820.0">회사가 ~해서</text>
+<line x1="360" y1="832.0" x2="610" y2="832.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="844.0" style="">회사 근거</text>
+<text class="hint" x="600" y="844.0">요약 속 구절</text>
+<line x1="360" y1="856.0" x2="610" y2="856.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="868.0" style="">공고 근거</text>
+<text class="hint" x="600" y="868.0">공고 속 구절</text>
+<line x1="360" y1="880.0" x2="610" y2="880.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="892.0" style="">모델</text>
+<line x1="360" y1="904.0" x2="610" y2="904.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="916.0" style="">지시문 판</text>
+<line x1="360" y1="928.0" x2="610" y2="928.0" stroke="#e3e3e3" stroke-width="1"/>
+<text class="col" x="398" y="940.0" style="">만든 시각</text>
+<text class="lg" x="60" y="878" style="fill:#555">회사마다 웹 검색 한 번</text>
+<text class="lg" x="60" y="900" style="fill:#555">공고마다 최대 3줄 · 근거 구절</text>
+<text class="lg" x="60" y="922" style="fill:#555">2개가 실제로 있어야 남김</text>
+<text class="lg" x="60" y="944" style="fill:#555">지원자 쪽이 기준 한 줄로 확인</text>
+<rect x="60" y="1010" width="550" height="200" fill="#fff" stroke="#bbb" stroke-width="1"/>
+<text class="zt" x="76" y="1032">읽는 법</text>
+<rect x="78" y="1054" width="22" height="16" rx="3" fill="#1a1a1a"/><text class="key" x="89" y="1062.5" style="fill:#fff">PK</text>
+<text class="lg" x="110" y="1062">표마다 줄을 구분하는 번호</text>
+<rect x="78" y="1082" width="22" height="16" rx="3" fill="#fff" stroke="#1a1a1a"/><text class="key" x="89" y="1090.5">FK</text>
+<text class="lg" x="110" y="1090">다른 표를 가리키는 번호</text>
+<rect x="78" y="1110" width="22" height="16" rx="3" fill="#fff" stroke="#777"/><text class="key" x="89" y="1118.5" style="fill:#777">UK</text>
+<text class="lg" x="110" y="1118">겹치면 안 됨</text>
+<path class="rel" d="M330,1062 H390" marker-end="url(#one)"/><text class="lg" x="402" y="1062">반드시 하나</text>
+<path class="rel" d="M330,1090 H390" marker-end="url(#zone)"/><text class="lg" x="402" y="1090">없거나 하나</text>
+<path class="rel" d="M330,1118 H390" marker-end="url(#omany)"/><text class="lg" x="402" y="1118">하나 이상</text>
+<path class="rel" d="M330,1146 H390" marker-end="url(#zmany)"/><text class="lg" x="402" y="1146">없거나 여러 개</text>
+<text class="lg" x="78" y="1176" style="fill:#777">선 끝 기호 = 그쪽 표의 줄이 몇 개 이어지는지</text>
+<text class="lg" x="78" y="1196" style="fill:#777">회색 글씨 = 들어갈 값의 예시</text>
+
+</svg>

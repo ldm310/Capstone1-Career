@@ -1,0 +1,8094 @@
+{
+ "dictVersion": "2026-11-29.1",
+ "source": {
+  "seedSha256": "3378bf6097e5e6798176021efbd30fb0197312997375d7ae8c0990d492684698",
+  "lvDictSha256": "d4af1736ea9a78056dc84a1dfd03190e0ef55b21a7e9cf10a11eb5e60c15f1a0"
+ },
+ "techs": [
+  {
+   "name": "ActiveMQ",
+   "aliases": [],
+   "kind": "mq",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.apache.activemq"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Agile",
+   "aliases": [
+    "애자일",
+    "에자일"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Amplify",
+   "aliases": [
+    "AWS Amplify"
+   ],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/amplify.yaml",
+     "**/amplify.yml",
+     "amplify.yaml",
+     "amplify.yml"
+    ],
+    "configs": [
+     "aws amplify"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Angular",
+   "aliases": [],
+   "kind": "frontend_framework",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@angular/"
+    ],
+    "imports": [
+     "js:@angular/"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Ansible",
+   "aliases": [],
+   "kind": "iac",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "ansible.cfg"
+    ],
+    "configs": [
+     "ansible-playbook"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Anthropic",
+   "aliases": [
+    "Anthropic API",
+    "Claude API"
+   ],
+   "kind": "llm_api",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@anthropic-ai/"
+    ],
+    "imports": [
+     "js:@anthropic-ai/",
+     "py:anthropic"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Apache",
+   "aliases": [
+    "Apache HTTP Server"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Apache Airflow",
+   "aliases": [
+    "Airflow",
+    "에어플로우"
+   ],
+   "kind": "data_tool",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:airflow"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "API Gateway",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "App Runner",
+   "aliases": [
+    "AppRunner",
+    "AWS App Runner"
+   ],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/apprunner.yaml",
+     "**/apprunner.yml",
+     "apprunner.yaml",
+     "apprunner.yml"
+    ],
+    "configs": [
+     "aws apprunner"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "ArcGIS",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "ArgoCD",
+   "aliases": [
+    "Argo CD"
+   ],
+   "kind": "ci",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": [
+     "argocd app sync"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "ATC",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Athena",
+   "aliases": [
+    "AWS Athena",
+    "Aws Athena"
+   ],
+   "kind": "data_platform",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Aurora",
+   "aliases": [
+    "Amazon Aurora",
+    "Aurora RDS"
+   ],
+   "kind": "rdbms",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "AWS",
+   "aliases": [
+    "Amazon AWS",
+    "Amazon Web Services",
+    "AWs",
+    "Aws",
+    "AWS Cloud",
+    "AWSCloud",
+    "아마존 웹 서비스"
+   ],
+   "kind": "cloud",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": [
+     "aws deploy",
+     "aws ecs update-service",
+     "aws s3 sync",
+     "aws-actions/configure-aws-credentials"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "AWS CDK",
+   "aliases": [
+    "CDK"
+   ],
+   "kind": "iac",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [
+     "npm:aws-cdk-lib"
+    ],
+    "imports": [
+     "java:software.amazon.awscdk",
+     "js:aws-cdk-lib",
+     "py:aws_cdk"
+    ],
+    "files": [
+     "cdk.json"
+    ],
+    "configs": [
+     "cdk deploy"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Azure",
+   "aliases": [
+    "Microsoft Azure",
+    "MS Azure",
+    "애저"
+   ],
+   "kind": "cloud",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": [
+     "az webapp",
+     "azure/login",
+     "azure/webapps-deploy"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "BigQuery",
+   "aliases": [],
+   "kind": "data_platform",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@google-cloud/bigquery",
+     "pypi:google-cloud-bigquery"
+    ],
+    "imports": [
+     "py:google.cloud.bigquery"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Boundary",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [
+    "Boundary"
+   ],
+   "caseSensitive": []
+  },
+  {
+   "name": "BullMQ",
+   "aliases": [],
+   "kind": "mq",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@nestjs/bull",
+     "npm:@nestjs/bullmq",
+     "npm:bull",
+     "npm:bullmq"
+    ],
+    "imports": [
+     "js:@nestjs/bull",
+     "js:@nestjs/bullmq",
+     "js:bull",
+     "js:bullmq"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "C",
+   "aliases": [],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "C#",
+   "aliases": [
+    ".NET",
+    "닷넷"
+   ],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "C++",
+   "aliases": [],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "CapRover",
+   "aliases": [],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/captain-definition",
+     "captain-definition"
+    ],
+    "configs": [
+     "caprover"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Cassandra",
+   "aliases": [],
+   "kind": "nosql",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "maven:com.datastax.oss:java-driver-core",
+     "maven:org.springframework.data:spring-data-cassandra",
+     "npm:cassandra-driver",
+     "pypi:cassandra-driver"
+    ],
+    "imports": [
+     "java:com.datastax.driver",
+     "java:com.datastax.oss.driver",
+     "java:org.springframework.data.cassandra",
+     "js:cassandra-driver",
+     "py:cassandra"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Celery",
+   "aliases": [],
+   "kind": "mq",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:celery",
+     "py:django_celery_beat",
+     "py:django_celery_results"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Chroma",
+   "aliases": [
+    "Chroma DB",
+    "ChromaDB"
+   ],
+   "kind": "vector_db",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [
+     "npm:chromadb",
+     "pypi:chromadb"
+    ],
+    "imports": [
+     "js:chromadb",
+     "py:chromadb"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Claude Code",
+   "aliases": [
+    "클로드 코드"
+   ],
+   "kind": "ai_tool",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Cloudflare",
+   "aliases": [],
+   "kind": "cloud",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "wrangler.toml"
+    ],
+    "configs": [
+     "cloudflare/wrangler-action",
+     "wrangler deploy"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "CloudFormation",
+   "aliases": [],
+   "kind": "iac",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": [
+     "aws cloudformation deploy"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "CodeRabbit",
+   "aliases": [],
+   "kind": "ai_tool",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Colyseus",
+   "aliases": [],
+   "kind": "realtime_tech",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Confluence",
+   "aliases": [
+    "컨플루언스"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "CSS",
+   "aliases": [
+    "CSS3"
+   ],
+   "kind": "markup",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/*.css",
+     "**/*.scss",
+     "*.css"
+    ],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Cuda",
+   "aliases": [],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Cursor",
+   "aliases": [],
+   "kind": "ai_tool",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": [
+    "Cursor"
+   ]
+  },
+  {
+   "name": "Cypress",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [
+     "npm:cypress"
+    ],
+    "imports": [
+     "js:cypress"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Dart",
+   "aliases": [
+    "다트"
+   ],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Databricks",
+   "aliases": [],
+   "kind": "data_platform",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:databricks"
+    ],
+    "files": [
+     "databricks.yml"
+    ],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Datadog",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [
+     "npm:@datadog/",
+     "npm:dd-trace"
+    ],
+    "imports": [
+     "java:com.datadoghq",
+     "java:datadog",
+     "js:@datadog/",
+     "js:dd-trace",
+     "py:ddtrace"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "DataStage",
+   "aliases": [
+    "IBM DataStage"
+   ],
+   "kind": "data_tool",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "dbt",
+   "aliases": [],
+   "kind": "data_tool",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/dbt_project.yml",
+     "dbt_project.yml"
+    ],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "DDNS",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Deeplearning4j",
+   "aliases": [
+    "DL4J"
+   ],
+   "kind": "ml_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "DigitalOcean",
+   "aliases": [
+    "Digital Ocean",
+    "디지털오션"
+   ],
+   "kind": "cloud",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/.do/*.yaml",
+     "**/.do/*.yml",
+     ".do/*.yaml",
+     ".do/*.yml"
+    ],
+    "configs": [
+     "doctl apps"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Distillation",
+   "aliases": [
+    "Distillisation",
+    "증류"
+   ],
+   "kind": "ml_technique",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Django",
+   "aliases": [
+    "장고"
+   ],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:django",
+     "py:rest_framework"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "DMS",
+   "aliases": [
+    "AWS DMS",
+    "DMs"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "DNS",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Docker",
+   "aliases": [
+    "도커"
+   ],
+   "kind": "container",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/*.dockerfile",
+     "**/Dockerfile",
+     "*.dockerfile",
+     "Dockerfile"
+    ],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Dokku",
+   "aliases": [],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": [
+     "dokku"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Drizzle",
+   "aliases": [
+    "Drizzle ORM"
+   ],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "npm:drizzle-kit",
+     "npm:drizzle-orm",
+     "npm:drizzle-zod"
+    ],
+    "imports": [
+     "js:drizzle-kit",
+     "js:drizzle-orm",
+     "js:drizzle-zod"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "DynamoDB",
+   "aliases": [],
+   "kind": "nosql",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "maven:com.amazonaws:aws-java-sdk-dynamodb",
+     "maven:software.amazon.awssdk:dynamodb",
+     "npm:@aws-sdk/client-dynamodb",
+     "npm:@aws-sdk/lib-dynamodb"
+    ],
+    "imports": [
+     "java:com.amazonaws.services.dynamodbv2",
+     "java:software.amazon.awssdk.services.dynamodb",
+     "js:@aws-sdk/client-dynamodb",
+     "js:@aws-sdk/lib-dynamodb"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "EC2",
+   "aliases": [],
+   "kind": "cloud",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Eclipse",
+   "aliases": [
+    "eclipse",
+    "이클립스"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "ECS",
+   "aliases": [],
+   "kind": "container",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": [
+     "aws ecs update-service",
+     "aws-actions/amazon-ecs-deploy-task-definition"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "EDI",
+   "aliases": [
+    "EDI 코드"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "EKS",
+   "aliases": [],
+   "kind": "container",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Elastic Beanstalk",
+   "aliases": [
+    "AWS Elastic Beanstalk",
+    "Beanstalk"
+   ],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/.ebextensions/*.config",
+     "**/Dockerrun.aws.json",
+     ".ebextensions/*.config",
+     "Dockerrun.aws.json"
+    ],
+    "configs": [
+     "beanstalk-deploy",
+     "eb deploy",
+     "elasticbeanstalk"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "ElastiCache",
+   "aliases": [],
+   "kind": "nosql",
+   "categories": [
+    "B",
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Elasticsearch",
+   "aliases": [
+    "ELK",
+    "OpenSearch",
+    "엘라스틱 서치",
+    "엘라스틱서치"
+   ],
+   "kind": "nosql",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:co.elastic",
+     "java:org.elasticsearch",
+     "java:org.springframework.data.elasticsearch",
+     "py:elastic_transport",
+     "py:elasticsearch",
+     "py:opensearchpy"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "EMR",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Expo",
+   "aliases": [],
+   "kind": "mobile_framework",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@expo/",
+     "npm:expo"
+    ],
+    "imports": [
+     "js:@expo/",
+     "js:expo"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Exposed",
+   "aliases": [],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.jetbrains.exposed"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Express",
+   "aliases": [],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:express"
+    ],
+    "imports": [
+     "js:express"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "F#",
+   "aliases": [],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "FastAPI",
+   "aliases": [
+    "FastAPl"
+   ],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:fastapi",
+     "py:starlette"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Fastify",
+   "aliases": [],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:fastify"
+    ],
+    "imports": [
+     "js:fastify"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "FCM",
+   "aliases": [
+    "Firebase Cloud Messaging"
+   ],
+   "kind": "other",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "FHIR",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Figma",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Firebase",
+   "aliases": [
+    "파이어베이스"
+   ],
+   "kind": "baas",
+   "categories": [
+    "D",
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "npm:firebase",
+     "npm:firebase-admin",
+     "pub:cloud_firestore",
+     "pub:firebase_auth",
+     "pub:firebase_core"
+    ],
+    "imports": [
+     "java:com.google.firebase",
+     "js:firebase",
+     "js:firebase-admin",
+     "pub:cloud_firestore",
+     "pub:firebase_auth",
+     "pub:firebase_core",
+     "py:firebase_admin"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Firebase Hosting",
+   "aliases": [
+    "Firebase 호스팅",
+    "파이어베이스 호스팅"
+   ],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/firebase.json",
+     "firebase.json"
+    ],
+    "configs": [
+     "firebase deploy"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Flask",
+   "aliases": [],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:flask"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Flink",
+   "aliases": [
+    "Apache Flink"
+   ],
+   "kind": "data_tool",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.apache.flink"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Flutter",
+   "aliases": [
+    "플러터"
+   ],
+   "kind": "mobile_framework",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "pub:flutter"
+    ],
+    "imports": [
+     "pub:flutter"
+    ],
+    "files": [
+     "**/pubspec.yaml",
+     "pubspec.yaml"
+    ],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Fly.io",
+   "aliases": [],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/fly.toml",
+     "fly.toml"
+    ],
+    "configs": [
+     "fly deploy",
+     "flyctl deploy",
+     "superfly/"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Gatling",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:io.gatling"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "GCP",
+   "aliases": [
+    "Google Cloud",
+    "Google Cloud Platform",
+    "구글 클라우드"
+   ],
+   "kind": "cloud",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": [
+     "gcloud app deploy",
+     "gcloud run deploy",
+     "google-github-actions/"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Gemini API",
+   "aliases": [],
+   "kind": "llm_api",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@google/genai",
+     "npm:@google/generative-ai",
+     "npm:@langchain/google-genai",
+     "pub:google_generative_ai",
+     "pypi:google-genai",
+     "pypi:google-generativeai"
+    ],
+    "imports": [
+     "java:com.google.ai.client.generativeai",
+     "java:com.google.genai",
+     "js:@google/genai",
+     "js:@google/generative-ai",
+     "js:@langchain/google-genai",
+     "pub:google_generative_ai",
+     "py:google.genai",
+     "py:google.generativeai"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Git",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "GitHub",
+   "aliases": [
+    "깃허브"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "GitHub Actions",
+   "aliases": [],
+   "kind": "ci",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     ".github/workflows/*.yaml",
+     ".github/workflows/*.yml"
+    ],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "GitHub Copilot",
+   "aliases": [
+    "Copilot",
+    "코파일럿"
+   ],
+   "kind": "ai_tool",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "GitLab",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "GitLab CI",
+   "aliases": [
+    "GitLab CI/CD"
+   ],
+   "kind": "ci",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Go",
+   "aliases": [
+    "Golang"
+   ],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Grafana",
+   "aliases": [
+    "그라파나"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "GraphQL",
+   "aliases": [],
+   "kind": "api",
+   "categories": [
+    "B",
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@apollo/",
+     "npm:@nestjs/apollo",
+     "npm:@nestjs/graphql",
+     "npm:apollo-server",
+     "npm:apollo-server-express",
+     "npm:graphql",
+     "npm:graphql-request",
+     "npm:graphql-subscriptions",
+     "npm:graphql-yoga"
+    ],
+    "imports": [
+     "java:com.netflix.graphql",
+     "java:graphql",
+     "java:org.springframework.graphql",
+     "js:@apollo/",
+     "js:@nestjs/apollo",
+     "js:@nestjs/graphql",
+     "js:apollo-server",
+     "js:apollo-server-express",
+     "js:graphql",
+     "js:graphql-request",
+     "js:graphql-subscriptions",
+     "js:graphql-yoga",
+     "py:ariadne",
+     "py:graphene",
+     "py:strawberry"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Groovy",
+   "aliases": [],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "gRPC",
+   "aliases": [],
+   "kind": "api",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:io.grpc",
+     "py:grpc"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Hadoop",
+   "aliases": [
+    "Apache Hadoop"
+   ],
+   "kind": "data_platform",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [
+     "maven:org.apache.hadoop:*"
+    ],
+    "imports": [
+     "java:org.apache.hadoop"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "HashiCorp Vault",
+   "aliases": [
+    "Vault"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Helm",
+   "aliases": [],
+   "kind": "container",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/Chart.yaml",
+     "Chart.yaml"
+    ],
+    "configs": [
+     "helm install",
+     "helm upgrade"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Heroku",
+   "aliases": [
+    "헤로쿠"
+   ],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/heroku.yml",
+     "**/Procfile",
+     "heroku.yml",
+     "Procfile"
+    ],
+    "configs": [
+     "heroku"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Hibernate",
+   "aliases": [],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "maven:org.hibernate.orm:hibernate-core",
+     "maven:org.hibernate:hibernate-core"
+    ],
+    "imports": [
+     "java:org.hibernate.annotations",
+     "java:org.hibernate.cfg",
+     "java:org.hibernate.criterion",
+     "java:org.hibernate.orm",
+     "java:org.hibernate.query",
+     "java:org.hibernate.Session",
+     "java:org.hibernate.SessionFactory"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Hono",
+   "aliases": [],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@hono/",
+     "npm:hono"
+    ],
+    "imports": [
+     "js:@hono/",
+     "js:hono"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "HTML",
+   "aliases": [
+    "HTML5"
+   ],
+   "kind": "markup",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/*.html",
+     "*.html"
+    ],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Hugging Face Transformers",
+   "aliases": [
+    "Hugging Face",
+    "HuggingFace",
+    "Transformers",
+    "허깅페이스"
+   ],
+   "kind": "ml_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:huggingface_hub",
+     "py:sentence_transformers",
+     "py:transformers"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Iceberg",
+   "aliases": [
+    "Apache Iceberg"
+   ],
+   "kind": "data_platform",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [
+     "pypi:pyiceberg"
+    ],
+    "imports": [
+     "py:pyiceberg"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "IntelliJ",
+   "aliases": [
+    "IntelliJ IDEA"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Java",
+   "aliases": [
+    "JAVA",
+    "자바"
+   ],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "JavaScript",
+   "aliases": [
+    "Java Script",
+    "JS",
+    "자바 스크립트",
+    "자바스크립트"
+   ],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Jenkins",
+   "aliases": [
+    "젠킨스"
+   ],
+   "kind": "ci",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Jest",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [
+     "npm:@jest/",
+     "npm:jest"
+    ],
+    "imports": [
+     "js:@jest/",
+     "js:jest"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "JEUS",
+   "aliases": [],
+   "kind": "was",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Jira",
+   "aliases": [
+    "지라"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "JMeter",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "jOOQ",
+   "aliases": [],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.jooq"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "JPA",
+   "aliases": [],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:com.linecorp.kotlinjdsl",
+     "java:jakarta.persistence",
+     "java:javax.persistence",
+     "java:org.springframework.data.jpa"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "JUnit",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.junit"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "JWT",
+   "aliases": [
+    "JSON Web Token"
+   ],
+   "kind": "auth",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "maven:io.jsonwebtoken:*",
+     "npm:@nestjs/jwt",
+     "npm:jose",
+     "npm:jsonwebtoken",
+     "npm:jwks-rsa",
+     "pypi:pyjwt"
+    ],
+    "imports": [
+     "java:com.auth0.jwt",
+     "java:com.nimbusds.jose",
+     "java:com.nimbusds.jwt",
+     "java:io.jsonwebtoken",
+     "java:org.springframework.security.oauth2.jwt",
+     "js:@nestjs/jwt",
+     "js:jose",
+     "js:jsonwebtoken",
+     "js:jwks-rsa",
+     "py:jose",
+     "py:joserfc",
+     "py:jwt",
+     "py:rest_framework_simplejwt"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "k6",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [
+     "npm:k6"
+    ],
+    "imports": [
+     "js:k6"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Kafka",
+   "aliases": [
+    "Apache Kafka",
+    "카프카"
+   ],
+   "kind": "mq",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [
+     "npm:kafkajs"
+    ],
+    "imports": [
+     "java:org.apache.kafka",
+     "java:org.springframework.kafka",
+     "js:kafkajs",
+     "py:aiokafka",
+     "py:confluent_kafka",
+     "py:kafka"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Keras",
+   "aliases": [],
+   "kind": "ml_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [
+     "pypi:keras"
+    ],
+    "imports": [
+     "py:keras",
+     "py:tensorflow.keras"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Keycloak",
+   "aliases": [],
+   "kind": "auth",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.keycloak"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Koa",
+   "aliases": [
+    "Koa.js"
+   ],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:koa"
+    ],
+    "imports": [
+     "js:koa"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Kotlin",
+   "aliases": [
+    "코틀린"
+   ],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Koyeb",
+   "aliases": [],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": [
+     "koyeb"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "KR CDI",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "KR Core",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Ktor",
+   "aliases": [],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:io.ktor"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Kubernetes",
+   "aliases": [
+    "K8s",
+    "k8s",
+    "쿠버네티스"
+   ],
+   "kind": "container",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/Chart.yaml",
+     "**/kustomization.yaml"
+    ],
+    "configs": [
+     "helm install",
+     "helm upgrade",
+     "kubectl apply"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Lakeview",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Lambda",
+   "aliases": [
+    "AWS Lambda"
+   ],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "samconfig.toml",
+     "template.yaml"
+    ],
+    "configs": [
+     "aws lambda update-function-code",
+     "sam deploy"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [
+    "Lambda"
+   ],
+   "caseSensitive": []
+  },
+  {
+   "name": "LangChain",
+   "aliases": [
+    "랭체인"
+   ],
+   "kind": "llm_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@langchain/",
+     "npm:langchain"
+    ],
+    "imports": [
+     "js:@langchain/",
+     "js:langchain",
+     "py:langchain",
+     "py:langchain_community",
+     "py:langchain_core",
+     "py:langchain_openai"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "LangChain4j",
+   "aliases": [],
+   "kind": "llm_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:dev.langchain4j"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "LangGraph",
+   "aliases": [],
+   "kind": "llm_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:langgraph"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Lean Startup",
+   "aliases": [
+    "린 스타트업",
+    "린스타트업"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Lena",
+   "aliases": [
+    "LENA"
+   ],
+   "kind": "was",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Linux",
+   "aliases": [
+    "CentOS",
+    "Ubuntu",
+    "리눅스"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "LlamaIndex",
+   "aliases": [],
+   "kind": "llm_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:llama_index",
+     "py:llama_parse"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Locust",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:locust"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Loki",
+   "aliases": [
+    "Loki stack"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Lua",
+   "aliases": [],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "MariaDB",
+   "aliases": [],
+   "kind": "rdbms",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "maven:org.mariadb.jdbc:mariadb-java-client",
+     "npm:mariadb"
+    ],
+    "imports": [],
+    "files": [],
+    "configs": [
+     "jdbc:mariadb:"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "MCP",
+   "aliases": [
+    "MCP SDK",
+    "Model Context Protocol"
+   ],
+   "kind": "llm_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@modelcontextprotocol/"
+    ],
+    "imports": [
+     "js:@modelcontextprotocol/"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Milvus",
+   "aliases": [],
+   "kind": "vector_db",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@zilliz/milvus2-sdk-node",
+     "pypi:pymilvus"
+    ],
+    "imports": [
+     "js:@zilliz/milvus2-sdk-node",
+     "py:pymilvus"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Mockito",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.mockito"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "MongoDB",
+   "aliases": [
+    "몽고 DB",
+    "몽고DB"
+   ],
+   "kind": "nosql",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@nestjs/mongoose",
+     "npm:mongodb",
+     "npm:mongoose"
+    ],
+    "imports": [
+     "java:com.mongodb",
+     "java:org.bson",
+     "java:org.springframework.data.mongodb",
+     "js:@nestjs/mongoose",
+     "js:mongodb",
+     "js:mongoose",
+     "py:beanie",
+     "py:mongoengine",
+     "py:motor",
+     "py:pymongo"
+    ],
+    "files": [],
+    "configs": [
+     "mongodb+srv://",
+     "mongodb://"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "MS-SQL",
+   "aliases": [
+    "MS SQL",
+    "MSSQL",
+    "SQL Server"
+   ],
+   "kind": "rdbms",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "maven:com.microsoft.sqlserver:mssql-jdbc",
+     "npm:mssql",
+     "pypi:pymssql"
+    ],
+    "imports": [
+     "java:com.microsoft.sqlserver"
+    ],
+    "files": [],
+    "configs": [
+     "jdbc:sqlserver:"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "MyBatis",
+   "aliases": [
+    "마이바티스"
+   ],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.apache.ibatis",
+     "java:org.mybatis"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "MySQL",
+   "aliases": [],
+   "kind": "rdbms",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "maven:com.mysql:mysql-connector-j",
+     "maven:mysql:mysql-connector-java",
+     "npm:mysql",
+     "npm:mysql2",
+     "pypi:mysqlclient",
+     "pypi:pymysql"
+    ],
+    "imports": [
+     "js:mysql",
+     "js:mysql2",
+     "py:aiomysql",
+     "py:MySQLdb",
+     "py:pymysql"
+    ],
+    "files": [],
+    "configs": [
+     "jdbc:mysql:",
+     "mysql://"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "NATS",
+   "aliases": [],
+   "kind": "mq",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:nats"
+    ],
+    "imports": [
+     "js:nats",
+     "py:nats"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "NCP",
+   "aliases": [
+    "네이버 클라우드"
+   ],
+   "kind": "cloud",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "NestJS",
+   "aliases": [
+    "Nest.js",
+    "네스트JS"
+   ],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@nestjs/",
+     "npm:@nestjs/microservices",
+     "npm:@nestjs/schedule"
+    ],
+    "imports": [
+     "js:@nestjs/",
+     "js:@nestjs/microservices",
+     "js:@nestjs/schedule"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Netlify",
+   "aliases": [],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/netlify.toml",
+     "netlify.toml"
+    ],
+    "configs": [
+     "netlify"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Next.js",
+   "aliases": [
+    "NextJS"
+   ],
+   "kind": "frontend_framework",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "npm:next"
+    ],
+    "imports": [
+     "js:next"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Nginx",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "nGrinder",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:net.grinder"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Node.js",
+   "aliases": [
+    "NodeJS",
+    "노드 JS",
+    "노드JS"
+   ],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@nestjs/core",
+     "npm:express",
+     "npm:fastify",
+     "npm:hono",
+     "npm:koa"
+    ],
+    "imports": [
+     "js:@nestjs/common",
+     "js:@nestjs/core",
+     "js:express"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "OAuth",
+   "aliases": [
+    "OAuth 2.0",
+    "OAuth2",
+    "OAuth2.0"
+   ],
+   "kind": "auth",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.springframework.security.oauth2",
+     "js:@react-oauth/google",
+     "js:passport-google-oauth20",
+     "py:authlib"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Objective-C",
+   "aliases": [],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "OBS",
+   "aliases": [
+    "OBS Studio"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Ollama",
+   "aliases": [],
+   "kind": "llm_api",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [
+     "npm:ollama"
+    ],
+    "imports": [
+     "js:ollama"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "OMS",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "OpenAI",
+   "aliases": [
+    "OpenAI API",
+    "오픈AI"
+   ],
+   "kind": "llm_api",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [
+     "npm:openai"
+    ],
+    "imports": [
+     "java:com.openai",
+     "java:com.theokanning.openai",
+     "js:openai",
+     "py:openai"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "OpenCV",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:cv2"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "OpenTelemetry",
+   "aliases": [
+    "OTel"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [
+     "npm:@opentelemetry/"
+    ],
+    "imports": [
+     "java:io.opentelemetry",
+     "js:@opentelemetry/",
+     "py:opentelemetry"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Oracle",
+   "aliases": [
+    "Oracle DB",
+    "오라클"
+   ],
+   "kind": "rdbms",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "maven:com.oracle.database.jdbc:*",
+     "npm:oracledb",
+     "pypi:oracledb"
+    ],
+    "imports": [],
+    "files": [],
+    "configs": [
+     "jdbc:oracle:"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "P2P",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Pandas",
+   "aliases": [
+    "판다스"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:pandas"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Peewee",
+   "aliases": [],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:peewee"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "pgvector",
+   "aliases": [],
+   "kind": "vector_db",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:com.pgvector",
+     "py:pgvector"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Phaser",
+   "aliases": [
+    "Phaser.js",
+    "Phaser3"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "PHP",
+   "aliases": [],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Pinecone",
+   "aliases": [],
+   "kind": "vector_db",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@pinecone-database/pinecone",
+     "pypi:pinecone",
+     "pypi:pinecone-client"
+    ],
+    "imports": [
+     "js:@pinecone-database/pinecone",
+     "py:pinecone"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Playwright",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [
+     "npm:@playwright/",
+     "npm:playwright"
+    ],
+    "imports": [
+     "js:@playwright/",
+     "js:playwright",
+     "py:playwright"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "PortOne",
+   "aliases": [
+    "Iamport",
+    "아임포트",
+    "포트원"
+   ],
+   "kind": "external_api",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@portone/",
+     "npm:iamport"
+    ],
+    "imports": [
+     "java:com.siot.IamportRestClient",
+     "js:@portone/",
+     "js:iamport",
+     "py:iamport",
+     "py:portone"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "PostgreSQL",
+   "aliases": [
+    "Postgres",
+    "포스트그레SQL",
+    "포스트그레스"
+   ],
+   "kind": "rdbms",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "maven:org.postgresql:postgresql",
+     "npm:@neondatabase/",
+     "npm:pg",
+     "pypi:asyncpg",
+     "pypi:psycopg",
+     "pypi:psycopg2",
+     "pypi:psycopg2-binary"
+    ],
+    "imports": [
+     "js:@neondatabase/",
+     "js:pg",
+     "py:asyncpg",
+     "py:psycopg",
+     "py:psycopg2",
+     "py:psycopg_pool"
+    ],
+    "files": [],
+    "configs": [
+     "jdbc:postgresql:",
+     "postgres://",
+     "postgresql://"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Power BI",
+   "aliases": [
+    "PowerBI"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "PowerShell",
+   "aliases": [
+    "Power Shell",
+    "파워셸",
+    "파워쉘"
+   ],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Prisma",
+   "aliases": [],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@prisma/",
+     "npm:prisma"
+    ],
+    "imports": [
+     "js:@prisma/",
+     "js:prisma"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Prometheus",
+   "aliases": [
+    "프로메테우스"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [
+     "npm:@willsoto/",
+     "npm:express-prom-bundle",
+     "npm:prom-client"
+    ],
+    "imports": [
+     "java:io.prometheus",
+     "js:@willsoto/",
+     "js:express-prom-bundle",
+     "js:prom-client",
+     "py:django_prometheus",
+     "py:prometheus_client",
+     "py:prometheus_fastapi_instrumentator",
+     "py:starlette_exporter",
+     "py:starlette_prometheus"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Pruning",
+   "aliases": [],
+   "kind": "ml_technique",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Pulumi",
+   "aliases": [],
+   "kind": "iac",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@pulumi/"
+    ],
+    "imports": [
+     "java:com.pulumi",
+     "js:@pulumi/",
+     "py:pulumi"
+    ],
+    "files": [
+     "Pulumi.yaml"
+    ],
+    "configs": [
+     "pulumi up"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "pytest",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:pytest",
+     "py:pytest_asyncio",
+     "py:respx"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Python",
+   "aliases": [
+    "파이썬"
+   ],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "PyTorch",
+   "aliases": [
+    "Torch",
+    "파이토치"
+   ],
+   "kind": "ml_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:torch",
+     "py:torchaudio",
+     "py:torchvision"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Qdrant",
+   "aliases": [],
+   "kind": "vector_db",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@qdrant/js-client-rest",
+     "pypi:qdrant-client"
+    ],
+    "imports": [
+     "js:@qdrant/js-client-rest",
+     "py:qdrant_client"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "QGIS",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Quantization",
+   "aliases": [
+    "양자화"
+   ],
+   "kind": "ml_technique",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "QueryDSL",
+   "aliases": [],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:com.querydsl"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "R",
+   "aliases": [],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "RabbitMQ",
+   "aliases": [],
+   "kind": "mq",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@golevelup/nestjs-rabbitmq",
+     "npm:amqp-connection-manager",
+     "npm:amqplib"
+    ],
+    "imports": [
+     "java:com.rabbitmq",
+     "java:org.springframework.amqp",
+     "js:@golevelup/nestjs-rabbitmq",
+     "js:amqp-connection-manager",
+     "js:amqplib",
+     "py:aio_pika",
+     "py:aiormq",
+     "py:pika"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "RAG",
+   "aliases": [],
+   "kind": "llm_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:chromadb",
+     "py:faiss",
+     "py:langchain.retrievers",
+     "py:llama_index"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Railway",
+   "aliases": [],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/railway.json",
+     "**/railway.toml",
+     "railway.json",
+     "railway.toml"
+    ],
+    "configs": [
+     "railway deploy",
+     "railway up",
+     "railway-deploy"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "RDS",
+   "aliases": [
+    "Amazon RDS"
+   ],
+   "kind": "rdbms",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "React",
+   "aliases": [
+    "React.js",
+    "ReactJS",
+    "리액트"
+   ],
+   "kind": "frontend_framework",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "npm:react",
+     "npm:react-dom",
+     "npm:react-router",
+     "npm:react-router-dom"
+    ],
+    "imports": [
+     "js:react",
+     "js:react-dom",
+     "js:react-router",
+     "js:react-router-dom"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "React Native",
+   "aliases": [
+    "리액트 네이티브"
+   ],
+   "kind": "mobile_framework",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@react-navigation/",
+     "npm:react-native",
+     "npm:react-native-*"
+    ],
+    "imports": [
+     "js:@react-navigation/",
+     "js:react-native",
+     "js:react-native-*"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Redis",
+   "aliases": [
+    "레디스"
+   ],
+   "kind": "nosql",
+   "categories": [
+    "B",
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@keyv/redis",
+     "npm:@redis/",
+     "npm:@upstash/redis",
+     "npm:cache-manager-ioredis",
+     "npm:cache-manager-redis-store",
+     "npm:cache-manager-redis-yet",
+     "npm:connect-redis",
+     "npm:ioredis",
+     "npm:rate-limit-redis",
+     "npm:redis",
+     "npm:redlock"
+    ],
+    "imports": [
+     "java:io.lettuce",
+     "java:org.redisson",
+     "java:org.springframework.data.redis",
+     "java:org.springframework.data.redis.cache",
+     "java:redis.clients",
+     "js:@keyv/redis",
+     "js:@redis/",
+     "js:@upstash/redis",
+     "js:cache-manager-ioredis",
+     "js:cache-manager-redis-store",
+     "js:cache-manager-redis-yet",
+     "js:connect-redis",
+     "js:ioredis",
+     "js:rate-limit-redis",
+     "js:redis",
+     "js:redlock",
+     "py:aioredis",
+     "py:django_redis",
+     "py:redis"
+    ],
+    "files": [],
+    "configs": [
+     "redis://",
+     "rediss://",
+     "spring.data.redis",
+     "spring.redis"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Render",
+   "aliases": [
+    "Render.com"
+   ],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/render.yaml",
+     "**/render.yml",
+     "render.yaml",
+     "render.yml"
+    ],
+    "configs": [
+     "api.render.com",
+     "render-deploy"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [
+    "Render"
+   ],
+   "caseSensitive": []
+  },
+  {
+   "name": "REST API",
+   "aliases": [
+    "RESTful",
+    "RESTful API"
+   ],
+   "kind": "api",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.springframework.web.bind.annotation",
+     "js:@nestjs/common",
+     "js:express",
+     "py:fastapi",
+     "py:rest_framework"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "RocketMQ",
+   "aliases": [],
+   "kind": "mq",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.apache.rocketmq"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Ruby",
+   "aliases": [
+    "루비"
+   ],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Rust",
+   "aliases": [],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "S3",
+   "aliases": [],
+   "kind": "cloud",
+   "categories": [
+    "O",
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "maven:software.amazon.awssdk:s3",
+     "npm:@aws-sdk/client-s3"
+    ],
+    "imports": [
+     "java:com.amazonaws.services.s3",
+     "java:software.amazon.awssdk.services.s3",
+     "js:@aws-sdk/client-s3"
+    ],
+    "files": [],
+    "configs": [
+     "client(\"s3\"",
+     "client('s3'",
+     "resource(\"s3\"",
+     "resource('s3'"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Scala",
+   "aliases": [
+    "스칼라"
+   ],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "scikit-learn",
+   "aliases": [
+    "sklearn",
+    "사이킷런"
+   ],
+   "kind": "ml_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:sklearn"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Scrum",
+   "aliases": [
+    "스크럼"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Selenium",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:selenium",
+     "py:webdriver_manager"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Sentry",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [
+     "npm:@sentry/"
+    ],
+    "imports": [
+     "java:io.sentry",
+     "js:@sentry/",
+     "py:sentry_sdk"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Sequelize",
+   "aliases": [],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "npm:sequelize"
+    ],
+    "imports": [
+     "js:sequelize"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Serverless Framework",
+   "aliases": [],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "serverless.ts",
+     "serverless.yaml",
+     "serverless.yml"
+    ],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Servlet",
+   "aliases": [
+    "JSP",
+    "Servlet/JSP",
+    "서블릿"
+   ],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:jakarta.servlet",
+     "java:javax.servlet"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "SGLang",
+   "aliases": [],
+   "kind": "llm_serving",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Shell",
+   "aliases": [
+    "Bash",
+    "Shell Script",
+    "셸",
+    "셸 스크립트",
+    "쉘",
+    "쉘 스크립트"
+   ],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "SNOMED CT",
+   "aliases": [
+    "SNOMEDCT"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Snowflake",
+   "aliases": [],
+   "kind": "data_platform",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [
+     "pypi:snowflake-connector-python"
+    ],
+    "imports": [
+     "py:snowflake"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "SonarQube",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Spark",
+   "aliases": [
+    "Apache Spark"
+   ],
+   "kind": "data_tool",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.apache.spark",
+     "py:pyspark"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Spring",
+   "aliases": [
+    "Spring Framework",
+    "Spring MVC",
+    "스프링"
+   ],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.aspectj",
+     "java:org.springframework",
+     "java:org.springframework.boot.test",
+     "java:org.springframework.cache",
+     "java:org.springframework.data",
+     "java:org.springframework.jdbc",
+     "java:org.springframework.mail",
+     "java:org.springframework.retry",
+     "java:org.springframework.scheduling",
+     "java:org.springframework.test",
+     "java:org.springframework.web.client",
+     "java:org.springframework.web.reactive.function.client"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Spring AI",
+   "aliases": [],
+   "kind": "llm_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.springframework.ai"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Spring Batch",
+   "aliases": [
+    "스프링 배치"
+   ],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.springframework.batch"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Spring Boot",
+   "aliases": [
+    "Spring-Boot",
+    "SpringBoot",
+    "스프링 부트"
+   ],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "maven:org.springframework.boot:*"
+    ],
+    "imports": [
+     "java:org.springframework.boot"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Spring Cloud",
+   "aliases": [
+    "스프링 클라우드"
+   ],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:feign",
+     "java:io.github.openfeign",
+     "java:org.springframework.cloud",
+     "java:org.springframework.cloud.gateway",
+     "java:org.springframework.cloud.netflix",
+     "java:org.springframework.cloud.openfeign",
+     "java:org.springframework.cloud.stream"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Spring Security",
+   "aliases": [
+    "스프링 시큐리티"
+   ],
+   "kind": "auth",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "java:org.springframework.security",
+     "java:org.springframework.security.oauth2.client",
+     "java:org.springframework.security.oauth2.core.user",
+     "java:org.springframework.security.oauth2.server",
+     "java:org.springframework.security.oauth2.server.authorization",
+     "java:org.springframework.security.test"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "SQL",
+   "aliases": [
+    "PL/SQL",
+    "PLSQL"
+   ],
+   "kind": "language",
+   "categories": [
+    "L",
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "SQL Warehouse",
+   "aliases": [],
+   "kind": "data_platform",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "SQLAlchemy",
+   "aliases": [],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:fastapi_async_sqlalchemy",
+     "py:sqlalchemy"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "SQLite",
+   "aliases": [],
+   "kind": "rdbms",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "maven:org.xerial:sqlite-jdbc",
+     "npm:better-sqlite3",
+     "npm:sqlite3"
+    ],
+    "imports": [
+     "py:sqlite3"
+    ],
+    "files": [],
+    "configs": [
+     "jdbc:sqlite:",
+     "sqlite:///"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "SQLModel",
+   "aliases": [],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:sqlmodel"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "SQS",
+   "aliases": [],
+   "kind": "mq",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@aws-sdk/client-sqs",
+     "npm:sqs-consumer",
+     "npm:sqs-producer"
+    ],
+    "imports": [
+     "java:com.amazonaws.services.sqs",
+     "java:io.awspring.cloud.sqs",
+     "java:software.amazon.awssdk.services.sqs",
+     "js:@aws-sdk/client-sqs",
+     "js:sqs-consumer",
+     "js:sqs-producer"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "SSMS",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Storybook",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Stripe",
+   "aliases": [],
+   "kind": "external_api",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@stripe/",
+     "npm:stripe"
+    ],
+    "imports": [
+     "java:com.stripe",
+     "js:@stripe/",
+     "js:stripe",
+     "py:stripe"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Supabase",
+   "aliases": [],
+   "kind": "baas",
+   "categories": [
+    "D",
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@supabase/",
+     "pub:supabase",
+     "pub:supabase_flutter"
+    ],
+    "imports": [
+     "js:@supabase/",
+     "pub:supabase",
+     "pub:supabase_flutter",
+     "py:supabase"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Superset",
+   "aliases": [
+    "Apache Superset"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Svelte",
+   "aliases": [
+    "SvelteKit"
+   ],
+   "kind": "frontend_framework",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "npm:svelte"
+    ],
+    "imports": [
+     "js:svelte"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "SVN",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Swagger",
+   "aliases": [
+    "OpenAPI",
+    "SpringDoc",
+    "Swagger/OpenAPI"
+   ],
+   "kind": "api",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "maven:io.springfox:*",
+     "maven:org.springdoc:*",
+     "npm:@nestjs/swagger",
+     "npm:swagger-jsdoc",
+     "npm:swagger-ui-express"
+    ],
+    "imports": [
+     "java:io.swagger",
+     "java:org.springdoc",
+     "js:@nestjs/swagger",
+     "js:swagger-jsdoc",
+     "js:swagger-ui-express",
+     "py:drf_spectacular",
+     "py:drf_yasg"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Swift",
+   "aliases": [],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Tableau",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Tailwind CSS",
+   "aliases": [
+    "Tailwind",
+    "TailwindCSS"
+   ],
+   "kind": "markup",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "npm:tailwindcss"
+    ],
+    "imports": [
+     "js:tailwindcss"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Tanstack Query",
+   "aliases": [
+    "React Query",
+    "TanStack Query"
+   ],
+   "kind": "frontend_framework",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@tanstack/"
+    ],
+    "imports": [
+     "js:@tanstack/"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "TCP",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Tekton",
+   "aliases": [],
+   "kind": "ci",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "TensorFlow",
+   "aliases": [
+    "텐서플로"
+   ],
+   "kind": "ml_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:keras",
+     "py:tensorflow"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "TeraStream",
+   "aliases": [],
+   "kind": "data_tool",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Terraform",
+   "aliases": [
+    "테라폼"
+   ],
+   "kind": "iac",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "**/*.tf",
+     "*.tf"
+    ],
+    "configs": [
+     "terraform apply"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Tibero",
+   "aliases": [],
+   "kind": "rdbms",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": [
+     "jdbc:tibero:"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "TMS",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Toad",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Tomcat",
+   "aliases": [],
+   "kind": "was",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "maven:org.springframework.boot:spring-boot-starter-tomcat",
+     "maven:org.springframework.boot:spring-boot-starter-web"
+    ],
+    "imports": [],
+    "files": [],
+    "configs": [
+     "server.tomcat."
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Tortoise ORM",
+   "aliases": [],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:tortoise"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Toss Payments",
+   "aliases": [
+    "토스 페이먼츠",
+    "토스페이먼츠"
+   ],
+   "kind": "external_api",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@tosspayments/"
+    ],
+    "imports": [
+     "js:@tosspayments/"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "TypeORM",
+   "aliases": [],
+   "kind": "orm",
+   "categories": [
+    "D"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@nestjs/typeorm",
+     "npm:typeorm"
+    ],
+    "imports": [
+     "js:@nestjs/typeorm",
+     "js:typeorm"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "TypeScript",
+   "aliases": [
+    "TS",
+    "타입스크립트"
+   ],
+   "kind": "language",
+   "categories": [
+    "L"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "UDP",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Unity Catalog",
+   "aliases": [],
+   "kind": "data_platform",
+   "categories": [
+    "E"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Unix",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Vercel",
+   "aliases": [],
+   "kind": "serverless",
+   "categories": [
+    "O"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [
+     "vercel.json"
+    ],
+    "configs": [
+     "vercel deploy"
+    ]
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Vitest",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [
+     "npm:@vitest/",
+     "npm:vitest"
+    ],
+    "imports": [
+     "js:@vitest/",
+     "js:vitest"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": true,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "vLLM",
+   "aliases": [],
+   "kind": "llm_serving",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "VS Code",
+   "aliases": [
+    "VSCode"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Vue",
+   "aliases": [
+    "Vue 3",
+    "Vue.js",
+    "Vue3",
+    "뷰JS"
+   ],
+   "kind": "frontend_framework",
+   "categories": [
+    "F"
+   ],
+   "detect": {
+    "deps": [
+     "npm:pinia",
+     "npm:vue",
+     "npm:vue-router"
+    ],
+    "imports": [
+     "js:pinia",
+     "js:vue",
+     "js:vue-router"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Weaviate",
+   "aliases": [],
+   "kind": "vector_db",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [
+     "npm:weaviate-client",
+     "npm:weaviate-ts-client",
+     "pypi:weaviate-client"
+    ],
+    "imports": [
+     "js:weaviate-client",
+     "js:weaviate-ts-client",
+     "py:weaviate"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Webhook",
+   "aliases": [
+    "웹훅"
+   ],
+   "kind": "api",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "WebLogic",
+   "aliases": [
+    "Weblogic"
+   ],
+   "kind": "was",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Webpack",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "WebSocket",
+   "aliases": [
+    "Socket.IO",
+    "Web Socket",
+    "웹 소켓",
+    "웹소켓"
+   ],
+   "kind": "realtime_tech",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [
+     "npm:@hono/node-ws",
+     "npm:@nestjs/platform-socket.io",
+     "npm:@nestjs/websockets",
+     "npm:socket.io",
+     "npm:socket.io-client",
+     "npm:ws"
+    ],
+    "imports": [
+     "java:jakarta.websocket",
+     "java:org.springframework.messaging.simp",
+     "java:org.springframework.web.socket",
+     "js:@hono/node-ws",
+     "js:@nestjs/platform-socket.io",
+     "js:@nestjs/websockets",
+     "js:socket.io",
+     "js:socket.io-client",
+     "js:ws",
+     "py:channels",
+     "py:socketio",
+     "py:websockets"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Windows",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "Windsurf",
+   "aliases": [],
+   "kind": "ai_tool",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "WMS",
+   "aliases": [],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "XGBoost",
+   "aliases": [],
+   "kind": "ml_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:xgboost"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "YOLO",
+   "aliases": [],
+   "kind": "ml_framework",
+   "categories": [
+    "A"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [
+     "py:ultralytics"
+    ],
+    "files": [],
+    "configs": []
+   },
+   "detectable": true,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "YouTube API",
+   "aliases": [
+    "YouTube",
+    "YouTube Data API",
+    "YouTube 공식 API",
+    "YouTube 공식API"
+   ],
+   "kind": "external_api",
+   "categories": [
+    "B",
+    "F"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [
+    "YouTube"
+   ],
+   "caseSensitive": []
+  },
+  {
+   "name": "그누보드",
+   "aliases": [
+    "gnuboard",
+    "그누보드 5",
+    "그누보드5"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "워드프레스",
+   "aliases": [
+    "WordPress"
+   ],
+   "kind": "other",
+   "categories": [],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  },
+  {
+   "name": "전자정부프레임워크",
+   "aliases": [
+    "eGovFrame",
+    "전자정부 프레임워크"
+   ],
+   "kind": "backend_framework",
+   "categories": [
+    "B"
+   ],
+   "detect": {
+    "deps": [],
+    "imports": [],
+    "files": [],
+    "configs": []
+   },
+   "detectable": false,
+   "qsh": false,
+   "noScan": [],
+   "caseSensitive": []
+  }
+ ],
+ "kinds": [
+  {
+   "name": "ai_tool",
+   "words": [
+    "AI 개발 도구",
+    "AI 코딩 도구",
+    "AI 코딩 어시스턴트",
+    "AI개발 도구",
+    "Vibe Coding",
+    "바이브 코딩",
+    "에이전틱 코딩 도구",
+    "코딩 어시스턴트"
+   ],
+   "members": [
+    "Claude Code",
+    "CodeRabbit",
+    "Cursor",
+    "GitHub Copilot",
+    "Windsurf"
+   ],
+   "categories": [
+    "A"
+   ]
+  },
+  {
+   "name": "api",
+   "words": [],
+   "members": [
+    "GraphQL",
+    "gRPC",
+    "REST API",
+    "Swagger",
+    "Webhook"
+   ],
+   "categories": [
+    "B"
+   ]
+  },
+  {
+   "name": "auth",
+   "words": [],
+   "members": [
+    "JWT",
+    "Keycloak",
+    "OAuth",
+    "Spring Security"
+   ],
+   "categories": [
+    "B"
+   ]
+  },
+  {
+   "name": "baas",
+   "words": [
+    "BaaS"
+   ],
+   "members": [
+    "Firebase",
+    "Supabase"
+   ],
+   "categories": [
+    "D",
+    "F"
+   ]
+  },
+  {
+   "name": "backend_framework",
+   "words": [
+    "백엔드 프레임워크",
+    "서버 프레임워크",
+    "웹 프레임워크"
+   ],
+   "members": [
+    "Django",
+    "Express",
+    "FastAPI",
+    "Fastify",
+    "Flask",
+    "Hono",
+    "Koa",
+    "Ktor",
+    "NestJS",
+    "Node.js",
+    "Servlet",
+    "Spring",
+    "Spring Batch",
+    "Spring Boot",
+    "Spring Cloud",
+    "전자정부프레임워크"
+   ],
+   "categories": [
+    "B"
+   ]
+  },
+  {
+   "name": "ci",
+   "words": [
+    "CI/CD",
+    "CICD",
+    "Cl/CD",
+    "DevOps",
+    "GitOps",
+    "배포 자동화",
+    "배포 파이프라인"
+   ],
+   "members": [
+    "ArgoCD",
+    "GitHub Actions",
+    "GitLab CI",
+    "Jenkins",
+    "Tekton"
+   ],
+   "categories": [
+    "O"
+   ]
+  },
+  {
+   "name": "cloud",
+   "words": [
+    "Cloud",
+    "Cloud Native",
+    "클라우드",
+    "클라우드 네이티브",
+    "클라우드 환경",
+    "퍼블릭 클라우드"
+   ],
+   "members": [
+    "AWS",
+    "Azure",
+    "Cloudflare",
+    "DigitalOcean",
+    "EC2",
+    "GCP",
+    "NCP",
+    "S3"
+   ],
+   "categories": [
+    "O"
+   ]
+  },
+  {
+   "name": "container",
+   "words": [
+    "Container",
+    "컨테이너",
+    "컨테이너 오케스트레이션"
+   ],
+   "members": [
+    "Docker",
+    "ECS",
+    "EKS",
+    "Helm",
+    "Kubernetes"
+   ],
+   "categories": [
+    "O"
+   ]
+  },
+  {
+   "name": "data_platform",
+   "words": [],
+   "members": [
+    "Athena",
+    "BigQuery",
+    "Databricks",
+    "Hadoop",
+    "Iceberg",
+    "Snowflake",
+    "SQL Warehouse",
+    "Unity Catalog"
+   ],
+   "categories": [
+    "E"
+   ]
+  },
+  {
+   "name": "data_tool",
+   "words": [],
+   "members": [
+    "Apache Airflow",
+    "DataStage",
+    "dbt",
+    "Flink",
+    "Spark",
+    "TeraStream"
+   ],
+   "categories": [
+    "E"
+   ]
+  },
+  {
+   "name": "external_api",
+   "words": [],
+   "members": [
+    "PortOne",
+    "Stripe",
+    "Toss Payments",
+    "YouTube API"
+   ],
+   "categories": [
+    "B",
+    "F"
+   ]
+  },
+  {
+   "name": "frontend_framework",
+   "words": [
+    "SPA 프레임워크",
+    "프론트 프레임워크",
+    "프론트엔드 프레임워크"
+   ],
+   "members": [
+    "Angular",
+    "Next.js",
+    "React",
+    "Svelte",
+    "Tanstack Query",
+    "Vue"
+   ],
+   "categories": [
+    "F"
+   ]
+  },
+  {
+   "name": "iac",
+   "words": [
+    "IaC",
+    "Infrastructure as Code",
+    "laC"
+   ],
+   "members": [
+    "Ansible",
+    "AWS CDK",
+    "CloudFormation",
+    "Pulumi",
+    "Terraform"
+   ],
+   "categories": [
+    "O"
+   ]
+  },
+  {
+   "name": "language",
+   "words": [],
+   "members": [
+    "C",
+    "C#",
+    "C++",
+    "Cuda",
+    "Dart",
+    "F#",
+    "Go",
+    "Groovy",
+    "Java",
+    "JavaScript",
+    "Kotlin",
+    "Lua",
+    "Objective-C",
+    "PHP",
+    "PowerShell",
+    "Python",
+    "R",
+    "Ruby",
+    "Rust",
+    "Scala",
+    "Shell",
+    "SQL",
+    "Swift",
+    "TypeScript"
+   ],
+   "categories": [
+    "L"
+   ]
+  },
+  {
+   "name": "llm_api",
+   "words": [
+    "LLM API"
+   ],
+   "members": [
+    "Anthropic",
+    "Gemini API",
+    "Ollama",
+    "OpenAI"
+   ],
+   "categories": [
+    "A"
+   ]
+  },
+  {
+   "name": "llm_framework",
+   "words": [
+    "LLM 프레임워크"
+   ],
+   "members": [
+    "LangChain",
+    "LangChain4j",
+    "LangGraph",
+    "LlamaIndex",
+    "MCP",
+    "RAG",
+    "Spring AI"
+   ],
+   "categories": [
+    "A"
+   ]
+  },
+  {
+   "name": "llm_serving",
+   "words": [],
+   "members": [
+    "SGLang",
+    "vLLM"
+   ],
+   "categories": [
+    "A"
+   ]
+  },
+  {
+   "name": "markup",
+   "words": [],
+   "members": [
+    "CSS",
+    "HTML",
+    "Tailwind CSS"
+   ],
+   "categories": [
+    "F"
+   ]
+  },
+  {
+   "name": "ml_framework",
+   "words": [
+    "AI 프레임워크",
+    "AI프레임워크",
+    "ML 프레임워크",
+    "딥러닝 프레임워크",
+    "머신러닝 프레임워크"
+   ],
+   "members": [
+    "Deeplearning4j",
+    "Hugging Face Transformers",
+    "Keras",
+    "PyTorch",
+    "scikit-learn",
+    "TensorFlow",
+    "XGBoost",
+    "YOLO"
+   ],
+   "categories": [
+    "A"
+   ]
+  },
+  {
+   "name": "ml_technique",
+   "words": [],
+   "members": [
+    "Distillation",
+    "Pruning",
+    "Quantization"
+   ],
+   "categories": [
+    "A"
+   ]
+  },
+  {
+   "name": "mobile_framework",
+   "words": [],
+   "members": [
+    "Expo",
+    "Flutter",
+    "React Native"
+   ],
+   "categories": [
+    "F"
+   ]
+  },
+  {
+   "name": "mq",
+   "words": [
+    "Message Broker",
+    "Message Queue",
+    "MQ",
+    "Queue",
+    "메시지 브로커",
+    "메시지 큐"
+   ],
+   "members": [
+    "ActiveMQ",
+    "BullMQ",
+    "Celery",
+    "Kafka",
+    "NATS",
+    "RabbitMQ",
+    "RocketMQ",
+    "SQS"
+   ],
+   "categories": [
+    "B",
+    "E"
+   ]
+  },
+  {
+   "name": "nosql",
+   "words": [
+    "NoSQL",
+    "비관계형",
+    "비관계형 DB"
+   ],
+   "members": [
+    "Cassandra",
+    "DynamoDB",
+    "ElastiCache",
+    "Elasticsearch",
+    "MongoDB",
+    "Redis"
+   ],
+   "categories": [
+    "D"
+   ]
+  },
+  {
+   "name": "orm",
+   "words": [
+    "ORM"
+   ],
+   "members": [
+    "Drizzle",
+    "Exposed",
+    "Hibernate",
+    "jOOQ",
+    "JPA",
+    "MyBatis",
+    "Peewee",
+    "Prisma",
+    "QueryDSL",
+    "Sequelize",
+    "SQLAlchemy",
+    "SQLModel",
+    "Tortoise ORM",
+    "TypeORM"
+   ],
+   "categories": [
+    "D"
+   ]
+  },
+  {
+   "name": "other",
+   "words": [],
+   "members": [
+    "Agile",
+    "Apache",
+    "API Gateway",
+    "ArcGIS",
+    "ATC",
+    "Boundary",
+    "Confluence",
+    "Cypress",
+    "Datadog",
+    "DDNS",
+    "DMS",
+    "DNS",
+    "Eclipse",
+    "EDI",
+    "EMR",
+    "FCM",
+    "FHIR",
+    "Figma",
+    "Gatling",
+    "Git",
+    "GitHub",
+    "GitLab",
+    "Grafana",
+    "HashiCorp Vault",
+    "IntelliJ",
+    "Jest",
+    "Jira",
+    "JMeter",
+    "JUnit",
+    "k6",
+    "KR CDI",
+    "KR Core",
+    "Lakeview",
+    "Lean Startup",
+    "Linux",
+    "Locust",
+    "Loki",
+    "Mockito",
+    "Nginx",
+    "nGrinder",
+    "OBS",
+    "OMS",
+    "OpenCV",
+    "OpenTelemetry",
+    "P2P",
+    "Pandas",
+    "Phaser",
+    "Playwright",
+    "Power BI",
+    "Prometheus",
+    "pytest",
+    "QGIS",
+    "Scrum",
+    "Selenium",
+    "Sentry",
+    "SNOMED CT",
+    "SonarQube",
+    "SSMS",
+    "Storybook",
+    "Superset",
+    "SVN",
+    "Tableau",
+    "TCP",
+    "TMS",
+    "Toad",
+    "UDP",
+    "Unix",
+    "Vitest",
+    "VS Code",
+    "Webpack",
+    "Windows",
+    "WMS",
+    "그누보드",
+    "워드프레스"
+   ],
+   "categories": []
+  },
+  {
+   "name": "rdbms",
+   "words": [
+    "RDB",
+    "RDBMS",
+    "관계형",
+    "관계형 DB",
+    "관계형 데이터베이스"
+   ],
+   "members": [
+    "Aurora",
+    "MariaDB",
+    "MS-SQL",
+    "MySQL",
+    "Oracle",
+    "PostgreSQL",
+    "RDS",
+    "SQLite",
+    "Tibero"
+   ],
+   "categories": [
+    "D"
+   ]
+  },
+  {
+   "name": "realtime_tech",
+   "words": [],
+   "members": [
+    "Colyseus",
+    "WebSocket"
+   ],
+   "categories": [
+    "B"
+   ]
+  },
+  {
+   "name": "serverless",
+   "words": [
+    "Serverless",
+    "서버리스"
+   ],
+   "members": [
+    "Amplify",
+    "App Runner",
+    "CapRover",
+    "Dokku",
+    "Elastic Beanstalk",
+    "Firebase Hosting",
+    "Fly.io",
+    "Heroku",
+    "Koyeb",
+    "Lambda",
+    "Netlify",
+    "Railway",
+    "Render",
+    "Serverless Framework",
+    "Vercel"
+   ],
+   "categories": [
+    "O"
+   ]
+  },
+  {
+   "name": "vector_db",
+   "words": [
+    "Vector DB",
+    "VectorDB",
+    "벡터 DB",
+    "벡터 데이터베이스",
+    "벡터DB"
+   ],
+   "members": [
+    "Chroma",
+    "Milvus",
+    "pgvector",
+    "Pinecone",
+    "Qdrant",
+    "Weaviate"
+   ],
+   "categories": [
+    "A"
+   ]
+  },
+  {
+   "name": "was",
+   "words": [
+    "WAS"
+   ],
+   "members": [
+    "JEUS",
+    "Lena",
+    "Tomcat",
+    "WebLogic"
+   ],
+   "categories": [
+    "B"
+   ]
+  }
+ ],
+ "branches": [
+  {
+   "name": "async",
+   "category": "B",
+   "words": [
+    "Async",
+    "asynchronous",
+    "메시지 기반 처리",
+    "비동기",
+    "이벤트 기반 처리"
+   ],
+   "evidence": "비동기·이벤트 기반 처리: B WAS 백그라운드 작업(큐 리스너·비동기 작업 + 실패 처리)"
+  },
+  {
+   "name": "realtime",
+   "category": "B",
+   "words": [
+    "실시간 동기화",
+    "실시간 채팅",
+    "실시간 통신",
+    "양방향 통신"
+   ],
+   "evidence": "실시간 통신: B 부가 영역 실시간 통신(서버 쪽 WebSocket: Spring·NestJS·Django Channels·FastAPI·socket.io·ws). SSE는 세지 않음"
+  },
+  {
+   "name": "batch",
+   "category": "B",
+   "words": [
+    "Batch",
+    "배치 서버",
+    "배치 시스템",
+    "배치 작업",
+    "배치 처리",
+    "배치 프로그램",
+    "스케줄러",
+    "스케줄링",
+    "정기 작업"
+   ],
+   "evidence": "배치·정해진 시간 실행: B WAS 백그라운드 작업 중 스케줄 실행(@Scheduled·Celery beat·node-cron·APScheduler 등 + 실패 처리). 데이터 ETL 배치는 E"
+  },
+  {
+   "name": "external",
+   "category": "B",
+   "words": [
+    "3rd party",
+    "PG 연동",
+    "PG사",
+    "Third Party",
+    "결제 API",
+    "결제 시스템 연동",
+    "결제 연동",
+    "서드파티",
+    "써드파티",
+    "오픈 API",
+    "외부 API",
+    "외부 서비스 연동",
+    "외부 시스템 연동",
+    "외부 플랫폼"
+   ],
+   "evidence": "외부 플랫폼 연동(서버): B API 변수의 외부 API 호출(결제·메일·지도·AI·파일 저장소 등, 타임아웃 + 실패 처리)"
+  },
+  {
+   "name": "external",
+   "category": "F",
+   "words": [
+    "결제 SDK",
+    "지도 API",
+    "지도 SDK",
+    "클라이언트 SDK"
+   ],
+   "evidence": "외부 플랫폼 연동(화면): F API 연동 수의 외부 REST(경로마다)와 외부 SDK(서비스당 1)"
+  },
+  {
+   "name": "dataplatform",
+   "category": "E",
+   "words": [
+    "Data Lake",
+    "Data Mart",
+    "Data Warehouse",
+    "DataLake",
+    "DW",
+    "Lakehouse",
+    "데이터 레이크",
+    "데이터 마트",
+    "데이터 웨어하우스",
+    "데이터 플랫폼",
+    "레이크하우스"
+   ],
+   "evidence": "데이터 플랫폼(DW·레이크하우스): E 부가 기술(Databricks·Snowflake·BigQuery·Iceberg·Hadoop)을 쓴 파일과 기간"
+  },
+  {
+   "name": "mobile",
+   "category": "F",
+   "words": [
+    "Android",
+    "iOS",
+    "네이티브 앱",
+    "모바일 애플리케이션",
+    "모바일 앱",
+    "안드로이드",
+    "크로스 플랫폼 앱",
+    "하이브리드 앱"
+   ],
+   "evidence": "모바일 앱: 모바일 앱 화면 코드의 F API 연동·이벤트 처리(모바일 데이터 송수신은 재지 않음)"
+  },
+  {
+   "name": "ml",
+   "category": "A",
+   "words": [
+    "Deep Learning",
+    "Feature Engineering",
+    "Machine Learning",
+    "ML 모델",
+    "NLP",
+    "답러닝",
+    "딥 러닝",
+    "딥러닝",
+    "머신 러닝",
+    "머신러닝",
+    "모델 학습",
+    "예측 모델",
+    "자연어 처리",
+    "추천 모델",
+    "피처 엔지니어링",
+    "학습 데이터"
+   ],
+   "evidence": "머신러닝·딥러닝: A의 ML 기법(학습·데이터 나누기·전처리·교차 검증·평가 지표·서빙)과 로컬 모델 연동"
+  },
+  {
+   "name": "llm",
+   "category": "A",
+   "words": [
+    "Agent",
+    "AI Agent",
+    "AI 에이전트",
+    "AI 오케스트레이션",
+    "Chatbot",
+    "Gen AI",
+    "GenAI",
+    "Generative AI",
+    "GPT",
+    "LLM",
+    "Prompt",
+    "생성 AI",
+    "생성형 AI",
+    "에이전트",
+    "에이전트 도구 호출",
+    "챗봇",
+    "프롬프트",
+    "프롬프트 설계"
+   ],
+   "evidence": "LLM 응용: A의 LLM 연동(제공자·API 종류)·LLM 기법(RAG·도구 호출·에이전트·프롬프트 체인)·AI 기능"
+  },
+  {
+   "name": "finetune_serving",
+   "category": "A",
+   "words": [
+    "Fine Tuning",
+    "Fine-Tuning",
+    "Finetuning",
+    "Model Serving",
+    "sLLM",
+    "모델 서빙",
+    "추론 서버",
+    "추론 서빙",
+    "파인 튜닝",
+    "파인튜닝"
+   ],
+   "evidence": "LLM 파인튜닝·서빙: A 기법 fine_tuning(peft·trl·파인튜닝 API)과 serving(모델을 불러 API·화면에서 추론)"
+  },
+  {
+   "name": "mlops",
+   "category": "A",
+   "words": [
+    "Kubeflow",
+    "ML 파이프라인",
+    "MLflow",
+    "MLOps",
+    "모델 모니터링",
+    "모델 배포",
+    "모델 운영"
+   ],
+   "evidence": "MLOps: A ML 기법 중 모델 저장·서빙·데이터 버전 관리(DVC). 의존성에만 있는 mlflow는 세지 않음"
+  },
+  {
+   "name": "vision",
+   "category": "A",
+   "words": [
+    "AI·머신비전",
+    "Computer Vision",
+    "Object Detection",
+    "OCR",
+    "객체 탐지",
+    "머신 비전",
+    "머신비전",
+    "비전 AI",
+    "영상 처리",
+    "영상처리",
+    "이미지 인식",
+    "컴퓨터 비전"
+   ],
+   "evidence": "컴퓨터 비전: A AI 연동의 vision 종류(YOLO·MediaPipe·EasyOCR·DeepFace·Cloud Vision·HF 이미지 작업). AI가 아닌 영상처리(OpenCV 등)는 재지 않음"
+  }
+ ],
+ "capabilities": [
+  {
+   "name": "프로그래밍 언어",
+   "categories": [
+    "L"
+   ],
+   "apply": [
+    "L"
+   ],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "개발 언어",
+    "개발언어",
+    "백엔드 언어",
+    "프로그래밍 언어"
+   ]
+  },
+  {
+   "name": "SQL",
+   "categories": [
+    "L",
+    "D"
+   ],
+   "apply": [
+    "L",
+    "D"
+   ],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "쿼리 작성"
+   ]
+  },
+  {
+   "name": "백엔드 프레임워크",
+   "categories": [
+    "B"
+   ],
+   "apply": [
+    "B"
+   ],
+   "branch": null,
+   "kind": "backend_framework",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "ORM·데이터 접근",
+   "categories": [
+    "D"
+   ],
+   "apply": [
+    "D"
+   ],
+   "branch": null,
+   "kind": "orm",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "DB 접근 기술",
+    "ORM·데이터 접근"
+   ]
+  },
+  {
+   "name": "API 설계",
+   "categories": [
+    "B"
+   ],
+   "apply": [
+    "B"
+   ],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [
+    {
+     "words": [
+      "UI",
+      "앱 화면",
+      "웹 페이지",
+      "클라이언트",
+      "프론트",
+      "프론트엔드",
+      "화면"
+     ],
+     "apply": [
+      "F"
+     ],
+     "qsh": false,
+     "ask": true
+    }
+   ],
+   "words": [
+    "API 개발",
+    "API 설계",
+    "REST"
+   ]
+  },
+  {
+   "name": "MSA",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "Microservice",
+    "Microservices",
+    "MSA",
+    "마이크로서비스",
+    "마이크로서비스 아키텍처"
+   ]
+  },
+  {
+   "name": "이벤트 기반 아키텍처",
+   "categories": [],
+   "apply": [],
+   "branch": "async",
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "EDA",
+    "Event-Driven Architecture",
+    "비동기 처리",
+    "이벤트 기반",
+    "이벤트 기반 아키텍처",
+    "이벤트 기반·비동기 처리 시스템"
+   ]
+  },
+  {
+   "name": "보안·인증",
+   "categories": [
+    "B"
+   ],
+   "apply": [
+    "B"
+   ],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [
+    {
+     "words": [
+      "ISMS",
+      "OWASP",
+      "Zero Trust",
+      "개인정보보호",
+      "모의 해킹",
+      "모의해킹",
+      "보안 관제",
+      "보안 정책",
+      "보안 취약점",
+      "시큐어 코딩",
+      "웹 보안",
+      "정보 보안",
+      "정보보안",
+      "취약점 분석",
+      "취약점 진단",
+      "침투 테스트"
+     ],
+     "apply": [],
+     "qsh": true,
+     "ask": false
+    }
+   ],
+   "words": [
+    "보안·인증",
+    "인증/인가"
+   ]
+  },
+  {
+   "name": "프론트엔드 프레임워크",
+   "categories": [
+    "F"
+   ],
+   "apply": [
+    "F"
+   ],
+   "branch": null,
+   "kind": "frontend_framework",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "테스트 자동화",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": true,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "빌드·모노레포",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "모노레포",
+    "빌드 최적화",
+    "빌드·모노레포"
+   ]
+  },
+  {
+   "name": "모바일 앱",
+   "categories": [
+    "F"
+   ],
+   "apply": [
+    "F"
+   ],
+   "branch": "mobile",
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "데이터베이스",
+   "categories": [
+    "D"
+   ],
+   "apply": [
+    "D"
+   ],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "DB",
+    "데이터베이스"
+   ]
+  },
+  {
+   "name": "관계형 DB",
+   "categories": [
+    "D"
+   ],
+   "apply": [
+    "D"
+   ],
+   "branch": null,
+   "kind": "rdbms",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "NoSQL DB",
+   "categories": [
+    "D"
+   ],
+   "apply": [
+    "D"
+   ],
+   "branch": null,
+   "kind": "nosql",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "NoSQL DB"
+   ]
+  },
+  {
+   "name": "DB 설계·튜닝",
+   "categories": [
+    "D"
+   ],
+   "apply": [
+    "D"
+   ],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "DB 모델링",
+    "DB 설계·튜닝",
+    "RDBMS 설계",
+    "SQL 튜닝",
+    "SQL튜닝",
+    "데이터 모델링",
+    "쿼리 튜닝"
+   ]
+  },
+  {
+   "name": "데이터 마이그레이션",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "데이터 마이그레이션",
+    "마이그레이션"
+   ]
+  },
+  {
+   "name": "데이터 파이프라인",
+   "categories": [
+    "E"
+   ],
+   "apply": [
+    "E"
+   ],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "Data Pipeline",
+    "Data Pipleline",
+    "ELT",
+    "ETL",
+    "데이터 파이프라인"
+   ]
+  },
+  {
+   "name": "데이터 플랫폼",
+   "categories": [
+    "E"
+   ],
+   "apply": [
+    "E"
+   ],
+   "branch": "dataplatform",
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "BI·시각화",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [
+    {
+     "words": [
+      "UI",
+      "앱 화면",
+      "웹 페이지",
+      "클라이언트",
+      "프론트",
+      "프론트엔드",
+      "화면"
+     ],
+     "apply": [
+      "F"
+     ],
+     "qsh": false,
+     "ask": true
+    }
+   ],
+   "words": [
+    "BI",
+    "BI·시각화",
+    "대시보드"
+   ]
+  },
+  {
+   "name": "의료정보 표준",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "보건의료정보 표준",
+    "의료정보 표준"
+   ]
+  },
+  {
+   "name": "메시지 브로커",
+   "categories": [
+    "B",
+    "E"
+   ],
+   "apply": [
+    "B",
+    "E"
+   ],
+   "branch": null,
+   "kind": "mq",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "클라우드",
+   "categories": [
+    "O"
+   ],
+   "apply": [
+    "O"
+   ],
+   "branch": null,
+   "kind": "cloud",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "컨테이너",
+   "categories": [
+    "O"
+   ],
+   "apply": [
+    "O"
+   ],
+   "branch": null,
+   "kind": "container",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "컨테이너 오케스트레이션",
+   "categories": [
+    "O"
+   ],
+   "apply": [
+    "O"
+   ],
+   "branch": null,
+   "kind": "container",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "서버리스·호스팅",
+   "categories": [
+    "O",
+    "D",
+    "F"
+   ],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "서버리스·호스팅"
+   ]
+  },
+  {
+   "name": "IaC",
+   "categories": [
+    "O"
+   ],
+   "apply": [
+    "O"
+   ],
+   "branch": null,
+   "kind": "iac",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "CI/CD",
+   "categories": [
+    "O"
+   ],
+   "apply": [
+    "O"
+   ],
+   "branch": null,
+   "kind": "ci",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "버전 관리",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "버전 관리",
+    "형상 관리"
+   ]
+  },
+  {
+   "name": "운영체제",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "OS",
+    "운영체제"
+   ]
+  },
+  {
+   "name": "웹·WAS 서버",
+   "categories": [
+    "B"
+   ],
+   "apply": [
+    "B"
+   ],
+   "branch": null,
+   "kind": "was",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "서버환경",
+    "웹·WAS 서버",
+    "웹서버"
+   ]
+  },
+  {
+   "name": "모니터링·관측",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "Observability",
+    "모니터링",
+    "모니터링·관측"
+   ]
+  },
+  {
+   "name": "네트워크",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "네트워크",
+    "네트워크 프로토콜",
+    "패킷 분석",
+    "패킷분석"
+   ]
+  },
+  {
+   "name": "머신러닝·딥러닝",
+   "categories": [
+    "A"
+   ],
+   "apply": [
+    "A"
+   ],
+   "branch": "ml",
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "머신러닝·딥러닝"
+   ]
+  },
+  {
+   "name": "딥러닝 프레임워크",
+   "categories": [
+    "A"
+   ],
+   "apply": [
+    "A"
+   ],
+   "branch": null,
+   "kind": "ml_framework",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "Al프레임워크",
+    "A프레임워크"
+   ]
+  },
+  {
+   "name": "LLM 응용",
+   "categories": [
+    "A"
+   ],
+   "apply": [
+    "A"
+   ],
+   "branch": "llm",
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "LLM 응용"
+   ]
+  },
+  {
+   "name": "LLM 파인튜닝·서빙",
+   "categories": [
+    "A"
+   ],
+   "apply": [
+    "A"
+   ],
+   "branch": "finetune_serving",
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "LLM 파인튜닝·서빙"
+   ]
+  },
+  {
+   "name": "모델 경량화·최적화",
+   "categories": [
+    "A"
+   ],
+   "apply": [
+    "A"
+   ],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "경량화",
+    "모델 경량화",
+    "모델 경량화·최적화"
+   ]
+  },
+  {
+   "name": "MLOps",
+   "categories": [
+    "A"
+   ],
+   "apply": [
+    "A"
+   ],
+   "branch": "mlops",
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "수학·통계 기초",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "Linear Algebra",
+    "선형대수",
+    "수학·통계 기초"
+   ]
+  },
+  {
+   "name": "개발 도구",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "IDE",
+    "개발 도구",
+    "개발툴"
+   ]
+  },
+  {
+   "name": "AI 코딩 도구",
+   "categories": [
+    "A"
+   ],
+   "apply": [
+    "A"
+   ],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": true,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "디자인 협업",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "디자인 협업"
+   ]
+  },
+  {
+   "name": "CMS",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "CMS",
+    "레거시 CMS"
+   ]
+  },
+  {
+   "name": "개발 방법론",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "개발 방법론"
+   ]
+  },
+  {
+   "name": "벡터 DB",
+   "categories": [
+    "A"
+   ],
+   "apply": [
+    "A"
+   ],
+   "branch": null,
+   "kind": "vector_db",
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "실시간 처리",
+   "categories": [
+    "B"
+   ],
+   "apply": [
+    "B"
+   ],
+   "branch": "realtime",
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "실시간 이벤트 처리",
+    "실시간 처리"
+   ]
+  },
+  {
+   "name": "외부 플랫폼 연동",
+   "categories": [
+    "B",
+    "F"
+   ],
+   "apply": [
+    "B"
+   ],
+   "branch": "external",
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [
+    {
+     "words": [
+      "UI",
+      "앱 화면",
+      "웹 페이지",
+      "클라이언트",
+      "프론트",
+      "프론트엔드",
+      "화면"
+     ],
+     "apply": [
+      "F"
+     ],
+     "qsh": false,
+     "ask": true
+    }
+   ],
+   "words": [
+    "결제 API 연동",
+    "외부 API 연동",
+    "외부 플랫폼 API",
+    "외부 플랫폼 연동"
+   ]
+  },
+  {
+   "name": "배치 처리",
+   "categories": [
+    "B"
+   ],
+   "apply": [
+    "B"
+   ],
+   "branch": "batch",
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "배치"
+   ]
+  },
+  {
+   "name": "백엔드 개발",
+   "categories": [
+    "B"
+   ],
+   "apply": [
+    "B"
+   ],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "Backend 개발",
+    "백엔드 개발",
+    "서버 개발"
+   ]
+  },
+  {
+   "name": "레거시 현대화",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "SaaS 모듈화·모던화",
+    "레거시 전환",
+    "레거시 현대화",
+    "모던화",
+    "모듈화"
+   ]
+  },
+  {
+   "name": "데이터 수집·크롤링",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "데이터 수집",
+    "데이터 수집·크롤링",
+    "데이터 크롤링",
+    "스크래핑",
+    "웹 크롤링",
+    "크롤링"
+   ]
+  },
+  {
+   "name": "데이터 처리·분석",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "데이터 분석",
+    "데이터 전처리",
+    "데이터 처리 라이브러리",
+    "데이터 처리·분석",
+    "전처리",
+    "텍스트 데이터 전처리"
+   ]
+  },
+  {
+   "name": "데이터 품질·표준화",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "데이터 표준화",
+    "데이터 표준화·품질 관리",
+    "데이터 품질 관리",
+    "데이터 품질·표준화",
+    "데이터 품질관리"
+   ]
+  },
+  {
+   "name": "가상화",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "Virtualization",
+    "가상화"
+   ]
+  },
+  {
+   "name": "디버깅·트러블슈팅",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "Debugging",
+    "디버깅",
+    "디버깅·트러블슈팅",
+    "트러블슈팅"
+   ]
+  },
+  {
+   "name": "컴퓨터 비전",
+   "categories": [
+    "A"
+   ],
+   "apply": [
+    "A"
+   ],
+   "branch": "vision",
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  },
+  {
+   "name": "3D 데이터 처리",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "3D 데이터 처리",
+    "3D 처리",
+    "3D 프로세싱"
+   ]
+  },
+  {
+   "name": "GIS·공간 데이터",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "GIS",
+    "GIS·공간 데이터",
+    "공간 데이터",
+    "공간 데이터 처리",
+    "공간정보"
+   ]
+  },
+  {
+   "name": "물류 시스템",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "물류 관리 시스템",
+    "물류 시스템"
+   ]
+  },
+  {
+   "name": "방송·스트리밍 도구",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": [
+    "라이브 방송",
+    "방송 소프트웨어",
+    "방송·스트리밍 도구"
+   ]
+  },
+  {
+   "name": "기타",
+   "categories": [],
+   "apply": [],
+   "branch": null,
+   "kind": null,
+   "qsh": false,
+   "aiTool": false,
+   "when": [],
+   "words": []
+  }
+ ],
+ "exclusions": {
+  "qsh_words": [
+   "Arduino",
+   "BDD",
+   "Clean Code",
+   "E2E",
+   "Embedded",
+   "Firmware",
+   "FPGA",
+   "ISMS",
+   "MCU",
+   "OWASP",
+   "PLC",
+   "QA",
+   "Raspberry Pi",
+   "RTOS",
+   "TDD",
+   "Zero Trust",
+   "개인정보보호",
+   "단위 테스트",
+   "디바이스 드라이버",
+   "라즈베리파이",
+   "리팩터링",
+   "리팩토링",
+   "마이크로컨트롤러",
+   "모의 해킹",
+   "모의해킹",
+   "보안 관제",
+   "보안 정책",
+   "보안 취약점",
+   "시큐어 코딩",
+   "아두이노",
+   "웹 보안",
+   "임베디드",
+   "정보 보안",
+   "정보보안",
+   "정적 분석",
+   "취약점 분석",
+   "취약점 진단",
+   "침투 테스트",
+   "코드 리뷰",
+   "코드 품질",
+   "클린 코드",
+   "테스트 자동화",
+   "테스트 케이스",
+   "테스트 코드",
+   "통합 테스트",
+   "펌웨어",
+   "회로 설계"
+  ],
+  "none_words": [
+   "OPIc",
+   "TOEIC",
+   "거주",
+   "경력",
+   "군필",
+   "근무 가능",
+   "년 이상",
+   "년차",
+   "논리적",
+   "대졸",
+   "도메인 지식",
+   "문제 해결",
+   "박사",
+   "병역",
+   "석사",
+   "성실",
+   "소통",
+   "신입",
+   "열정",
+   "영어",
+   "외국어",
+   "원활한",
+   "이해도",
+   "일본어",
+   "입사 가능",
+   "재택",
+   "적극적",
+   "전공",
+   "졸업",
+   "주도적",
+   "중국어",
+   "책임감",
+   "출퇴근",
+   "커뮤니케이션",
+   "태도",
+   "토익",
+   "팀워크",
+   "학력",
+   "학사",
+   "학습 의지",
+   "협업"
+  ],
+  "conflict_words": [
+   "ADsP",
+   "Certification",
+   "Certified",
+   "CKA",
+   "CKAD",
+   "SAA",
+   "SQLD",
+   "SQLP",
+   "인증 보유",
+   "자격 보유",
+   "자격 소지",
+   "자격 취득",
+   "자격증",
+   "정보처리기사"
+  ]
+ }
+}
