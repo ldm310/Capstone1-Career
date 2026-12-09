@@ -169,7 +169,8 @@ macOS/Linux에서는 `./gradlew test`를 사용합니다. 결과 보고서는 `b
 - **CI**(`.github/workflows/ci.yml`): `main`·`develop`으로 오는 PR마다 **바뀐 폴더의 시험만** 돈다. 시험이 통과해야 합친다.
 - **CD**(`.github/workflows/cd.yml`): 합쳐지면 바뀐 파트만 배포한다. `develop` → `main` PR은 배포할 때 사람이 올린다.
   - `develop` → 웹 **스테이징**(EC2 3001번, https://staging.15-164-137-78.sslip.io, 시험용 데이터)
-  - `main` → 웹 **운영**(EC2 3000번, https://15-164-137-78.sslip.io) + `job-skill`(RDS 마이그레이션 → 노트북 Airflow)
+  - `main` → 웹 **운영**(EC2 3000번, https://15-164-137-78.sslip.io) + `job-skill`(RDS 마이그레이션. Airflow 는 노트북 작업 폴더에서만 돌려 배포하지 않음)
+    - 운영 웹 설정(`~/career-data/.env`)은 CD 가 쓴다: 스테이징과 같은 RDS·백엔드(18081), 회원·공지는 `production` 구분값으로 따로(2026-12-08). 옛 운영 사이트의 SQLite 회원은 옮기지 않는다. 카카오·네이버 개발자 콘솔에 운영 주소의 로그인 콜백을 등록해야 로그인이 된다. 운영 전용 값이 따로 필요하면 Secrets `KAKAO_REST_API_KEY`·`KAKAO_CLIENT_SECRET`, Variables `KAKAO_REDIRECT_URI`(없으면 스테이징 키와 운영 기본 주소)
   - 웹 배포(`deploy/web/deploy.sh`)는 판마다 따로 빌드한 뒤 한 번에 바꾸고, 안 뜨면 이전 판으로 되돌린다. 그 커밋에 `frontend/`가 없으면 웹을 건드리지 않는다.
   - `develop`이 `lv-stat/service/`·`deploy/lv-stat/`·`.github/workflows/cd.yml`을 바꾸면 `staging-lv-worker` 잡이 스테이징 EC2에 LV 분석 작업자(systemd `career-lv-worker-staging`)를 배포한다. main·운영에는 배포하지 않는다([deploy/lv-stat/README.md](deploy/lv-stat/README.md)).
   - 웹의 LV 분석 기능(분석 칸·분석 API·공고 화면의 분석 결과 읽기)은 서버 설정 `CAREER_LV_STAT`로 켠다. 웹 배포가 스테이징에 `on`, 운영에 `off`를 준다(작업자가 스테이징에만 있음).
